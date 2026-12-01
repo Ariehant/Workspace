@@ -33,6 +33,7 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^5.2.0",
+    "@workspace/hub": "workspace:*",
     "@workspace/server": "workspace:*",
     "@workspace/ui": "workspace:*",
     "electron": "^44.5.1",

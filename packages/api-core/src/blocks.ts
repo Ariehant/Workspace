@@ -16,7 +16,7 @@ import {
 } from '@workspace/api-model';
 import { trashPage } from '@workspace/core';
 import { trashRow } from '@workspace/database';
-import type { FastifyInstance } from 'fastify';
+import type { ApiRouter } from './router';
 import {
   appendBlocks,
   deleteBlock,
@@ -25,7 +25,7 @@ import {
   titleOf,
   updateBlock,
 } from './content';
-import { viewOf } from './plugin';
+import { viewOf } from './router';
 import type { ApiView, Located } from './view';
 
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -99,7 +99,7 @@ async function children(api: ApiView, id: string) {
   return { page: found.page, parent: id, blocks: found.block.children };
 }
 
-export function blockRoutes(app: FastifyInstance) {
+export function blockRoutes(app: ApiRouter) {
   app.get<{ Params: { id: string } }>('/blocks/:id', async (request) => {
     const api = viewOf(request);
     api.need('readContent');

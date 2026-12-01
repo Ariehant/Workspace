@@ -173,6 +173,13 @@ Webhooks only go to public `https://` addresses unless the server allows otherwi
 - **Public (OAuth) integrations** aren't supported: internal integrations with tokens cover
   self-hosting.
 
+**Where it lives:** the routes and the view over a workspace's docs are in `packages/api-core`,
+behind a small `ApiHost` interface (read a doc, change a doc as someone, people, links). The
+server is one host (`apps/server/src/api/host.ts`; auth, rate limits and file uploads stay
+there). The desktop's local hub is another: it serves people, pages, databases and search at
+`/w/<workspace>/v1/…` on `127.0.0.1` with the hub's token, for Workspace Calendar
+(`packages/hub/src/api.ts`).
+
 How it was checked: the official SDK runs against the server in both versions
 (`apps/server/src/api.conformance.test.ts`), and published Notion tools run unchanged
 (`apps/server/src/real-world.test.ts`). The design notes are in [PHASE6.md](PHASE6.md).

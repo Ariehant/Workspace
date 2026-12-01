@@ -217,6 +217,11 @@ process, the **local hub**:
 - **Private to you:** every request needs the token in `workspace-hub/hub.json`, a file only your
   account can read.
 
+**Workspace Calendar** reads and writes your workspaces through the hub, without a server: its
+**Connect Workspace** lists them first. The hub answers it with the same `/v1` API a server
+gives integrations (people, pages, databases and search), from its copy, so an event changed in
+the calendar is in Workspace at once.
+
 A workspace on a server goes through the hub too: the hub, not the app, syncs it with the server,
 when you ask (see [Sync](#sync)). To run Workspace without the hub, start it with
 `WORKSPACE_HUB=off`: it then syncs with a server directly and live, as before. The hub writes what

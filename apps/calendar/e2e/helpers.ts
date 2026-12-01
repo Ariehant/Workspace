@@ -184,6 +184,9 @@ export async function launchApp(
       ...process.env,
       CALENDAR_DATA_DIR: dataDir,
       CALENDAR_SYNC_INTERVAL_MS: '1500',
+      // Each test's own local hub (none unless a test starts the desktop), gone soon after.
+      WORKSPACE_HUB_DIR: join(dataDir, 'hub'),
+      WORKSPACE_HUB_IDLE_MS: '3000',
       // Quit steps are written out (see src/main/index.ts).
       CALENDAR_E2E: '1',
       ...env,
