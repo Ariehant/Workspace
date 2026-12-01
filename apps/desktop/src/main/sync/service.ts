@@ -42,8 +42,12 @@ import { signInWithBrowser } from './oidc';
 const CONFIG = 'sync.config';
 const ACCOUNT = 'sync.account';
 const TOKEN = 'sync.token';
-/** This database's workspace on the local hub (when it isn't on a server). */
-const HUB_WORKSPACE = 'hub.workspace';
+/**
+ * This database's workspace on the local hub. A sync setting (`sync.`), so a backup leaves it
+ * out: a restored workspace starts a new one on the hub instead of taking back the hub's log
+ * of what came after the backup.
+ */
+const HUB_WORKSPACE = 'sync.hub';
 
 interface HubWorkspace {
   workspaceId: string;
