@@ -64,6 +64,8 @@ interface HubSyncStatus {
   linked: boolean;
   syncing: boolean;
   pending: number;
+  /** The newest seq of the hub's log (this app has it all once its cursor is there). */
+  latest: number;
   lastSyncedAt: number | null;
   error: string | null;
 }
@@ -306,7 +308,12 @@ export class SyncService {
       lastSyncedAt: this.lastSyncedAt,
       secureStorage: this.secureStorage(),
       manual: viaHub && !syncAuto(),
-      syncing: this.syncing !== null,
+      // Online, not "Synced" while the hub is still syncing with the server, or this app
+      // hasn't yet got all the hub has (a large first sync arrives over a while). Offline
+      // says so instead.
+      syncing:
+        this.syncing !== null ||
+        (viaHub && state === 'live' && (!!this.hubStatus?.syncing || this.hubBehind())),
       scopes: config ? (store.getSetting<SyncScope[]>(SYNC_ACCESS) ?? null) : null,
     };
   }
@@ -457,6 +464,12 @@ export class SyncService {
       .finally(() => (this.hubStarting = null));
   }
 
+  /** Whether this app hasn't yet applied all the hub had when it last said. */
+  private hubBehind(): boolean {
+    const latest = this.hubStatus?.latest ?? 0;
+    return (this.deps.store.getSetting<number>(SYNC_CURSOR) ?? 0) < latest;
+  }
+
   /** Give the hub the server and the token; the first time, sync at once (both sides meet). */
   private async linkUpstream(): Promise<void> {
     const config = this.config;
@@ -472,7 +485,8 @@ export class SyncService {
         { server: account.server, token, deviceId: config.deviceId },
       );
       this.emit();
-      if (this.hubStatus.lastSyncedAt === null && !syncAuto()) void this.syncNow();
+      if (syncAuto()) this.refreshHubStatus(500);
+      else if (this.hubStatus.lastSyncedAt === null) void this.syncNow();
     } catch (error) {
       console.warn('hub: linking the server failed:', message(error));
     }
@@ -492,8 +506,8 @@ export class SyncService {
           if (asked !== this.hubStatusAsked) return;
           this.hubStatus = status;
           this.emit();
-          // Auto mode: the hub sends on its own; follow it until it has.
-          if (syncAuto() && status.pending > 0) this.refreshHubStatus(500);
+          // Auto mode: the hub syncs on its own; follow it until it has.
+          if (syncAuto() && (status.pending > 0 || status.syncing)) this.refreshHubStatus(500);
         })
         .catch(() => {});
     }, delay);
@@ -621,7 +635,11 @@ export class SyncService {
           this.emitSoon();
           if (target.kind === 'hub') this.refreshHubStatus();
         },
-        applyRemote: (items, cursor) => local.applyRemote(items, cursor),
+        applyRemote: (items, cursor) => {
+          local.applyRemote(items, cursor);
+          // Through the hub: "Syncing…" until this app has what the hub has.
+          if (target.kind === 'hub' && this.hubStatus) this.emitSoon();
+        },
         // Access (Phase 5): refused changes, docs gained and lost, the scopes held.
         denied: (items) => local.denied(items),
         reset: (docId, state) => local.reset(docId, state),
