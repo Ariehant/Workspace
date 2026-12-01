@@ -45,7 +45,22 @@ const googleClient = {
 export default defineConfig({
   main: {
     define: googleClient,
-    build: { rollupOptions: { external: ['node:sqlite'] } },
+    build: {
+      rollupOptions: {
+        // The local hub's process runs out/main/hub.js (see src/main/hub.ts).
+        input: { index: 'src/main/index.ts', hub: 'src/main/hub-entry.ts' },
+        external: [
+          'node:sqlite',
+          // The hub's API brings the editor's schema (when asked for page content), never its
+          // Mermaid preview: keep that out.
+          'mermaid',
+          // ws's optional native helpers: left as real (failing) requires, so ws falls back to
+          // its JavaScript versions. Bundled, they'd become empty objects and break it.
+          'bufferutil',
+          'utf-8-validate',
+        ],
+      },
+    },
   },
   preload: {
     build: {

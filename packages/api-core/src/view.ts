@@ -1,7 +1,7 @@
 /**
  * What an integration sees, for one API request: the pages, databases and rows shared
- * with its bot (the same `AccessService` that decides for people), read from the docs,
- * and written back through `ctx.docs.edit` as the bot, past the same checks as a
+ * with its bot (on the server, the same `AccessService` that decides for people), read
+ * from the docs, and written back through the host as the bot, past the same checks as a
  * person's client.
  */
 import {
@@ -40,13 +40,19 @@ import {
   type Property,
   type Row,
 } from '@workspace/database';
-import type { Capabilities, Integration, Scope, ScopeRole } from '@workspace/storage-remote';
 import * as Y from 'yjs';
-import { atLeast } from '../access/roles';
-import type { WorkspaceAccess } from '../access/service';
-import type { ServerContext } from '../context';
-import { EditRefused } from '../docs-edit';
-import { FILE_SECRET, signedFileUrl } from '../files-routes';
+import {
+  ApiEditRefused,
+  atLeast,
+  type ApiAccess,
+  type ApiCapabilities,
+  type ApiClient,
+  type ApiHost,
+  type ApiRole,
+  type ApiScope,
+} from './host';
+
+type Scope = ApiScope;
 
 export type Located =
   | { kind: 'page'; id: string; scope: Scope; tree: Y.Doc; meta: PageMeta }
@@ -67,33 +73,29 @@ export function rememberRow(rowId: string, databaseId: string) {
 export class ApiView {
   readonly botId: string;
   readonly workspaceId: string;
-  private readonly roles: ReadonlyMap<string, ScopeRole>;
+  private readonly roles: ReadonlyMap<string, ApiRole>;
   private readonly docs = new Map<string, Promise<Y.Doc | null>>();
   private readonly computed = new Map<string, DatabaseSnapshot>();
   private ctxCache: DisplayContext | null = null;
-  /** The workspace's secret for signed file links (loaded by `prepare`). */
-  private fileSecret = '';
+  /** Links to files and pages (loaded by `prepare`). */
+  private fileLinks: FileLinks | null = null;
   /** Sent file uploads the request's body names (loaded by `loadUploads`). */
   private readonly uploads = new Map<string, UploadedFile>();
 
   constructor(
-    readonly ctx: ServerContext,
-    readonly integration: Integration,
+    readonly host: ApiHost,
+    readonly integration: ApiClient,
     readonly version: ApiVersion,
-    readonly access: WorkspaceAccess,
+    readonly access: ApiAccess,
   ) {
     this.botId = integration.id;
     this.workspaceId = integration.workspaceId;
     this.roles = access.roles(integration.id);
   }
 
-  /** Load what objects need before the request runs (the file links' secret). */
+  /** Load what objects need before the request runs (the links to files). */
   async prepare(): Promise<void> {
-    this.fileSecret = await this.ctx.store.automationSecrets.get(
-      this.workspaceId,
-      FILE_SECRET.databaseId,
-      FILE_SECRET.automationId,
-    );
+    this.fileLinks = await this.host.links(this.workspaceId);
   }
 
   /**
@@ -114,10 +116,9 @@ export class ApiView {
       for (const child of Object.values(record)) walk(child, depth + 1);
     };
     walk(body, 0);
-    for (const upload of await this.ctx.store.fileUploads.many(this.botId, [...ids])) {
-      if (upload.fileId && upload.workspaceId === this.workspaceId) {
-        this.uploads.set(upload.id, { fileId: upload.fileId, name: upload.filename });
-      }
+    if (ids.size === 0 || !this.host.uploads) return;
+    for (const upload of await this.host.uploads(this.botId, [...ids])) {
+      if (upload.workspaceId === this.workspaceId) this.uploads.set(upload.id, upload.file);
     }
   }
 
@@ -132,7 +133,7 @@ export class ApiView {
   // --- Capabilities and access ------------------------------------------------------
 
   /** Refuse unless the integration has this capability. */
-  need(capability: Exclude<keyof Capabilities, 'userInfo'>): void {
+  need(capability: Exclude<keyof ApiCapabilities, 'userInfo'>): void {
     if (!this.integration.capabilities[capability]) {
       throw new ApiError(
         'restricted_resource',
@@ -159,7 +160,7 @@ export class ApiView {
   doc(docId: string): Promise<Y.Doc | null> {
     let loading = this.docs.get(docId);
     if (!loading) {
-      loading = this.ctx.store.docState(this.workspaceId, docId).then((state) => {
+      loading = this.host.docState(this.workspaceId, docId).then((state) => {
         if (!state) return null;
         const doc = new Y.Doc();
         Y.applyUpdate(doc, state);
@@ -176,16 +177,9 @@ export class ApiView {
    */
   async edit<T>(docId: string, change: (doc: Y.Doc) => T, scope?: string): Promise<T> {
     try {
-      const { result } = await this.ctx.docs.edit(
-        this.workspaceId,
-        docId,
-        { userId: this.botId },
-        change,
-        { scope: scope ?? null },
-      );
-      return result;
+      return await this.host.edit(this.workspaceId, docId, this.botId, change, scope ?? null);
     } catch (error) {
-      if (error instanceof EditRefused) {
+      if (error instanceof ApiEditRefused) {
         throw new ApiError(
           'restricted_resource',
           'Insufficient permissions: the integration may not edit this. Share it with the integration with edit access.',
@@ -212,7 +206,7 @@ export class ApiView {
     for (const id of others) {
       if (id === docId || scratch.has(id)) continue;
       const doc = new Y.Doc();
-      const state = await this.ctx.store.docState(this.workspaceId, id);
+      const state = await this.host.docState(this.workspaceId, id);
       if (state) Y.applyUpdate(doc, state);
       const updates: Uint8Array[] = [];
       doc.on('update', (u: Uint8Array) => updates.push(u));
@@ -263,7 +257,7 @@ export class ApiView {
     const databaseId =
       madeRows.get(id) ??
       this.access.databaseOfRow(id) ??
-      (await this.ctx.store.search.locate(this.workspaceId, id))?.databaseId ??
+      (await this.host.locateRow(this.workspaceId, id)) ??
       null;
     if (!databaseId || databaseId === id) return this.findRow(id);
     const database = await this.find(databaseId);
@@ -354,18 +348,8 @@ export class ApiView {
   // --- Objects ----------------------------------------------------------------------
 
   get links(): FileLinks {
-    const base = this.ctx.config.publicUrl;
-    return {
-      // Links that work for an hour without signing in (to the minute, so they repeat).
-      fileUrl: (id) => {
-        const expires = Math.ceil((Date.now() + 3600_000) / 60_000) * 60_000;
-        return {
-          url: signedFileUrl(base, this.fileSecret, this.workspaceId, id, expires),
-          expiry_time: new Date(expires).toISOString(),
-        };
-      },
-      pageUrl: (id) => `${base}/w/${this.workspaceId}#page=${id}`,
-    };
+    if (!this.fileLinks) throw new Error('ApiView.prepare() first');
+    return this.fileLinks;
   }
 
   private parentOf(meta: PageMeta): Parent {

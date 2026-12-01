@@ -12,16 +12,19 @@
 import { ApiError, parseVersion, type ApiVersion } from '@workspace/api-model';
 import type { Integration } from '@workspace/storage-remote';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import {
+  ApiView,
+  databaseRoutes,
+  pageRoutes,
+  routerOf,
+  searchRoutes,
+  userRoutes,
+  type ApiRouter,
+} from '@workspace/api-core';
+import { blockRoutes, commentRoutes, markdownRoutes } from '@workspace/api-core/content';
 import type { ServerContext } from '../context';
-import { ApiView } from './view';
-import { blockRoutes } from './blocks';
-import { commentRoutes } from './comments';
-import { databaseRoutes } from './databases';
 import { fileUploadRoutes } from './file-uploads';
-import { markdownRoutes } from './markdown';
-import { pageRoutes } from './pages';
-import { searchRoutes } from './search';
-import { userRoutes } from './users';
+import { serverApiHost } from './host';
 
 export interface ApiOptions {
   /** Requests a second, on average, per integration. */
@@ -68,6 +71,7 @@ const bearer = (request: FastifyRequest) =>
 
 export function apiRoutes(app: FastifyInstance, ctx: ServerContext, options: ApiOptions = {}) {
   const limiter = new RateLimiter(options.perSecond ?? 3, options.burst ?? 30);
+  const host = serverApiHost(ctx);
   app.decorateRequest('api', null);
 
   void app.register(
@@ -119,7 +123,7 @@ export function apiRoutes(app: FastifyInstance, ctx: ServerContext, options: Api
         if (!access.isBot(integration.id)) {
           return send(reply, new ApiError('unauthorized', 'API token is invalid.'));
         }
-        request.api = new ApiView(ctx, integration, version, access);
+        request.api = new ApiView(host, integration, version, access);
         await request.api.prepare();
       });
 
@@ -180,14 +184,28 @@ export function apiRoutes(app: FastifyInstance, ctx: ServerContext, options: Api
         ),
       );
 
-      userRoutes(v1);
-      pageRoutes(v1);
-      markdownRoutes(v1);
-      databaseRoutes(v1);
-      searchRoutes(v1);
-      blockRoutes(v1);
-      commentRoutes(v1);
-      fileUploadRoutes(v1);
+      // The shared routes, on Fastify.
+      const router: ApiRouter = routerOf((method, url, handler) =>
+        v1.route({
+          method,
+          url,
+          handler: (request) =>
+            handler({
+              api: request.api!,
+              params: request.params as Record<string, string>,
+              query: request.query as Record<string, unknown>,
+              body: request.body,
+            }),
+        }),
+      );
+      userRoutes(router);
+      pageRoutes(router);
+      markdownRoutes(router);
+      databaseRoutes(router);
+      searchRoutes(router);
+      blockRoutes(router);
+      commentRoutes(router);
+      fileUploadRoutes(v1, ctx);
     },
     { prefix: '/v1' },
   );

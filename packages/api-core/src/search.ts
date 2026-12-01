@@ -7,8 +7,8 @@
 import { invalid, listObject, parsePaging } from '@workspace/api-model';
 import { isInTrash, listPages } from '@workspace/core';
 import { isDatabaseDoc, readDatabase } from '@workspace/database';
-import type { FastifyInstance } from 'fastify';
-import { viewOf } from './plugin';
+import type { ApiRouter } from './router';
+import { viewOf } from './router';
 import type { ApiView, Located } from './view';
 
 interface Hit {
@@ -44,7 +44,7 @@ async function everything(api: ApiView): Promise<Hit[]> {
   return [...hits.values()];
 }
 
-export function searchRoutes(app: FastifyInstance) {
+export function searchRoutes(app: ApiRouter) {
   app.post<{ Body: unknown }>('/search', async (request) => {
     const api = viewOf(request);
     api.need('readContent');

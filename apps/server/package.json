@@ -19,6 +19,7 @@
     "@fastify/multipart": "10.1.6",
     "@fastify/rate-limit": "^11.2.0",
     "@fastify/static": "^9.3.0",
+    "@workspace/api-core": "workspace:*",
     "@workspace/api-model": "workspace:*",
     "@workspace/core": "workspace:*",
     "@workspace/database": "workspace:*",

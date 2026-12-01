@@ -11,26 +11,21 @@ import {
   parsePaging,
   personObject,
 } from '@workspace/api-model';
-import type { FastifyInstance } from 'fastify';
-import { viewOf } from './plugin';
+import type { ApiRouter } from './router';
+import { viewOf } from './router';
 import type { ApiView } from './view';
 
 async function everyone(api: ApiView) {
-  const { store } = api.ctx;
-  const workspace = await store.getWorkspace(api.workspaceId);
+  const { host } = api;
+  const workspaceName = await host.workspaceName(api.workspaceId);
   const withEmail = api.integration.capabilities.userInfo === 'email';
-  const people = (await store.teams.members(api.workspaceId))
-    .filter((m) => !m.disabled)
-    .map((m) => ({
-      id: m.userId,
-      json: personObject(
-        { id: m.userId, name: m.name, avatar: m.avatar, email: m.email },
-        withEmail,
-      ),
-    }));
-  const bots = (await store.integrations.list(api.workspaceId)).map((b) => ({
+  const people = (await host.people(api.workspaceId)).map((m) => ({
+    id: m.id,
+    json: personObject(m, withEmail),
+  }));
+  const bots = (await host.bots(api.workspaceId)).map((b) => ({
     id: b.id,
-    json: botObject(b, workspace?.name ?? ''),
+    json: botObject(b, workspaceName),
   }));
   return [...people, ...bots];
 }
@@ -44,11 +39,10 @@ function needUserInfo(api: ApiView) {
   }
 }
 
-export function userRoutes(app: FastifyInstance) {
+export function userRoutes(app: ApiRouter) {
   app.get('/users/me', async (request) => {
     const api = viewOf(request);
-    const workspace = await api.ctx.store.getWorkspace(api.workspaceId);
-    return botObject(api.integration, workspace?.name ?? '');
+    return botObject(api.integration, await api.host.workspaceName(api.workspaceId));
   });
 
   app.get<{ Querystring: Record<string, unknown> }>('/users', async (request) => {
@@ -68,8 +62,7 @@ export function userRoutes(app: FastifyInstance) {
     const api = viewOf(request);
     const id = parseId(request.params.id);
     if (id === api.botId) {
-      const workspace = await api.ctx.store.getWorkspace(api.workspaceId);
-      return botObject(api.integration, workspace?.name ?? '');
+      return botObject(api.integration, await api.host.workspaceName(api.workspaceId));
     }
     needUserInfo(api);
     const found = id ? (await everyone(api)).find((u) => u.id === id) : undefined;

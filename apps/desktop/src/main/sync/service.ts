@@ -426,6 +426,12 @@ export class SyncService {
           manager.setOutbox(true);
         }
         const { workspaceId, deviceId } = workspace;
+        // Named for the other apps here (the calendar lists the hub's workspaces).
+        await hubRequest(link, 'POST', '/hub/workspaces', {
+          id: workspaceId,
+          name: config?.workspaceName ?? '',
+        }).catch((error: unknown) => console.warn('hub:', message(error)));
+        if (this.target) return;
         this.open({
           kind: 'hub',
           workspaceId,

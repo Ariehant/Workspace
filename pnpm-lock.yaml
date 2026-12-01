@@ -56,6 +56,9 @@ importers:
       '@vitejs/plugin-react':
         specifier: ^5.2.0
         version: 5.2.0(vite@7.3.6(@types/node@26.6.4)(jiti@2.7.0)(lightningcss@1.33.0))
+      '@workspace/hub':
+        specifier: workspace:*
+        version: link:../../packages/hub
       '@workspace/server':
         specifier: workspace:*
         version: link:../server
@@ -209,6 +212,9 @@ importers:
       '@fastify/static':
         specifier: ^9.3.0
         version: 9.3.0
+      '@workspace/api-core':
+        specifier: workspace:*
+        version: link:../../packages/api-core
       '@workspace/api-model':
         specifier: workspace:*
         version: link:../../packages/api-model
@@ -330,6 +336,27 @@ importers:
       vite:
         specifier: ^7.3.6
         version: 7.3.6(@types/node@24.19.0)(jiti@2.7.0)(lightningcss@1.33.0)
+      yjs:
+        specifier: ^13.6.27
+        version: 13.6.33
+
+  packages/api-core:
+    dependencies:
+      '@workspace/api-model':
+        specifier: workspace:*
+        version: link:../api-model
+      '@workspace/core':
+        specifier: workspace:*
+        version: link:../core
+      '@workspace/database':
+        specifier: workspace:*
+        version: link:../database
+      '@workspace/editor':
+        specifier: workspace:*
+        version: link:../editor
+      '@workspace/exporters':
+        specifier: workspace:*
+        version: link:../exporters
       yjs:
         specifier: ^13.6.27
         version: 13.6.33
@@ -558,6 +585,15 @@ importers:
 
   packages/hub:
     dependencies:
+      '@workspace/api-core':
+        specifier: workspace:*
+        version: link:../api-core
+      '@workspace/api-model':
+        specifier: workspace:*
+        version: link:../api-model
+      '@workspace/core':
+        specifier: workspace:*
+        version: link:../core
       '@workspace/sync':
         specifier: workspace:*
         version: link:../sync
@@ -571,6 +607,9 @@ importers:
       '@types/ws':
         specifier: ^8.18.2
         version: 8.18.2
+      '@workspace/database':
+        specifier: workspace:*
+        version: link:../database
       '@workspace/server':
         specifier: workspace:*
         version: link:../../apps/server

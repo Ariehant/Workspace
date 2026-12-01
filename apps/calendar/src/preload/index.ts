@@ -28,6 +28,9 @@ const api = {
   connect: {
     check: (server: string, token: string) => call<ConnectSession>(IPC.connectCheck, server, token),
     account: (accountId: string) => call<ConnectSession>(IPC.connectAccount, accountId),
+    /** The workspaces of the Workspace desktop on this computer (through the local hub). */
+    localList: () => call<{ id: string; name: string }[]>(IPC.connectLocalList),
+    local: (workspaceId: string) => call<ConnectSession>(IPC.connectLocal, workspaceId),
     databases: (sessionId: string) => call<DatabaseChoice[]>(IPC.connectDatabases, sessionId),
     schema: (sessionId: string, databaseId: string) =>
       call<SchemaChoice>(IPC.connectSchema, sessionId, databaseId),

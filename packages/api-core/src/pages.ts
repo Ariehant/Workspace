@@ -44,10 +44,9 @@ import {
   type SelectOption,
   type RichSpan,
 } from '@workspace/database';
-import type { FastifyInstance } from 'fastify';
+import type { ApiRouter } from './router';
 import type * as Y from 'yjs';
-import { appendBlocks } from './content';
-import { viewOf } from './plugin';
+import { viewOf } from './router';
 import { rememberRow, type ApiView, type DatabaseLocated, type Located } from './view';
 
 type Body = Record<string, unknown>;
@@ -249,7 +248,7 @@ async function propertyItem(
   );
 }
 
-export function pageRoutes(app: FastifyInstance) {
+export function pageRoutes(app: ApiRouter) {
   app.post<{ Body: unknown }>('/pages', async (request) => {
     const api = viewOf(request);
     api.need('insertContent');
@@ -267,7 +266,12 @@ export function pageRoutes(app: FastifyInstance) {
       id = await createSubpage(api, target, body);
     }
     const made = await api.locate(id);
-    if (children.length) await appendBlocks(api, made, null, null, children);
+    if (children.length) {
+      // Loaded when needed: it brings the editor's schema (the hub serving the calendar
+      // never needs it).
+      const { appendBlocks } = await import('./content');
+      await appendBlocks(api, made, null, null, children);
+    }
     return api.pageJson(made);
   });
 

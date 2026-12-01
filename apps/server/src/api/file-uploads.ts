@@ -21,8 +21,9 @@ import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { fileKey } from '../files';
 import { decideMime } from '../files/sniff';
+import type { ApiView } from '@workspace/api-core';
+import type { ServerContext } from '../context';
 import { viewOf } from './plugin';
-import type { ApiView } from './view';
 
 /** Notion's limit for a single-part upload. */
 export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
@@ -40,9 +41,9 @@ type Status = 'pending' | 'uploaded' | 'expired';
 const statusOf = (u: FileUpload, now = Date.now()): Status =>
   u.fileId ? 'uploaded' : now - u.createdAt > PENDING_MS ? 'expired' : 'pending';
 
-function uploadObject(api: ApiView, u: FileUpload) {
+function uploadObject(ctx: ServerContext, u: FileUpload) {
   const status = statusOf(u);
-  const base = api.ctx.config.publicUrl;
+  const base = ctx.config.publicUrl;
   return {
     object: 'file_upload',
     id: u.id,
@@ -58,17 +59,17 @@ function uploadObject(api: ApiView, u: FileUpload) {
   };
 }
 
-async function uploadOf(api: ApiView, raw: string): Promise<FileUpload> {
+async function uploadOf(ctx: ServerContext, api: ApiView, raw: string): Promise<FileUpload> {
   const id = parseId(raw);
   if (!id) throw invalid('path.file_upload_id should be a valid uuid.');
-  const upload = await api.ctx.store.fileUploads.get(api.botId, id);
+  const upload = await ctx.store.fileUploads.get(api.botId, id);
   if (!upload || upload.workspaceId !== api.workspaceId) {
     throw new ApiError('object_not_found', `Could not find file upload with ID: ${id}.`);
   }
   return upload;
 }
 
-export function fileUploadRoutes(app: FastifyInstance) {
+export function fileUploadRoutes(app: FastifyInstance, ctx: ServerContext) {
   app.post<{ Body: unknown }>('/file_uploads', async (request) => {
     const api = viewOf(request);
     api.need('insertContent');
@@ -86,18 +87,18 @@ export function fileUploadRoutes(app: FastifyInstance) {
     if (type !== undefined && (typeof type !== 'string' || !/^[\w.+-]+\/[\w.+-]+$/.test(type))) {
       throw invalid('body.content_type should be a MIME type.');
     }
-    const upload = await api.ctx.store.fileUploads.create({
+    const upload = await ctx.store.fileUploads.create({
       workspaceId: api.workspaceId,
       integrationId: api.botId,
       filename: filename.trim(),
       contentType: type ?? null,
     });
-    return uploadObject(api, upload);
+    return uploadObject(ctx, upload);
   });
 
   app.get<{ Params: { id: string } }>('/file_uploads/:id', async (request) => {
     const api = viewOf(request);
-    return uploadObject(api, await uploadOf(api, request.params.id));
+    return uploadObject(ctx, await uploadOf(ctx, api, request.params.id));
   });
 
   // Sending the file: multipart, in a scope of its own (the rest of the API takes JSON).
@@ -111,7 +112,7 @@ export function fileUploadRoutes(app: FastifyInstance) {
       async (request) => {
         const api = viewOf(request);
         api.need('insertContent');
-        const upload = await uploadOf(api, request.params.id);
+        const upload = await uploadOf(ctx, api, request.params.id);
         const status = statusOf(upload);
         if (status !== 'pending') {
           throw invalid(
@@ -148,7 +149,7 @@ export function fileUploadRoutes(app: FastifyInstance) {
         }
         const fileId = `${createHash('sha256').update(bytes).digest('hex')}${extensionOf(upload.filename)}`;
         const mime = decideMime(declared, bytes.subarray(0, 64));
-        const { store, files } = api.ctx;
+        const { store, files } = ctx;
         const key = fileKey(api.workspaceId, fileId);
         if (!(await files.has(key))) {
           const tmp = join(tmpdir(), `workspace-upload-${randomUUID()}`);
@@ -167,7 +168,7 @@ export function fileUploadRoutes(app: FastifyInstance) {
         if (!(await store.fileUploads.uploaded(upload.id, fileId, bytes.byteLength, mime))) {
           throw invalid('This file upload has been sent already.');
         }
-        return uploadObject(api, (await store.fileUploads.get(api.botId, upload.id))!);
+        return uploadObject(ctx, (await store.fileUploads.get(api.botId, upload.id))!);
       },
     );
   });
