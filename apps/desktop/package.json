@@ -44,6 +44,7 @@
     "@workspace/perf": "workspace:*",
     "@workspace/storage-local": "workspace:*",
     "@workspace/storage-remote": "workspace:*",
+    "@workspace/hub": "workspace:*",
     "@workspace/sync": "workspace:*",
     "@workspace/ui": "workspace:*",
     "electron": "^44.5.1",

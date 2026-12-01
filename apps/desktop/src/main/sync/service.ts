@@ -2,6 +2,9 @@
  * Sync with a server (Phase 4): the account, the chosen workspace, and a `SyncClient`
  * that replicates the local database's docs through `/api/sync/<workspace>`.
  *
+ * A workspace that isn't on a server syncs the same way with the local hub (`hub.ts`), the
+ * small process on 127.0.0.1 that the Workspace apps on this computer share.
+ *
  * Local changes are queued in the database's outbox by the DocManager (in the same
  * transaction as the change), so nothing is lost if the app quits offline; the
  * server's changes go through the DocManager too, so windows, search and history see
@@ -33,11 +36,31 @@ import type {
   TeamRequest,
 } from '../../shared/ipc';
 import { ApiError, ServerApi, normalizeServerUrl, type Account } from './api';
+import { connectHub, hubEnabled, type HubLink } from './hub';
 import { signInWithBrowser } from './oidc';
 
 const CONFIG = 'sync.config';
 const ACCOUNT = 'sync.account';
 const TOKEN = 'sync.token';
+/** This database's workspace on the local hub (when it isn't on a server). */
+const HUB_WORKSPACE = 'hub.workspace';
+
+interface HubWorkspace {
+  workspaceId: string;
+  deviceId: string;
+  /** Its full state was queued for the hub (once; afterwards only changes go). */
+  uploaded: boolean;
+}
+
+/** Where the `SyncClient` connects: the server, or the local hub. */
+interface Target {
+  kind: 'server' | 'hub';
+  workspaceId: string;
+  deviceId: string;
+  api: () => ServerApi;
+  url: () => string;
+  token: () => string;
+}
 
 interface SyncConfig {
   workspaceId: string;
@@ -81,6 +104,8 @@ const SILENCE_MS = 75_000;
 const FILE_RETRY_MS = 60_000;
 /** Waits between asking for an attachment the server doesn't have yet (~30 s in all). */
 const FILE_WAITS_MS = [500, 1000, 2000, 4000, 8000, 15000];
+/** Try the hub again after this long when it couldn't be started. */
+const HUB_RETRY_MS = 30_000;
 
 export class SyncService {
   private client: SyncClient | null = null;
@@ -100,6 +125,10 @@ export class SyncService {
   /** The time zone was sent this run (the server computes reminders in it). */
   private zoneSent = false;
   private api: ServerApi | null = null;
+  private target: Target | null = null;
+  private hubLink: HubLink | null = null;
+  private hubStarting: Promise<void> | null = null;
+  private hubTimer: ReturnType<typeof setTimeout> | null = null;
   private socket: WebSocket | null = null;
   private lastHeard = 0;
   private watchdog: ReturnType<typeof setInterval> | null = null;
@@ -259,6 +288,10 @@ export class SyncService {
     if (this.config) {
       this.deps.manager.setOutbox(true);
       this.connect();
+    } else if (hubEnabled()) {
+      // Queue changes from now on: the hub may take a moment to start.
+      this.deps.manager.setOutbox(true);
+      void this.startHub();
     }
     this.emit();
   }
@@ -266,6 +299,9 @@ export class SyncService {
   stop() {
     this.client?.stop();
     this.client = null;
+    this.target = null;
+    if (this.hubTimer) clearTimeout(this.hubTimer);
+    this.hubTimer = null;
     if (this.watchdog) clearInterval(this.watchdog);
     this.watchdog = null;
     if (this.fileTimer) clearTimeout(this.fileTimer);
@@ -284,7 +320,90 @@ export class SyncService {
     this.stop();
     if (!config || !account || !token) return;
     const api = new ServerApi(account.server, token);
-    this.api = api;
+    this.open({
+      kind: 'server',
+      workspaceId: config.workspaceId,
+      deviceId: config.deviceId,
+      api: () => api,
+      url: () => api.syncUrl(config.workspaceId),
+      token: () => token,
+    });
+  }
+
+  // --- The local hub -----------------------------------------------------------------
+
+  /**
+   * Sync this workspace with the local hub (a workspace that isn't on a server): the other
+   * Workspace apps on this computer see it there. The first time, all of it goes up.
+   */
+  private startHub(): Promise<void> {
+    if (!hubEnabled() || this.config) return Promise.resolve();
+    this.hubStarting ??= (async () => {
+      try {
+        const link = await connectHub();
+        if (this.config || this.target) return;
+        this.hubLink = link;
+        const { store, manager } = this.deps;
+        let workspace = store.getSetting<HubWorkspace>(HUB_WORKSPACE) ?? {
+          workspaceId: randomUUID(),
+          deviceId: randomUUID(),
+          uploaded: false,
+        };
+        if (!workspace.uploaded) {
+          store.outboxClear();
+          store.clearSyncedFiles();
+          store.setSetting(SYNC_CURSOR, 0);
+          manager.setOutbox(true);
+          manager.queueFullState();
+          workspace = { ...workspace, uploaded: true };
+          store.setSetting(HUB_WORKSPACE, workspace);
+        } else {
+          manager.setOutbox(true);
+        }
+        const { workspaceId, deviceId } = workspace;
+        this.open({
+          kind: 'hub',
+          workspaceId,
+          deviceId,
+          api: () => new ServerApi(this.hubLink!.baseUrl, this.hubLink!.token),
+          url: () => `${this.hubLink!.baseUrl.replace(/^http/, 'ws')}/api/sync/${workspaceId}`,
+          token: () => this.hubLink!.token,
+        });
+      } catch (error) {
+        console.warn('hub:', message(error));
+        this.hubTimer ??= setTimeout(() => {
+          this.hubTimer = null;
+          void this.startHub();
+        }, HUB_RETRY_MS);
+      } finally {
+        this.hubStarting = null;
+      }
+    })();
+    return this.hubStarting;
+  }
+
+  /** The hub went away (it crashed, or was replaced): find or start one for the next retry. */
+  private reviveHub() {
+    if (this.target?.kind !== 'hub' || this.hubStarting) return;
+    this.hubStarting = connectHub()
+      .then((link) => {
+        this.hubLink = link;
+      })
+      .catch((error: unknown) => console.warn('hub:', message(error)))
+      .finally(() => (this.hubStarting = null));
+  }
+
+  /** The hub's workspace for this database, and the link (for the other apps and tests). */
+  hubWorkspace(): { workspaceId: string; port: number } | null {
+    const workspace = this.deps.store.getSetting<HubWorkspace>(HUB_WORKSPACE);
+    return this.target?.kind === 'hub' && workspace && this.hubLink
+      ? { workspaceId: workspace.workspaceId, port: this.hubLink.port }
+      : null;
+  }
+
+  private open(target: Target) {
+    this.target = target;
+    this.api = target.api();
     const local = new LocalSyncStore(this.deps.store, this.deps.manager);
     const client = new SyncClient({
       store: {
@@ -312,10 +431,12 @@ export class SyncService {
         knownScopes: () => local.knownScopes(),
         scopeOf: (docId) => local.scopeOf(docId),
       },
-      deviceId: config.deviceId,
+      deviceId: target.deviceId,
       connect: (handlers) => {
-        const ws = new WebSocket(api.syncUrl(config.workspaceId), {
-          headers: { authorization: `Bearer ${token}` },
+        // The hub's address and token, as of now (a new hub may have taken over).
+        if (target.kind === 'hub') this.api = target.api();
+        const ws = new WebSocket(target.url(), {
+          headers: { authorization: `Bearer ${target.token()}` },
           maxPayload: 512 * 1024 * 1024,
           handshakeTimeout: 15_000,
         });
@@ -336,7 +457,9 @@ export class SyncService {
           if (this.socket === ws) this.socket = null;
           handlers.onClose(code, reason.toString());
         });
-        ws.on('error', () => {});
+        ws.on('error', () => {
+          if (target.kind === 'hub') this.reviveHub();
+        });
         return { send: (data) => ws.send(data), close: () => ws.close() };
       },
       onServerBehind: () => {
@@ -361,7 +484,7 @@ export class SyncService {
       this.status = status;
       if (status.state === 'live') {
         void this.uploadFiles();
-        void this.sendTimeZone();
+        if (target.kind === 'server') void this.sendTimeZone();
       }
       this.emit();
     });
@@ -526,6 +649,10 @@ export class SyncService {
     }
     this.deps.store.deleteSetting(ACCOUNT);
     this.deps.store.deleteSetting(TOKEN);
+    // Back on the hub: this database's state goes up again (the cursor was the server's).
+    const workspace = this.deps.store.getSetting<HubWorkspace>(HUB_WORKSPACE);
+    if (workspace) this.deps.store.setSetting(HUB_WORKSPACE, { ...workspace, uploaded: false });
+    void this.startHub();
     this.emit();
     return { ok: true };
   }
@@ -549,9 +676,9 @@ export class SyncService {
   }
 
   private async uploadFiles(): Promise<void> {
-    const config = this.config;
+    const target = this.target;
     const api = this.api;
-    if (this.uploading || !config || !api) return;
+    if (this.uploading || !target || !api) return;
     this.uploading = true;
     if (this.fileTimer) clearTimeout(this.fileTimer);
     this.fileTimer = null;
@@ -560,8 +687,8 @@ export class SyncService {
         const path = this.deps.files.resolve(file.id);
         if (!path) continue;
         try {
-          if (!(await api.hasFile(config.workspaceId, file.id))) {
-            await api.putFile(config.workspaceId, file, path);
+          if (!(await api.hasFile(target.workspaceId, file.id))) {
+            await api.putFile(target.workspaceId, file, path);
           }
         } catch (error) {
           // Too large for this server: it never will be; don't retry forever.
@@ -581,16 +708,16 @@ export class SyncService {
 
   /** Fetch an attachment this device doesn't have (made on another device). */
   fetchFile(id: string): Promise<boolean> {
-    const config = this.config;
+    const target = this.target;
     const api = this.api;
-    if (!config || !api) return Promise.resolve(false);
+    if (!target || !api) return Promise.resolve(false);
     let pending = this.downloads.get(id);
     if (!pending) {
       pending = (async () => {
         // A page can arrive before its attachment does (the other device uploads it
         // right after the edit): give the upload a little while.
         for (const wait of FILE_WAITS_MS) {
-          const file = await api.getFile(config.workspaceId, id);
+          const file = await api.getFile(target.workspaceId, id);
           if (file) {
             const ok = this.deps.files.importAs(id, file.bytes, file.name, file.mime);
             if (ok) this.deps.store.markFileSynced(id);
