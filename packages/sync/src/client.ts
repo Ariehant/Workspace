@@ -83,6 +83,11 @@ export type SyncStatus =
 
 export interface SyncClientOptions extends PresenceHooks {
   store: ClientStore;
+  /**
+   * `replica` (default): hold every doc, push the outbox. `signal`: presence, the online check
+   * and notifications only; the store is never read or written.
+   */
+  mode?: 'replica' | 'signal';
   connect: (handlers: SocketHandlers) => ClientSocket;
   deviceId: string;
   /** Reconnect delays: exponential from `minMs` up to `maxMs`, with jitter. */
@@ -127,7 +132,7 @@ export class SyncClient {
   private readonly o: Required<
     Omit<
       SyncClientOptions,
-      'onServerBehind' | 'onOversized' | 'onError' | 'onNotify' | keyof PresenceHooks
+      'onServerBehind' | 'onOversized' | 'onError' | 'onNotify' | 'mode' | keyof PresenceHooks
     >
   > &
     SyncClientOptions;
@@ -227,15 +232,16 @@ export class SyncClient {
 
   private async opened(generation: number) {
     try {
-      const cursor = await this.o.store.cursor();
-      const known = (await this.o.store.knownScopes?.()) ?? [];
+      const signal = this.o.mode === 'signal';
+      const cursor = signal ? 0 : await this.o.store.cursor();
+      const known = signal ? [] : ((await this.o.store.knownScopes?.()) ?? []);
       if (generation !== this.generation || !this.socket) return;
       this.helloCursor = cursor;
       this.socket.send(
         encodeClient({
           type: 'hello',
           protocol: PROTOCOL_VERSION,
-          mode: 'replica',
+          mode: signal ? 'signal' : 'replica',
           cursor,
           deviceId: this.o.deviceId,
           known,
@@ -292,7 +298,7 @@ export class SyncClient {
         await this.o.store.applyRemote(message.items, message.cursor);
         return;
       case 'caught-up':
-        if (message.cursor < this.helloCursor) {
+        if (this.o.mode !== 'signal' && message.cursor < this.helloCursor) {
           this.o.onServerBehind?.(message.cursor, this.helloCursor);
         }
         if (generation === this.generation && this.socket) {
@@ -356,7 +362,7 @@ export class SyncClient {
   }
 
   private async sendOutbox(): Promise<void> {
-    if (!this.ready) return;
+    if (!this.ready || this.o.mode === 'signal') return;
     if (this.sending) {
       this.sendAgain = true;
       return;

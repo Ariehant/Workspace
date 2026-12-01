@@ -97,9 +97,11 @@ sudo apt install ./apps/desktop/dist/workspace-app_*_amd64.deb
 | The workspace (pages, content)       | `~/.local/share/workspace-app/workspace.db` (honours `$XDG_DATA_HOME`) |
 | Attachments (images, PDFs, files)    | `~/.local/share/workspace-app/files/`                                  |
 | Chromium profile (caches, GPU state) | `~/.config/Workspace/`                                                 |
+| The local hub (see below)            | `~/.local/share/workspace-hub/` (`hub.db`, `files/`, `hub.log`)        |
 
 On Windows, the workspace and its attachments are in `%APPDATA%\workspace-app\` (`workspace.db`
-and `files\`), and Chromium's profile is in `%APPDATA%\Workspace\`. Paste
+and `files\`), Chromium's profile is in `%APPDATA%\Workspace\`, and the local hub's data is in
+`%APPDATA%\workspace-hub\`. Paste
 `%APPDATA%\workspace-app` into File Explorer's address bar to open the folder.
 
 With sync on, the database also holds the changes waiting to be sent, and the sign-in
@@ -199,6 +201,25 @@ Set `WORKSPACE_DATA_DIR` to keep a workspace somewhere else, for example one per
 ```sh
 WORKSPACE_DATA_DIR=~/notes/lab workspace-app
 ```
+
+## The local hub
+
+The Workspace apps on one computer (Workspace and Workspace Calendar) share a small background
+process, the **local hub**:
+
+- **One port:** it listens on `127.0.0.1` only (port 47821, or another free one), so the apps
+  reach each other without a server and without the network.
+- **Started on demand:** the first app that needs it starts it, and the others find it. It exits
+  by itself about a minute after the last app has quit, so it uses no memory while nothing runs.
+- **Your data:** it keeps a copy of each workspace in `workspace-hub/hub.db`, and its
+  attachments. Workspace puts a workspace there the first time it starts with the hub, then sends
+  each change as you make it, and the other apps' changes arrive live.
+- **Private to you:** every request needs the token in `workspace-hub/hub.json`, a file only your
+  account can read.
+
+A workspace you sync with a server keeps syncing with the server directly. To run Workspace
+without the hub, start it with `WORKSPACE_HUB=off`. The hub writes what it does to
+`workspace-hub/hub.log`.
 
 ## Sync
 
