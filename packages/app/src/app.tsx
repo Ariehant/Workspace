@@ -706,6 +706,8 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
       else if (key === 'w') run('close-tab');
       else if (key === '\\') run('toggle-sidebar');
       else if (key === 'k' || key === 'p') run('quick-find');
+      // Sync now (a workspace that syncs with its server by hand).
+      else if (key === 's' && platform.sync?.syncNow) void platform.sync.syncNow();
       else return;
       event.preventDefault();
     };
@@ -1058,6 +1060,7 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
               onCollapse={() => setSidebarOpen(false)}
               sync={syncInfo}
               onSync={() => setSettings('sync')}
+              onSyncNow={platform.sync?.syncNow ? () => void platform.sync!.syncNow!() : undefined}
               can={{
                 export: can(platform, 'export'),
                 import: can(platform, 'import'),

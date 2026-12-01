@@ -19,7 +19,8 @@
     "yjs": "^13.6.27"
   },
   "devDependencies": {
-    "@types/ws": "^8.18.2"
+    "@types/ws": "^8.18.2",
+    "@workspace/server": "workspace:*"
   },
   "license": "AGPL-3.0-or-later"
 }

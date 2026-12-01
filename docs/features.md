@@ -209,8 +209,9 @@ Database" on an empty page).
 These need the [self-hosted server](self-hosting.md).
 
 - **Sync between devices:** sign in with a password or single sign-on, upload this workspace or
-  use one from the server, and keep working offline. Changes and attachments sync when the
-  connection is back, and edits made on both sides merge.
+  use one from the server, and keep working offline. Changes stay on the computer until you sync
+  (**Sync now** or Ctrl+S), through its local hub, and edits made on both sides merge. Who's
+  online, Ping, cursors and notifications stay live meanwhile.
 - **The web app:** the same UI in a browser, at your server's address. It keeps only the pages
   you open, and works while connected. It exports Markdown & CSV and HTML (made by the server)
   and PDF (through the browser's print); import and backups are desktop features.

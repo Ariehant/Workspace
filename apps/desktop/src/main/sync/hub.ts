@@ -4,7 +4,8 @@
  * binary as Node (`ELECTRON_RUN_AS_NODE`) and the bundled `hub.js`; it exits by itself once
  * no app has used it for a minute.
  *
- * `WORKSPACE_HUB=off` keeps the desktop off the hub (it then works alone, as before).
+ * `WORKSPACE_HUB=off` keeps the desktop off the hub: it then works alone, and syncs with a server
+ * directly and live, as before.
  */
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +16,12 @@ import { app } from 'electron';
 export type { HubLink };
 
 export const hubEnabled = () => process.env.WORKSPACE_HUB !== 'off';
+
+/**
+ * `WORKSPACE_SYNC_AUTO=1`: the hub syncs with the server as changes are made, instead of on
+ * Sync now (the hub reads the same variable). The end-to-end tests of collaboration use it.
+ */
+export const syncAuto = () => process.env.WORKSPACE_SYNC_AUTO === '1';
 
 const hubScript = () => fileURLToPath(new URL('./hub.js', import.meta.url));
 

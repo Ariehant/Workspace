@@ -132,6 +132,8 @@ export interface SidebarProps {
   /** Sync status (hosts that sync), and opening Settings → Sync. */
   sync?: SyncInfo | null;
   onSync?(): void;
+  /** Sync now (a workspace that syncs with its server by hand). */
+  onSyncNow?(): void;
   /** What the host can do (hides the rest). */
   can: { export: boolean; import: boolean; backup: boolean };
   account?: AccountInfo;
@@ -406,7 +408,9 @@ export function Sidebar(props: SidebarProps) {
             </span>
           </button>
         )}
-        {props.sync && props.onSync && <SyncIndicator info={props.sync} onOpen={props.onSync} />}
+        {props.sync && props.onSync && (
+          <SyncIndicator info={props.sync} onOpen={props.onSync} onSyncNow={props.onSyncNow} />
+        )}
         {props.team && (
           <button
             type="button"
