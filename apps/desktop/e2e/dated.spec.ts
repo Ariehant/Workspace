@@ -10,6 +10,12 @@ const y = now.getFullYear();
 const m = now.getMonth();
 const iso = (day: number) =>
   `${y}-${String(m + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+/**
+ * Build's first day: one from the 11th to the 14th on a Monday to Thursday, so Build stretched
+ * two days later stays in one week row whether weeks start on Sunday or Monday (a bar across
+ * two rows is two elements).
+ */
+const BUILD = [11, 12, 13, 14].find((d) => [1, 2, 3, 4].includes(new Date(y, m, d).getDay()))!;
 const shown = (day: number) =>
   new Date(y, m, day).toLocaleDateString('en-US', {
     month: 'short',
@@ -43,13 +49,13 @@ async function dragTo(window: Page, from: Locator, to: Locator, offset = { x: 10
   await window.mouse.up();
 }
 
-/** Plan: Design on the 10th, Build on the 12th, Test without a date. */
-async function seed(window: Page) {
+/** Plan: Design on the 10th, Build on `build` (the 12th), Test without a date. */
+async function seed(window: Page, build = 12) {
   await newDatabase(window, 'Plan');
   await addProperty(window, 'Date', 'When');
   for (const title of ['Design', 'Build', 'Test']) await addRow(window, title);
   await setDate(window, 'Design', 'When', iso(10));
-  await setDate(window, 'Build', 'When', iso(12));
+  await setDate(window, 'Build', 'When', iso(build));
 }
 
 test('calendar: rows on their days; drag to reschedule and resize, place undated rows, add on a day', async ({
@@ -57,7 +63,7 @@ test('calendar: rows on their days; drag to reschedule and resize, place undated
 }) => {
   const first = await launch();
   let { window } = first;
-  await seed(window);
+  await seed(window, BUILD);
   await addView(window, 'Calendar');
   const calendar = window.getByTestId('calendar-view');
   const day = (n: number) => calendar.locator(`[data-day="${iso(n)}"]`);
@@ -84,12 +90,12 @@ test('calendar: rows on their days; drag to reschedule and resize, place undated
   };
   await expect.poll(() => at('Design')).toBe(iso(17));
 
-  // Stretch Build to the 14th by its right edge.
+  // Stretch Build two days later by its right edge.
   await event('Build').hover();
-  await dragTo(window, event('Build').getByRole('separator'), day(14), { x: 2, y: 8 });
+  await dragTo(window, event('Build').getByRole('separator'), day(BUILD + 2), { x: 2, y: 8 });
   await expect
     .poll(async () => (await event('Build').boundingBox())!.width)
-    .toBeGreaterThan((await day(12).boundingBox())!.width * 2);
+    .toBeGreaterThan((await day(BUILD).boundingBox())!.width * 2);
 
   // Undated rows wait in the "No date" panel; drag one onto a day.
   await calendar.getByRole('button', { name: 'No date (1)' }).click();
@@ -119,7 +125,9 @@ test('calendar: rows on their days; drag to reschedule and resize, place undated
   // The table agrees, and it's all kept.
   await db(window).getByRole('tab', { name: 'Table' }).click();
   await expect(await cell(window, 'Design', 'When')).toHaveText(shown(17));
-  await expect(await cell(window, 'Build', 'When')).toHaveText(`${shown(12)} → ${shown(14)}`);
+  await expect(await cell(window, 'Build', 'When')).toHaveText(
+    `${shown(BUILD)} → ${shown(BUILD + 2)}`,
+  );
   await expect(await cell(window, 'Test', 'When')).toHaveText(shown(20));
   await quit(first.app);
   ({ window } = await launch());
