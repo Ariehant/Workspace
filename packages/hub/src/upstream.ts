@@ -42,9 +42,12 @@ export interface SyncSummary {
 
 export interface UpstreamStatus {
   linked: boolean;
+  /** Syncing with the server now (Sync now, or a live link still catching up). */
   syncing: boolean;
   /** Changes made on this computer that the server doesn't have yet. */
   pending: number;
+  /** The newest seq of the hub's log: an app that has applied less is still catching up. */
+  latest: number;
   lastSyncedAt: number | null;
   error: string | null;
 }
@@ -107,11 +110,18 @@ export class Upstream {
     const state = this.store.upstream(workspaceId);
     return {
       linked: this.links.has(workspaceId),
-      syncing: this.running.has(workspaceId),
+      syncing: this.running.has(workspaceId) || this.catchingUp(workspaceId),
       pending: this.store.unsentCount(workspaceId),
+      latest: this.store.latestSync(workspaceId),
       lastSyncedAt: state.lastSyncedAt,
       error: this.errors.get(workspaceId) ?? null,
     };
+  }
+
+  /** A live link (auto mode) connected and still taking the server's changes. */
+  private catchingUp(workspaceId: string): boolean {
+    const state = this.live.get(workspaceId)?.state.state;
+    return state === 'connecting' || state === 'catching-up';
   }
 
   /** An app added an attachment: in auto mode, send it now. */
