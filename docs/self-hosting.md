@@ -150,6 +150,10 @@ cd infra && docker compose up -d --build
 
 Back up first: migrations only go forward.
 
+The desktop apps and the server speak one sync protocol version. When it changes (version 8
+adds _signal_ connections: presence, the online check and notifications, without pages), update
+the server and the apps together; an app on another version is told to update and doesn't sync.
+
 ## Running under systemd
 
 [`workspace.service`](../infra/workspace.service) starts the stack at boot, from

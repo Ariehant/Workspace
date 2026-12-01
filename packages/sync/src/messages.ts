@@ -39,11 +39,16 @@
  * Version 7 adds the online check: a client asks who's there for a doc (`ping`); the server
  * passes it to the connected devices of everyone else who may read the doc (`pinged`, with a
  * ticket), each answers (`pong`), and the server tells the asker who did (`acked`).
+ *
+ * Version 8 adds *signal* connections (`hello` mode `signal`): presence, the online check and
+ * notifications only. The server sends them no updates (`caught-up` right after hello, at the
+ * log's end), and they may not push or open docs. A local hub keeps one open to the server
+ * while pages and databases sync only when the person asks.
  */
 import * as encoding from 'lib0/encoding';
 import * as decoding from 'lib0/decoding';
 
-export const PROTOCOL_VERSION = 7;
+export const PROTOCOL_VERSION = 8;
 
 /** Largest message a client may send (the server's WebSocket limit). */
 export const MAX_CLIENT_MESSAGE_BYTES = 16 * 1024 * 1024;
@@ -62,7 +67,9 @@ export const MAX_NOTIFY_BYTES = 64 * 1024;
 export const MAX_PING_ID_LENGTH = 64;
 const MAX_NAME_LENGTH = 200;
 
-export type SyncMode = 'replica' | 'partial';
+export type SyncMode = 'replica' | 'partial' | 'signal';
+/** Their numbers on the wire. */
+const MODES: readonly SyncMode[] = ['replica', 'partial', 'signal'];
 
 export interface PushItem {
   /** The client's own id for the update (its outbox row), echoed in the ack. */
@@ -196,7 +203,7 @@ export function encodeClient(message: ClientMessage): Uint8Array {
     case 'hello':
       encoding.writeVarUint(e, T.hello);
       encoding.writeVarUint(e, message.protocol);
-      encoding.writeVarUint(e, message.mode === 'replica' ? 0 : 1);
+      encoding.writeVarUint(e, MODES.indexOf(message.mode));
       encoding.writeVarUint(e, message.cursor);
       encoding.writeVarString(e, message.deviceId);
       encoding.writeVarUint(e, message.known.length);
@@ -387,7 +394,7 @@ export function decodeClient(data: Uint8Array): ClientMessage {
     case T.hello: {
       const protocol = r.uint();
       const mode = r.uint();
-      if (mode > 1) throw new ProtocolError('Unknown mode');
+      if (mode >= MODES.length) throw new ProtocolError('Unknown mode');
       const cursor = r.uint();
       const deviceId = r.string(DEVICE_ID_LENGTH);
       const count = r.uint();
@@ -397,7 +404,7 @@ export function decodeClient(data: Uint8Array): ClientMessage {
       message = {
         type: 'hello',
         protocol,
-        mode: mode === 0 ? 'replica' : 'partial',
+        mode: MODES[mode]!,
         cursor,
         deviceId,
         known,

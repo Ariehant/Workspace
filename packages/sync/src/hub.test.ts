@@ -47,8 +47,11 @@ function setup(options: HubOptions = {}) {
       access,
     );
     const send = (message: ClientMessage) => connection.receive(encodeClient(message));
-    const hello = (cursor = 0, deviceId = 'dev', mode: 'replica' | 'partial' = 'replica') =>
-      send({ type: 'hello', protocol: PROTOCOL_VERSION, mode, cursor, deviceId, known: [] });
+    const hello = (
+      cursor = 0,
+      deviceId = 'dev',
+      mode: 'replica' | 'partial' | 'signal' = 'replica',
+    ) => send({ type: 'hello', protocol: PROTOCOL_VERSION, mode, cursor, deviceId, known: [] });
     return { received, peer, connection, send, hello, hub };
   };
   return { store, hub, open };
@@ -534,6 +537,56 @@ describe('SyncHub', () => {
     gus.send({ type: 'ping', docId: 'p', nonce: 'g', manual: true });
     await sleep(20);
     expect(ofType(bob.received, 'pinged')).toHaveLength(2);
+  });
+
+  it('signal connections: presence, pings and notifications, but no updates and no pushes', async () => {
+    const { open, hub } = setup();
+    const readable: DocPolicy = { canRead: (d) => d === 'p', canWrite: () => true };
+    const writer = open({ userId: 'u-ada', userName: 'Ada', policy: readable });
+    writer.hello(0, 'A');
+    writer.send({ type: 'push', items: [{ localId: 1, docId: 'p', update: edit('before') }] });
+    await until(() => ofType(writer.received, 'ack').length === 1);
+
+    // Bob's hub, signal only: caught up at once, at the log's end, with no updates.
+    const signal = open({ userId: 'u-bob', userName: 'Bob', policy: readable });
+    signal.hello(0, 'B-hub', 'signal');
+    await until(() => ofType(signal.received, 'caught-up').length === 1);
+    expect(ofType(signal.received, 'caught-up')[0]!.cursor).toBe(1);
+    writer.send({ type: 'push', items: [{ localId: 2, docId: 'p', update: edit('after') }] });
+    await until(() => ofType(writer.received, 'ack').length === 2);
+    await sleep(20);
+    expect(ofType(signal.received, 'updates')).toEqual([]);
+
+    // Presence both ways.
+    const said = (state: object, clientID: number) =>
+      encodeAwareness([{ clientID, clock: 1, state: JSON.stringify(state) }]);
+    writer.send({ type: 'watch', docId: 'p' });
+    signal.send({ type: 'watch', docId: 'p' });
+    writer.send({ type: 'awareness', docId: 'p', update: said({ cursor: 1 }, 7) });
+    await until(() => ofType(signal.received, 'awareness').length > 0);
+    signal.send({ type: 'awareness', docId: 'p', update: said({ cursor: 2 }, 8) });
+    await until(() => ofType(writer.received, 'awareness').length > 0);
+
+    // The online check: pinged, and the answer goes back.
+    writer.send({ type: 'ping', docId: 'p', nonce: 'n1', manual: true });
+    await until(() => ofType(signal.received, 'pinged').length === 1);
+    signal.send({ type: 'pong', ticket: ofType(signal.received, 'pinged')[0]!.ticket });
+    await until(() => ofType(writer.received, 'acked').length === 1);
+    expect(ofType(writer.received, 'acked')[0]).toMatchObject({ userId: 'u-bob', name: 'Bob' });
+
+    // Notifications.
+    hub.deliver(WS, 'u-bob', '{"kind":"mention"}');
+    await until(() => ofType(signal.received, 'notify').length === 1);
+
+    // A push or an open is a protocol error.
+    signal.send({ type: 'push', items: [{ localId: 1, docId: 'p', update: edit('x') }] });
+    await until(() => signal.peer.closed !== null);
+    expect(signal.peer.closed!.code).toBe(CloseCode.protocol);
+    const opener = open({ userId: 'u-bob', policy: readable });
+    opener.hello(0, 'B2', 'signal');
+    opener.send({ type: 'open', docId: 'p' });
+    await until(() => opener.peer.closed !== null);
+    expect(opener.peer.closed!.code).toBe(CloseCode.protocol);
   });
 
   it('presence: stamps the account on each state, relays to readers watching, and cleans up', async () => {
