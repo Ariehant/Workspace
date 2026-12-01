@@ -359,7 +359,14 @@ app.whenReady().then(() => {
     automations.start();
   }
   nativeTheme.themeSource = store.getSetting<ThemeSource>('ui.theme') ?? 'system';
-  Menu.setApplicationMenu(buildMenu(() => createWindow(), zoom, isDev));
+  Menu.setApplicationMenu(
+    buildMenu(
+      () => createWindow(),
+      zoom,
+      isDev,
+      () => void sync.syncNow(),
+    ),
+  );
   // Handle workspace:// links system-wide (the .deb also registers the MIME type).
   if (app.isPackaged) app.setAsDefaultProtocolClient(LINK_SCHEME);
   const startLink = process.argv.map(parsePageUrl).find((link) => link !== null);

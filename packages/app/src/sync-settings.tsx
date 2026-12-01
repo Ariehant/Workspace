@@ -33,6 +33,7 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /** One line for the sidebar: what sync is doing now. */
 export function syncLabel(info: SyncInfo): string {
+  if (info.syncing) return 'Syncing…';
   switch (info.state) {
     case 'off':
       return info.mode === 'account' ? 'Choose a workspace to sync' : 'Sync is off';
@@ -41,6 +42,8 @@ export function syncLabel(info: SyncInfo): string {
     case 'catching-up':
       return 'Syncing…';
     case 'live':
+      // By hand: what waits for Sync now.
+      if (info.manual && info.pending > 0) return `${plural(info.pending, 'change')} to sync`;
       if (info.pending > 0) return `Syncing ${plural(info.pending, 'change')}`;
       if (info.files > 0) return `Uploading ${plural(info.files, 'file')}`;
       return 'Synced';
@@ -57,10 +60,14 @@ export function syncLabel(info: SyncInfo): string {
 
 function SyncIcon({ info, size = 14 }: { info: SyncInfo; size?: number }) {
   const busy =
+    info.syncing ||
     info.state === 'connecting' ||
     info.state === 'catching-up' ||
-    (info.state === 'live' && (info.pending > 0 || info.files > 0));
+    (info.state === 'live' && !info.manual && (info.pending > 0 || info.files > 0));
   if (busy) return <RefreshCw size={size} className="animate-spin text-accent" />;
+  if (info.state === 'live' && info.manual && info.pending > 0) {
+    return <CloudUpload size={size} className="text-accent" />;
+  }
   if (info.state === 'live') return <Cloud size={size} className="text-success" />;
   if (info.state === 'unauthorized' || info.state === 'error') {
     return <AlertTriangle size={size} className="text-danger" />;
@@ -70,20 +77,45 @@ function SyncIcon({ info, size = 14 }: { info: SyncInfo; size?: number }) {
 }
 
 /** The sidebar's sync line: opens Settings → Sync. */
-export function SyncIndicator({ info, onOpen }: { info: SyncInfo; onOpen(): void }) {
+export function SyncIndicator({
+  info,
+  onOpen,
+  onSyncNow,
+}: {
+  info: SyncInfo;
+  onOpen(): void;
+  /** Sync now (a workspace that syncs by hand). */
+  onSyncNow?(): void;
+}) {
+  const manual = info.manual && info.mode === 'on' && onSyncNow;
   return (
     <>
-      <button
-        type="button"
-        onClick={onOpen}
-        data-testid="sync-indicator"
-        data-state={info.state}
-        title={info.reason ?? undefined}
-        className="flex h-7 w-full items-center gap-2 rounded-md px-2 text-sm text-muted hover:bg-hover"
-      >
-        <SyncIcon info={info} size={16} />
-        <span className="min-w-0 flex-1 truncate text-left">{syncLabel(info)}</span>
-      </button>
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          onClick={onOpen}
+          data-testid="sync-indicator"
+          data-state={info.state}
+          data-synced-at={info.lastSyncedAt ?? undefined}
+          title={info.reason ?? undefined}
+          className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-sm text-muted hover:bg-hover"
+        >
+          <SyncIcon info={info} size={16} />
+          <span className="min-w-0 flex-1 truncate text-left">{syncLabel(info)}</span>
+        </button>
+        {manual && (
+          <button
+            type="button"
+            onClick={onSyncNow}
+            disabled={info.syncing}
+            data-testid="sync-now"
+            title="Send and get changes now (Ctrl+S)"
+            className="h-7 shrink-0 rounded-md px-2 text-xs font-medium text-accent hover:bg-hover disabled:opacity-50"
+          >
+            Sync now
+          </button>
+        )}
+      </div>
       {/* Screen readers hear when the state changes (not each change counted). */}
       <span role="status" className="sr-only">
         {syncAnnouncement(info)}
@@ -545,7 +577,24 @@ function Status({ sync, info }: { sync: SyncPlatform; info: SyncInfo }) {
         {(info.state === 'offline' || info.state === 'error') && (
           <Button onClick={() => sync.retry()}>Retry now</Button>
         )}
+        {info.manual && sync.syncNow && (
+          <Button
+            variant="primary"
+            disabled={info.syncing}
+            data-testid="sync-settings-now"
+            onClick={() => void sync.syncNow!()}
+          >
+            Sync now
+          </Button>
+        )}
       </div>
+      {info.manual && (
+        <p className="text-xs text-muted">
+          Your changes stay on this computer (shared with its other Workspace apps) until you sync:
+          press <b>Sync now</b> or Ctrl+S to send them to the server and get everyone else’s. Who’s
+          online, cursors and notifications stay live.
+        </p>
+      )}
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
         {rows.map(([label, value]) => (
           <div key={label} className="contents">

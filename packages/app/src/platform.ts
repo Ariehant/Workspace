@@ -330,6 +330,13 @@ export interface SyncInfo {
   /** Attachments waiting to upload. */
   files: number;
   lastSyncedAt: number | null;
+  /**
+   * Changes reach the server only on Sync now (through the local hub); `pending` counts what
+   * hasn't. Absent: as soon as they're made.
+   */
+  manual?: boolean;
+  /** A Sync now is running. */
+  syncing?: boolean;
   /** The session token is encrypted with the system keyring. */
   secureStorage: boolean;
   /** The scopes the person can read (`null` until the server has said, or not syncing). */
@@ -374,6 +381,8 @@ export interface SyncPlatform {
   /** Stop syncing and sign out (the pages stay on this device). */
   disable(): Promise<SyncResult>;
   retry(): void;
+  /** Send and get changes now (a workspace that syncs by hand; see `SyncInfo.manual`). */
+  syncNow?(): Promise<SyncResult>;
 }
 
 export interface ImportReport {

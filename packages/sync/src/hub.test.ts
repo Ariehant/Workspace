@@ -205,6 +205,26 @@ describe('SyncHub', () => {
     expect(desk.peer.closed!.code).toBe(CloseCode.protocol);
   });
 
+  it('sends a doc’s copy from the log when told it was replaced', async () => {
+    const { store, open } = setup();
+    await store.append(WS, [{ docId: 'p', data: edit('server text'), deviceId: null }]);
+    const desk = open();
+    const web = open();
+    desk.hello(0, 'desk');
+    web.hello(0, 'web', 'partial');
+    await until(() => ofType(desk.received, 'caught-up').length === 1);
+    await until(() => ofType(web.received, 'caught-up').length === 1);
+    desk.connection.resetDoc('p');
+    web.connection.resetDoc('p');
+    await until(() => ofType(desk.received, 'state').length === 1);
+    const [state] = ofType(desk.received, 'state');
+    expect(state!.docId).toBe('p');
+    expect(contentsOf(state!.update).t).toBe('server text');
+    // A partial client only hears of docs it has open.
+    await sleep(10);
+    expect(ofType(web.received, 'state')).toEqual([]);
+  });
+
   it('refuses malformed updates', async () => {
     const { store, open } = setup();
     const a = open();

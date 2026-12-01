@@ -450,6 +450,23 @@ export class SyncConnection {
     return this.access.userId ?? null;
   }
 
+  /**
+   * The doc's copy in the log was replaced (a hub's server refused changes to it): the
+   * client throws its own away for the log's. Handled in order with the client's messages.
+   */
+  resetDoc(docId: string): void {
+    this.queue = this.queue
+      .then(async () => {
+        if (this.closed || !this.mode || !this.canRead(docId)) return;
+        if (this.mode === 'partial' && !this.openDocs.has(docId)) return;
+        const state = await this.hub.store.docState(this.workspace.id, docId);
+        if (this.closed) return;
+        this.wiped.add(docId);
+        this.send({ type: 'state', docId, update: state ?? EMPTY_DOC_UPDATE });
+      })
+      .catch((error) => this.fail(error));
+  }
+
   /** @internal A notification for this connection's user. */
   sendNotify(payload: string): void {
     this.send({ type: 'notify', payload });
