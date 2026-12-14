@@ -5,6 +5,8 @@
  * AI apps and disconnects it.
  */
 import { createHash, randomBytes } from 'node:crypto';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { expect, test } from '@playwright/test';
@@ -20,8 +22,26 @@ test.afterAll(async () => {
   await server?.stop();
 });
 
-/** Where the app receives the code (nothing listens: the browser's request is caught). */
-const CALLBACK = 'http://127.0.0.1:9/oauth/callback';
+/**
+ * Where the app receives the code: a server of its own on this computer, as a desktop or
+ * command-line agent has (a browser follows the redirect there).
+ */
+async function callbackServer() {
+  let answer: URL | null = null;
+  const server = createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    // Only the callback (a browser asks for a favicon too).
+    if (url.pathname === '/oauth/callback') answer = url;
+    res.end('Connected. You can close this window.');
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const { port } = server.address() as AddressInfo;
+  return {
+    url: `http://127.0.0.1:${port}/oauth/callback`,
+    answer: () => answer,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
 
 test('an AI app is allowed by its person, works as her, and is disconnected', async ({
   browser,
@@ -39,6 +59,8 @@ test('an AI app is allowed by its person, works as her, and is disconnected', as
   await expect(ada.getByTestId('sidebar-page-title')).toHaveText(['Getting started']);
 
   // The app registers, and sends Ada (signed out, in another browser) to authorize it.
+  const app = await callbackServer();
+  const CALLBACK = app.url;
   const registered = (await (
     await fetch(`${server.base}/oauth/register`, {
       method: 'POST',
@@ -62,11 +84,6 @@ test('an AI app is allowed by its person, works as her, and is disconnected', as
 
   const context = await browser.newContext();
   const page = await context.newPage();
-  let answer: URL | null = null;
-  await page.route(`${CALLBACK}**`, (route) => {
-    answer = new URL(route.request().url());
-    return route.fulfill({ status: 200, body: 'Connected. You can close this window.' });
-  });
   await page.goto(authorize.href);
   // Signed out: Workspace's sign-in first, then straight back to the app's request.
   await page.getByLabel('Email').fill('ada@lab.io');
@@ -78,8 +95,10 @@ test('an AI app is allowed by its person, works as her, and is disconnected', as
   await expect(page.getByLabel('Workspace')).toHaveValue(/.+/);
   await expect(page.getByLabel(/Read and edit/)).toBeChecked();
   await page.getByRole('button', { name: 'Allow' }).click();
-  await expect.poll(() => answer?.searchParams.get('state')).toBe('st-1');
-  const back = answer! as URL;
+  await expect.poll(() => app.answer()?.searchParams.get('state')).toBe('st-1');
+  await expect(page.getByText('Connected. You can close this window.')).toBeVisible();
+  await app.close();
+  const back = app.answer()!;
   expect(back.searchParams.get('iss')).toBe(server.base);
 
   // The app takes its tokens and works in the workspace, as Ada.
