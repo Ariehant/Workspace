@@ -109,7 +109,7 @@ importers:
         version: 4.14.0(playwright-core@1.63.0)
       '@modelcontextprotocol/sdk':
         specifier: 1.32.2
-        version: 1.32.2(zod@3.25.76)
+        version: 1.32.2(zod@4.6.5)
       '@playwright/test':
         specifier: ^1.63.0
         version: 1.63.0
@@ -197,6 +197,9 @@ importers:
       yjs:
         specifier: ^13.6.27
         version: 13.6.33
+      zod:
+        specifier: 4.6.5
+        version: 4.6.5
 
   apps/server:
     dependencies:
@@ -605,7 +608,7 @@ importers:
     dependencies:
       '@modelcontextprotocol/sdk':
         specifier: 1.32.2
-        version: 1.32.2(zod@3.25.76)
+        version: 1.32.2(zod@4.6.5)
       '@workspace/api-core':
         specifier: workspace:*
         version: link:../api-core
@@ -627,6 +630,9 @@ importers:
       yjs:
         specifier: ^13.6.27
         version: 13.6.33
+      zod:
+        specifier: 4.6.5
+        version: 4.6.5
     devDependencies:
       '@types/ws':
         specifier: ^8.18.2
