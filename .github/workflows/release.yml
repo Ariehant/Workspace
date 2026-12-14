@@ -97,7 +97,7 @@ jobs:
       - name: 'Workspace: .deb, AppImage, Snap and Flatpak'
         run: |
           pnpm --filter @workspace/desktop build
-          cd apps/desktop && npx electron-builder --linux deb AppImage snap flatpak --publish never
+          cd apps/desktop && pnpm exec electron-builder --linux deb AppImage snap flatpak --publish never
       - name: 'Workspace Calendar: .deb and AppImage'
         run: pnpm --filter @workspace/calendar package:linux
       - name: The AppImages update themselves (from this version to the next)
