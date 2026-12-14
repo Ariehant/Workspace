@@ -314,8 +314,14 @@ export function createMcpServer(ctx: McpContext, info: McpInfo): McpServer {
         'Rows of a database, filtered and sorted in the Notion API’s format, e.g. filter {"property":"Status","status":{"equals":"Done"}} and sorts [{"property":"Due","direction":"ascending"}]. Pages through with start_cursor.',
       inputSchema: {
         id,
-        filter: z.record(z.unknown()).optional().describe('A Notion database filter object'),
-        sorts: z.array(z.record(z.unknown())).optional().describe('Notion sort objects'),
+        filter: z
+          .record(z.string(), z.unknown())
+          .optional()
+          .describe('A Notion database filter object'),
+        sorts: z
+          .array(z.record(z.string(), z.unknown()))
+          .optional()
+          .describe('Notion sort objects'),
         page_size: z.number().int().min(1).max(100).optional(),
         start_cursor: z.string().max(200).optional(),
       },
@@ -355,7 +361,7 @@ export function createMcpServer(ctx: McpContext, info: McpInfo): McpServer {
   // --- Changing -----------------------------------------------------------------------
 
   const properties = z
-    .record(z.unknown())
+    .record(z.string(), z.unknown())
     .optional()
     .describe(
       'Property values in the Notion API’s format, e.g. {"Due":{"date":{"start":"2026-12-15"}},"Status":{"status":{"name":"Doing"}}}',
