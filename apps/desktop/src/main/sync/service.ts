@@ -250,7 +250,7 @@ export class SyncService {
     const path =
       request.path === 'me' || request.path.startsWith('me/') || request.path === 'config'
         ? `/api/auth/${request.path}`
-        : request.path.startsWith('unsplash/')
+        : request.path.startsWith('unsplash/') || request.path.startsWith('agents/connections')
           ? `/api/${request.path}`
           : `/api/workspaces/${config.workspaceId}/${request.path}`;
     try {

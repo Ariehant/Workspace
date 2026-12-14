@@ -1,0 +1,25 @@
+{
+  "name": "@workspace/mcp",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The Model Context Protocol server for AI agents, over the /v1 API (api-core), for the server and the local hub",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@workspace/api-core": "workspace:*",
+    "@workspace/api-model": "workspace:*",
+    "zod": "^3.25.76"
+  },
+  "license": "AGPL-3.0-or-later",
+  "devDependencies": {
+    "@workspace/core": "workspace:*",
+    "yjs": "^13.6.27"
+  }
+}

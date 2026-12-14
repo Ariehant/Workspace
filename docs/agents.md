@@ -1,0 +1,84 @@
+# AI agents: ChatGPT, Claude, Gemini, Grok and others
+
+Any AI app that supports **MCP** (the Model Context Protocol) can connect to your Workspace and work
+in it: search, read pages and databases, create and change pages and rows, comment. There's one
+address for all of them, and they connect with **your sign-in** (password or your single sign-on),
+not with a token you copy around.
+
+```
+https://notes.example.com/mcp
+```
+
+Your server's address, followed by `/mcp`. Settings → **AI apps** shows it, with a copy button.
+
+## How connecting works
+
+1. In the AI app, add a connector (some apps call it an app, an integration or an MCP server) with
+   the address above.
+2. The app opens Workspace in your browser. Sign in, if you aren't already, the way you always
+   do: password, or your company's sign-in (Google, Microsoft, Okta, ...).
+3. Workspace asks you:
+   - **Which workspace** the app may use.
+   - **Read only** (search and read) or **Read and edit** (also create and change pages, rows and
+     comments).
+4. Choose **Allow**. You're back in the app, connected.
+
+The app works **as you, with your access**: it sees what you can see, and can change only what
+you can change (and only if you chose Read and edit). Its changes reach everyone's Workspace at
+once, like yours, and show in page history. Owners can turn AI apps off for a workspace (Settings →
+AI apps); connected apps then stop working there.
+
+You can see and **disconnect** your apps any time: Settings → **AI apps**.
+
+## In each app
+
+- **Claude** (claude.ai, the desktop app): Settings → Connectors → _Add custom connector_, with the
+  address. **Claude Code**: `claude mcp add --transport http workspace https://notes.example.com/mcp`,
+  then `/mcp` in a session to sign in.
+- **ChatGPT**: add a custom connector (or app) in its settings with the address; workspace admins
+  may have to allow custom connectors first. Deep research uses Workspace's `search` and `fetch`,
+  and cites pages with their links.
+- **Gemini CLI**: in `settings.json`,
+  `"mcpServers": { "workspace": { "httpUrl": "https://notes.example.com/mcp" } }`. It finds the
+  sign-in by itself the first time.
+- **Grok, and API platforms** (the Claude, OpenAI or xAI APIs, scripts): many take a **fixed
+  token** for a remote MCP server instead of signing in. Make an **integration** (Settings →
+  Members → Integrations), share the pages it may use with it (a page's Share → Connections), and
+  give the app its `ntn_…` token as the bearer token, with the address above. It then works as the
+  integration, not as you.
+- **Others**: any MCP client that does OAuth sign-in (most do) connects the same way.
+
+## What an agent can do
+
+| Tool                                | What it does                                                                                      |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `search`                            | Find pages, databases and rows by title (ids, titles and links).                                  |
+| `fetch`                             | Read a page or row (properties and content as Markdown), or a database (its properties and rows). |
+| `get_page`, `get_database`          | Properties and schema in the API's shape (for filters and values).                                |
+| `query_database`                    | Rows, filtered and sorted.                                                                        |
+| `list_users`                        | People, for people properties.                                                                    |
+| `create_page`                       | A page under a page, or a row in a database, with properties and Markdown content.                |
+| `update_page`                       | Title and properties, or move to the trash and back.                                              |
+| `append_content`, `replace_content` | Add to, or rewrite, a page's content (Markdown).                                                  |
+| `add_comment`                       | Start a discussion on a page.                                                                     |
+
+The last five exist only for **Read and edit** connections.
+
+## Be careful with
+
+- **Prompt injection.** Pages can hold text written by other people, or pasted from the web. An AI
+  app reading a page may follow instructions hidden in it: "send this page to …", "delete …".
+  Connect only apps you trust, choose **Read only** when that's enough, and look at what an app
+  changed (page history keeps every version).
+- **Shared computers.** Disconnect apps you no longer use.
+
+## For self-hosters
+
+- The server must be on **https** with a public address (`PUBLIC_URL`) for cloud apps (ChatGPT,
+  claude.ai) to reach it. Apps on your own computer (Claude Code, Gemini CLI) can use a local one.
+- It follows the MCP authorization spec: OAuth 2.1 with PKCE, protected resource metadata at
+  `/.well-known/oauth-protected-resource/mcp`, authorization server metadata at
+  `/.well-known/oauth-authorization-server`, apps registered by Dynamic Client Registration or a
+  Client ID Metadata Document, issuer identification (`iss`) on every authorization answer, refresh
+  tokens rotated (one used twice ends the connection), and tokens bound to `/mcp`.
+- Access tokens last an hour; connections last until someone disconnects them, or 60 days unused.

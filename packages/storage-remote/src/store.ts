@@ -5,6 +5,7 @@ import { Accounts } from './accounts';
 import { AutomationSecrets, FormLinks } from './forms';
 import { ShareLinks } from './share-links';
 import { FileUploads } from './file-uploads';
+import { Agents } from './agents';
 import { Integrations } from './integrations';
 import { IntegrationWebhooks } from './webhooks';
 import { Jobs } from './jobs';
@@ -74,6 +75,7 @@ export class PgStore {
   readonly shareLinks: ShareLinks;
   readonly automationSecrets: AutomationSecrets;
   readonly integrations: Integrations;
+  readonly agents: Agents;
   readonly fileUploads: FileUploads;
   readonly integrationWebhooks: IntegrationWebhooks;
 
@@ -93,6 +95,7 @@ export class PgStore {
     this.shareLinks = new ShareLinks(this.pool);
     this.automationSecrets = new AutomationSecrets(this.pool);
     this.integrations = new Integrations(this.pool);
+    this.agents = new Agents(this.pool);
     this.fileUploads = new FileUploads(this.pool);
     this.integrationWebhooks = new IntegrationWebhooks(this.pool);
   }

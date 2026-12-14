@@ -173,6 +173,9 @@ Webhooks only go to public `https://` addresses unless the server allows otherwi
 - **Public (OAuth) integrations** aren't supported: internal integrations with tokens cover
   self-hosting.
 
+**AI agents** use the same routes over MCP, at `/mcp`, signed in as a person with OAuth or with
+an integration's token: see [AI agents](agents.md).
+
 **Where it lives:** the routes and the view over a workspace's docs are in `packages/api-core`,
 behind a small `ApiHost` interface (read a doc, change a doc as someone, people, links). The
 server is one host (`apps/server/src/api/host.ts`; auth, rate limits and file uploads stay

@@ -25,6 +25,7 @@
     "@workspace/database": "workspace:*",
     "@workspace/editor": "workspace:*",
     "@workspace/exporters": "workspace:*",
+    "@workspace/mcp": "workspace:*",
     "@workspace/storage-remote": "workspace:*",
     "@workspace/sync": "workspace:*",
     "fastify": "^5.12.5",
@@ -35,6 +36,7 @@
     "yjs": "^13.6.27"
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@notionhq/client": "^5.27.0",
     "@tryfabric/martian": "1.2.4",
     "@types/node": "^26.6.4",

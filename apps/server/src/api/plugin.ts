@@ -42,7 +42,7 @@ declare module 'fastify' {
 const MAX_BODY = 500 * 1024;
 
 /** A token bucket per integration. */
-class RateLimiter {
+export class RateLimiter {
   private readonly buckets = new Map<string, { tokens: number; at: number }>();
   constructor(
     private readonly perSecond: number,
