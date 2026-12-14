@@ -222,6 +222,10 @@ process, the **local hub**:
 gives integrations (people, pages, databases and search), from its copy, so an event changed in
 the calendar is in Workspace at once.
 
+**AI apps on this computer** (Claude Desktop and Code, Cursor, Gemini CLI, Codex, ...) can use
+your workspace through the hub too, once you turn them on in Settings → **AI apps on this
+computer**: see [AI agents](agents.md#ai-apps-on-this-computer-no-server).
+
 A workspace on a server goes through the hub too: the hub, not the app, syncs it with the server,
 when you ask (see [Sync](#sync)). To run Workspace without the hub, start it with
 `WORKSPACE_HUB=off`: it then syncs with a server directly and live, as before. The hub writes what

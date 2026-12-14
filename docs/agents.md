@@ -47,6 +47,38 @@ You can see and **disconnect** your apps any time: Settings → **AI apps**.
   give the app its `ntn_…` token as the bearer token, with the address above. It then works as the
   integration, not as you.
 - **Others**: any MCP client that does OAuth sign-in (most do) connects the same way.
+- **Apps on your own computer** can also skip the server: see
+  [AI apps on this computer](#ai-apps-on-this-computer-no-server).
+
+## AI apps on this computer (no server)
+
+Apps that run on your computer (**Claude Desktop** and **Claude Code**, **Cursor**, **Gemini CLI**,
+**Codex** and other MCP clients) can use the Workspace desktop app's workspace directly, without a
+server, through its local hub.
+
+1. In Workspace: Settings → **AI apps on this computer**, and turn on **Let AI apps on this
+   computer use Workspace**. (It's off until you do: any program you run could then read your pages
+   through them.)
+2. Choose **Read and edit** or **Read only**, and your app. Settings shows the exact config with
+   this computer's paths, for example for Claude Desktop:
+
+   ```json
+   {
+     "mcpServers": {
+       "workspace": {
+         "command": "/opt/Workspace/workspace",
+         "args": ["/opt/Workspace/resources/app.asar/out/main/mcp.js", "--workspace", "<id>"],
+         "env": { "ELECTRON_RUN_AS_NODE": "1" }
+       }
+     }
+   }
+   ```
+
+3. Paste it where the app keeps its MCP servers (Settings tells you where), and restart the app.
+
+The app starts Workspace's small **bridge**, which talks to the local hub (starting it if Workspace
+isn't open). Changes show in Workspace at once, and go to your server with the rest when you sync.
+Turning the switch off stops every app at once.
 
 ## What an agent can do
 

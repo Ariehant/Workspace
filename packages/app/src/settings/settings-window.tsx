@@ -21,6 +21,7 @@ export type SettingsSection =
   | 'linkedFolders'
   | 'connections'
   | 'aiApps'
+  | 'localAgents'
   | 'members'
   | 'teamspaces'
   | 'sync'

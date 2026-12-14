@@ -94,6 +94,8 @@ export const IPC = {
   syncDisable: 'sync:disable',
   syncRetry: 'sync:retry',
   syncNow: 'sync:now',
+  agentsStatus: 'agents:status',
+  agentsSet: 'agents:set',
   /** Members, invites, groups and the profile, on the synced workspace's server. */
   syncTeam: 'sync:team',
   /** Automations this device runs (a workspace that isn't synced): an automation's runs. */
@@ -262,3 +264,12 @@ export type ImportStatus =
   | { state: 'done'; report: ImportReportInfo }
   | { state: 'cancelled' }
   | { state: 'failed'; error: string };
+
+/** AI apps on this computer (Settings): the hub's switch, and how they start the bridge. */
+export interface LocalAgentsInfo {
+  enabled: boolean;
+  workspaceId: string;
+  command: string;
+  script: string;
+  env: Record<string, string>;
+}

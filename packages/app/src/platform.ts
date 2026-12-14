@@ -154,6 +154,8 @@ export interface Platform {
   onImportStatus(listener: (status: ImportStatus) => void): () => void;
   /** Sync with a server (the desktop; the web app is always on its server). */
   sync?: SyncPlatform;
+  /** AI apps on this computer, through the local hub (the desktop). */
+  localAgents?: LocalAgentsPlatform;
   /** What this host can do; a missing feature means yes (the desktop has them all). */
   features?: Partial<Record<Feature, boolean>>;
   /** The signed-in account (the web app), shown in the workspace menu. */
@@ -496,4 +498,21 @@ export interface DocVersionInfo {
   reason: string;
   /** Kept by the server (Phase 5 M7): who changed the page since the one before. */
   authors?: string[];
+}
+
+/** AI apps on this computer (Claude Desktop and Code, Cursor, Gemini CLI, Codex, ...). */
+export interface LocalAgentsInfo {
+  enabled: boolean;
+  /** The workspace they use (this one, on the hub). */
+  workspaceId: string;
+  /** How they start the bridge: this app's binary as Node, with its `mcp.js`. */
+  command: string;
+  script: string;
+  env: Record<string, string>;
+}
+
+export interface LocalAgentsPlatform {
+  /** Null while the local hub isn't running (or is turned off). */
+  status(): Promise<LocalAgentsInfo | null>;
+  setEnabled(enabled: boolean): Promise<LocalAgentsInfo | null>;
 }

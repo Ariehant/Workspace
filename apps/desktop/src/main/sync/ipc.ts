@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { BrowserWindow, ipcMain } from 'electron';
 import {
   IPC,
@@ -127,6 +128,22 @@ export function registerSyncIpc(sync: SyncService) {
   ipcMain.handle(IPC.syncDisable, () => sync.disable());
   ipcMain.on(IPC.syncRetry, () => sync.retryNow());
   ipcMain.handle(IPC.syncNow, () => sync.syncNow());
+  // AI apps on this computer: the hub's switch, and how they start the bridge.
+  const agents = async (enabled?: boolean) => {
+    const found = await sync.localAgents(enabled).catch(() => null);
+    return found
+      ? {
+          ...found,
+          command: process.execPath,
+          script: fileURLToPath(new URL('./mcp.js', import.meta.url)),
+          env: { ELECTRON_RUN_AS_NODE: '1' },
+        }
+      : null;
+  };
+  ipcMain.handle(IPC.agentsStatus, () => agents());
+  ipcMain.handle(IPC.agentsSet, (_e, enabled: unknown) =>
+    typeof enabled === 'boolean' ? agents(enabled) : null,
+  );
   ipcMain.handle(IPC.syncTeam, (_e, request: unknown) =>
     isTeamRequest(request) ? sync.team(request) : { error: 'Invalid request' },
   );
