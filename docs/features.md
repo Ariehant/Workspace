@@ -212,9 +212,11 @@ These need the [self-hosted server](self-hosting.md).
   use one from the server, and keep working offline. Changes stay on the computer until you sync
   (**Sync now** or Ctrl+S), through its local hub, and edits made on both sides merge. Who's
   online, Ping, cursors and notifications stay live meanwhile.
-- **The web app:** the same UI in a browser, at your server's address. It keeps only the pages
-  you open, and works while connected. It exports Markdown & CSV and HTML (made by the server)
-  and PDF (through the browser's print); import and backups are desktop features.
+- **The web app:** the same UI in a browser, at your server's address. It keeps the pages you
+  open in the browser, with edits not yet sent, so it reopens and keeps working while the server
+  is away. Each account's copy is its own: someone else signing in on that browser doesn't see
+  it, and signing out deletes it, in every tab at once. It exports Markdown & CSV and HTML (made
+  by the server) and PDF (through the browser's print); import and backups are desktop features.
 - **Server search** over everything you can read, and server-side page history and backlinks,
   so the web app has them too.
 
