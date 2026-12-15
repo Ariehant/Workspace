@@ -143,6 +143,16 @@ export function parseEmails(text: string): string[] {
   ];
 }
 
+/** An AI app connected over MCP, as its person sees it in Settings. */
+export interface AgentConnectionInfo {
+  id: string;
+  app: string;
+  workspace: { id: string; name: string };
+  access: 'read' | 'write';
+  createdAt: number;
+  lastUsedAt: number | null;
+}
+
 export function teamApi(team: TeamPlatform) {
   const r = team.request.bind(team);
   return {
@@ -293,6 +303,12 @@ export function teamApi(team: TeamPlatform) {
       label: string;
     }) => r<{ sent: number }>('POST', 'buttons/notify', request),
     buttonSecret: () => r<{ secret: string }>('GET', 'buttons/secret'),
+    // AI apps over MCP: where they connect, one's own connections, and the workspace's switch.
+    mcpUrl: async () => (await r<{ mcpUrl?: string }>('GET', 'config')).mcpUrl ?? null,
+    agentConnections: () => r<{ connections: AgentConnectionInfo[] }>('GET', 'agents/connections'),
+    disconnectAgent: (id: string) => r<{ ok: true }>('DELETE', `agents/connections/${id}`),
+    agentsAllowed: () => r<{ allowed: boolean; canChange: boolean }>('GET', 'agents'),
+    setAgentsAllowed: (allowed: boolean) => r<{ allowed: boolean }>('PUT', 'agents', { allowed }),
     // Integrations (Phase 6 M5): settings (owners and admins), and the list (members).
     integrations: () => r<{ integrations: IntegrationInfo[] }>('GET', 'integrations'),
     createIntegration: (body: { name: string; icon?: string | null }) =>

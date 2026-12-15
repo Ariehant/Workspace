@@ -221,12 +221,25 @@ export class SyncHub {
    * stored as from the device `SERVER_DEVICE`, so they aren't mistaken for compacted
    * rows (which have no device).
    */
-  async appendFromServer(
+  appendFromServer(
     workspaceId: string,
     updates: { docId: string; data: Uint8Array }[],
     userId: string | null = null,
   ): Promise<number[]> {
-    const rows = updates.map((u) => ({ ...u, deviceId: SERVER_DEVICE, userId }));
+    return this.appendAs(workspaceId, updates, SERVER_DEVICE, userId);
+  }
+
+  /**
+   * Append updates made by this host on behalf of `deviceId` (the local hub's API, writing
+   * for an app on the computer) and send them to every connection, in order with the rest.
+   */
+  async appendAs(
+    workspaceId: string,
+    updates: { docId: string; data: Uint8Array }[],
+    deviceId: string,
+    userId: string | null = null,
+  ): Promise<number[]> {
+    const rows = updates.map((u) => ({ ...u, deviceId, userId }));
     const workspace = this.workspaces.get(workspaceId);
     if (workspace) return this.append(workspace, rows);
     // Nobody is connected: store them; whoever connects next catches up from the log.

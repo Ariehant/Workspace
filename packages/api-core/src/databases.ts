@@ -49,9 +49,9 @@ import {
   type Property,
   type View,
 } from '@workspace/database';
-import type { FastifyInstance } from 'fastify';
+import type { ApiRouter } from './router';
 import type * as Y from 'yjs';
-import { viewOf } from './plugin';
+import { viewOf } from './router';
 import type { ApiView, DatabaseLocated } from './view';
 
 type Body = Record<string, unknown>;
@@ -423,7 +423,7 @@ const pathId = (raw: string, name: string) => {
   return id;
 };
 
-export function databaseRoutes(app: FastifyInstance) {
+export function databaseRoutes(app: ApiRouter) {
   app.post<{ Body: unknown }>('/databases', async (request) => {
     const api = viewOf(request);
     api.need('insertContent');

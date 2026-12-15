@@ -1,10 +1,11 @@
 /**
- * Connecting Workspace (HANDOFF.md 3.2): the server and an integration token, then the
+ * Connecting Workspace (HANDOFF.md 3.2): a workspace on this computer (the Workspace
+ * desktop's, through the local hub), or a server and an integration token; then the
  * databases to show, and for each one its date property, an optional calendar view, "only
  * mine" and what to colour by.
  */
 import { Button, cn, Dialog, DialogContent } from '@workspace/ui';
-import { AlertTriangle, Loader2, RefreshCw } from 'lucide-react';
+import { AlertTriangle, Laptop, Loader2, RefreshCw } from 'lucide-react';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import type { CalendarDraft, ConnectSession, DatabaseChoice, SchemaChoice } from '../shared/ipc';
 import { DEFAULT_REMINDER, REMINDER_CHOICES, reminderLabel } from '../shared/reminders';
@@ -129,6 +130,7 @@ function ServerStep({ onConnected }: { onConnected: (session: ConnectSession) =>
 
   return (
     <form onSubmit={submit} className="flex flex-col gap-3">
+      <LocalChoices onConnected={onConnected} />
       <p className="text-sm text-muted">
         The calendar shows dated rows from Workspace databases. In Workspace, an owner or admin
         makes an integration (Members → Integrations), copies its token, and connects the databases
@@ -170,6 +172,70 @@ function ServerStep({ onConnected }: { onConnected: (session: ConnectSession) =>
         </Button>
       </div>
     </form>
+  );
+}
+
+/**
+ * The workspaces of the Workspace desktop on this computer: no server or token needed (their
+ * changes reach the desktop at once, and a server when the desktop syncs). Nothing shows if
+ * there are none.
+ */
+function LocalChoices({ onConnected }: { onConnected: (session: ConnectSession) => void }) {
+  const [workspaces, setWorkspaces] = useState<{ id: string; name: string }[] | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    unwrap(api.connect.localList()).then(setWorkspaces, () => setWorkspaces([]));
+  }, []);
+
+  if (workspaces === null) return <Loading label="Looking for Workspace on this computer…" />;
+  if (workspaces.length === 0) return null;
+
+  const use = async (id: string) => {
+    setBusy(id);
+    setError(null);
+    try {
+      onConnected(await unwrap(api.connect.local(id)));
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(null);
+    }
+  };
+
+  return (
+    <section
+      className="flex flex-col gap-2 border-b border-line pb-3"
+      aria-label="On this computer"
+    >
+      <p className="text-sm text-muted">
+        Workspace on this computer: no server needed. Events you change here show in Workspace at
+        once.
+      </p>
+      <ul className="flex flex-col gap-1">
+        {workspaces.map((w) => (
+          <li key={w.id}>
+            <button
+              type="button"
+              data-testid={`connect-local-${w.id}`}
+              className="flex w-full items-center gap-2 rounded-md border border-line px-2 py-1.5 text-left text-sm hover:bg-hover disabled:opacity-60"
+              disabled={busy !== null}
+              onClick={() => void use(w.id)}
+            >
+              {busy === w.id ? (
+                <Loader2 className="size-4 animate-spin" aria-hidden />
+              ) : (
+                <Laptop className="size-4 text-muted" aria-hidden />
+              )}
+              <span className="flex-1 truncate">{w.name || 'Workspace'}</span>
+              <span className="text-xs text-faint">This computer</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {error && <ErrorLine message={error} />}
+      <p className="text-xs text-faint">Or connect a Workspace server:</p>
+    </section>
   );
 }
 

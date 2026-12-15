@@ -17,6 +17,8 @@ export type {
   SearchHit,
   SyncInfo,
   SyncPlatform,
+  LocalAgentsInfo,
+  LocalAgentsPlatform,
   TeamMethod,
   TeamPlatform,
   UpdateInfo,

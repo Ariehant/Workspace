@@ -29,6 +29,7 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.0",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@playwright/test": "^1.63.0",
     "@tailwindcss/vite": "^4.3.3",
     "@types/react": "^19.3.0",
@@ -40,11 +41,11 @@
     "@workspace/database": "workspace:*",
     "@workspace/editor": "workspace:*",
     "@workspace/exporters": "workspace:*",
+    "@workspace/hub": "workspace:*",
     "@workspace/importers": "workspace:*",
     "@workspace/perf": "workspace:*",
     "@workspace/storage-local": "workspace:*",
     "@workspace/storage-remote": "workspace:*",
-    "@workspace/hub": "workspace:*",
     "@workspace/sync": "workspace:*",
     "@workspace/ui": "workspace:*",
     "electron": "^44.5.1",
@@ -57,6 +58,7 @@
     "tailwindcss": "^4.3.3",
     "vite": "^7.3.6",
     "ws": "^8.22.0",
-    "yjs": "^13.6.27"
+    "yjs": "^13.6.27",
+    "zod": "4.6.5"
   }
 }

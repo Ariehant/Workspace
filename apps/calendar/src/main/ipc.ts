@@ -115,6 +115,13 @@ export function registerIpc(service: CalendarService, hooks: IpcHooks) {
       return service.connectNew(server, token);
     }),
   );
+  ipcMain.handle(IPC.connectLocalList, () => result(() => service.localWorkspaces()));
+  ipcMain.handle(IPC.connectLocal, (_e, workspaceId: unknown) =>
+    result(() => {
+      check(isString(workspaceId, 128) && /^[A-Za-z0-9_-]+$/.test(workspaceId));
+      return service.connectLocal(workspaceId);
+    }),
+  );
   ipcMain.handle(IPC.connectAccount, (_e, accountId: unknown) =>
     result(() => {
       check(isId(accountId));

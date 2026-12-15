@@ -39,6 +39,7 @@ import { fileRoutes } from './files-routes';
 import { formRoutes } from './forms/routes';
 import { automationRoutes } from './automations/routes';
 import { buttonRoutes } from './buttons/routes';
+import { agentRoutes, type AgentOptions } from './agents/routes';
 import { apiRoutes, type ApiOptions } from './api/plugin';
 import { integrationRoutes } from './integrations/routes';
 import { settingsRoutes } from './settings-routes';
@@ -87,6 +88,8 @@ export interface ServerDeps {
   webhookEvents?: WebhookEventsOptions;
   /** The public API's rate limit per integration (tests lower or raise it). */
   api?: ApiOptions;
+  /** AI agents over MCP (tests fetch client metadata their own way). */
+  agents?: AgentOptions;
   /** Sends invite emails (default: SMTP from the config, or none). */
   mailer?: Mailer | null;
   /** The job queue: how often to look for due jobs, and retry waits (tests shorten them). */
@@ -109,6 +112,7 @@ export function buildServer({
   webhookEvents: webhookOptions,
   digests: digestOptions,
   api: apiOptions,
+  agents: agentOptions,
 }: ServerDeps): FastifyInstance {
   const app = Fastify({
     logger:
@@ -296,6 +300,8 @@ export function buildServer({
     unsplashRoutes(scope, ctx);
   });
   apiRoutes(app, ctx, apiOptions);
+  // AI agents over MCP, with OAuth sign-in (form bodies are parsed in this scope only).
+  void app.register(async (scope) => agentRoutes(scope, ctx, agentOptions));
   webApp(app, config.webDir);
   endpoint = syncEndpoint(app, ctx, sync);
 

@@ -1,3 +1,6 @@
+// The editor's Vite-only `import.meta.glob`, typed for every package that imports this one.
+// eslint-disable-next-line @typescript-eslint/triple-slash-reference
+/// <reference path="./editor-env.d.ts" />
 /**
  * Page content through the API (Phase 6 M6): blocks read from a page's doc (as the
  * editor's JSON, then Notion's blocks), and written back as Yjs elements made with the
@@ -97,15 +100,16 @@ async function ensureIds(api: ApiView, found: Located): Promise<void> {
     (el) => BLOCK_TYPES.has(el.nodeName) && !el.getAttribute('id'),
   );
   if (!missing) return;
-  await api.ctx.docs.edit(
+  await api.host.edit(
     api.workspaceId,
     contentDocOf(found),
-    { trusted: true, userId: null },
+    null,
     (d) => {
       for (const el of elements(d.getXmlFragment(PAGE_CONTENT_FIELD))) {
         if (BLOCK_TYPES.has(el.nodeName) && !el.getAttribute('id')) el.setAttribute('id', newId());
       }
     },
+    null,
   );
   api.forget(contentDocOf(found));
 }

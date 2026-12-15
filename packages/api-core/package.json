@@ -1,0 +1,24 @@
+{
+  "name": "@workspace/api-core",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The /v1 API over a workspace's docs, for the server and the local hub",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./content": "./src/content-routes.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@workspace/api-model": "workspace:*",
+    "@workspace/core": "workspace:*",
+    "@workspace/database": "workspace:*",
+    "@workspace/editor": "workspace:*",
+    "@workspace/exporters": "workspace:*",
+    "yjs": "^13.6.27"
+  },
+  "license": "AGPL-3.0-or-later"
+}

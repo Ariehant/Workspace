@@ -23,9 +23,9 @@ import {
   type CommentData,
   type ThreadData,
 } from '@workspace/core';
-import type { FastifyInstance } from 'fastify';
+import type { ApiRouter } from './router';
 import { blockContext, locateBlock, scopeOf } from './content';
-import { viewOf } from './plugin';
+import { viewOf } from './router';
 import type { ApiView, Located } from './view';
 
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -85,7 +85,7 @@ async function locateThread(api: ApiView, threadId: string): Promise<Located> {
   throw notFound(threadId);
 }
 
-export function commentRoutes(app: FastifyInstance) {
+export function commentRoutes(app: ApiRouter) {
   app.get<{ Querystring: Record<string, unknown> }>('/comments', async (request) => {
     const api = viewOf(request);
     api.need('readComments');

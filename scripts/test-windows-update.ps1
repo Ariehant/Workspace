@@ -30,7 +30,7 @@ function Build([string]$out) {
   Push-Location $config.Dir
   try {
     # The install folder's name, as the package:win scripts set it.
-    npx electron-builder --win nsis --publish never "--config.directories.output=$out" `
+    pnpm exec electron-builder --win nsis --publish never "--config.directories.output=$out" `
       "--config.extraMetadata.name=$($config.Folder)" | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "electron-builder failed ($LASTEXITCODE)" }
   } finally { Pop-Location }

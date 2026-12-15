@@ -15,7 +15,7 @@ without the AI.**
 ![Notion API](https://img.shields.io/badge/Notion%20API-2022--06--28%20%7C%202025--09--03-000000?logo=notion&logoColor=white)
 
 [Features](#features) · [Screenshots](#screenshots) · [Install](#install) ·
-[Use it](#use-it) · [Self-host](docs/self-hosting.md) · [API](docs/api.md) ·
+[Use it](#use-it) · [Self-host](docs/self-hosting.md) · [API](docs/api.md) · [AI agents](docs/agents.md) ·
 [Docs](docs/README.md) · [Roadmap](#roadmap)
 
 <br>

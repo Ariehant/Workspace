@@ -632,6 +632,58 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE workspace_invites ADD COLUMN page_role text
     CHECK (page_role IN ('full', 'edit', 'content', 'create', 'comment', 'view'));
   `,
+  // 21: AI agents over MCP, signed in with OAuth: the apps (clients) that asked, the
+  // connections people allowed (a workspace, read or write), and their tokens.
+  `
+  CREATE TABLE oauth_clients (
+    -- Dynamic registration: a random id. A metadata document: its https URL.
+    id text PRIMARY KEY,
+    kind text NOT NULL CHECK (kind IN ('registered', 'metadata')),
+    name text NOT NULL,
+    uri text,
+    redirect_uris text[] NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    fetched_at timestamptz
+  );
+
+  CREATE TABLE oauth_codes (
+    code_hash bytea PRIMARY KEY,
+    user_id uuid NOT NULL REFERENCES users ON DELETE CASCADE,
+    workspace_id uuid NOT NULL REFERENCES workspaces ON DELETE CASCADE,
+    client_id text NOT NULL REFERENCES oauth_clients ON DELETE CASCADE,
+    scope text NOT NULL CHECK (scope IN ('read', 'write')),
+    redirect_uri text NOT NULL,
+    challenge text NOT NULL,
+    resource text NOT NULL,
+    expires_at timestamptz NOT NULL
+  );
+
+  CREATE TABLE agent_connections (
+    id uuid PRIMARY KEY,
+    user_id uuid NOT NULL REFERENCES users ON DELETE CASCADE,
+    workspace_id uuid NOT NULL REFERENCES workspaces ON DELETE CASCADE,
+    client_id text NOT NULL REFERENCES oauth_clients ON DELETE CASCADE,
+    client_name text NOT NULL,
+    scope text NOT NULL CHECK (scope IN ('read', 'write')),
+    resource text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    last_used_at timestamptz,
+    revoked_at timestamptz
+  );
+  CREATE INDEX agent_connections_user ON agent_connections (user_id);
+
+  CREATE TABLE agent_tokens (
+    token_hash bytea PRIMARY KEY,
+    connection_id uuid NOT NULL REFERENCES agent_connections ON DELETE CASCADE,
+    kind text NOT NULL CHECK (kind IN ('access', 'refresh')),
+    expires_at timestamptz NOT NULL,
+    -- A refresh token is used once; using it again means it leaked.
+    used_at timestamptz
+  );
+  CREATE INDEX agent_tokens_connection ON agent_tokens (connection_id);
+
+  ALTER TABLE workspaces ADD COLUMN agents_allowed boolean NOT NULL DEFAULT true;
+  `,
 ];
 
 /** Bring the schema up to date. Safe with several servers starting at once (a lock). */

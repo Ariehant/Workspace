@@ -33,6 +33,25 @@ then `sudo apt install workspace-calendar`).
 
 ## Connect Workspace
 
+### Workspace on this computer
+
+If the Workspace desktop app is on this computer, **Connect Workspace** lists its workspaces
+first, under "Workspace on this computer". Choose one, then choose databases (step 4 below): no
+server, no integration and no token.
+
+- **Live with Workspace:** the calendar and Workspace go through the same small background process
+  on this computer, the local hub (see the
+  [Workspace desktop guide](../desktop.md#the-local-hub)). An event you change here is in
+  Workspace at once, and a row changed in Workspace shows here on the next sync (every few
+  seconds while the calendar is open).
+- **A workspace on a server too:** your calendar changes go to the server when Workspace syncs
+  (Sync now, or Ctrl+S), with the rest of your changes. Only what your account may edit on the
+  server is kept; anything else is put back, as in Workspace.
+- **When Workspace isn't running:** the calendar starts the hub itself, and it stops again about a
+  minute after the last app is done with it.
+
+### A Workspace server
+
 The calendar reads and writes Workspace through an **integration** (a bot with a token). You need
 a Workspace owner or admin for the first step.
 

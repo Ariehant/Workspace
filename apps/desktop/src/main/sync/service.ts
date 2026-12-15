@@ -250,7 +250,7 @@ export class SyncService {
     const path =
       request.path === 'me' || request.path.startsWith('me/') || request.path === 'config'
         ? `/api/auth/${request.path}`
-        : request.path.startsWith('unsplash/')
+        : request.path.startsWith('unsplash/') || request.path.startsWith('agents/connections')
           ? `/api/${request.path}`
           : `/api/workspaces/${config.workspaceId}/${request.path}`;
     try {
@@ -426,6 +426,12 @@ export class SyncService {
           manager.setOutbox(true);
         }
         const { workspaceId, deviceId } = workspace;
+        // Named for the other apps here (the calendar lists the hub's workspaces).
+        await hubRequest(link, 'POST', '/hub/workspaces', {
+          id: workspaceId,
+          name: config?.workspaceName ?? '',
+        }).catch((error: unknown) => console.warn('hub:', message(error)));
+        if (this.target) return;
         this.open({
           kind: 'hub',
           workspaceId,
@@ -604,6 +610,21 @@ export class SyncService {
   /** Where presence goes: the server's people (signal), or this computer's apps (hub). */
   private presenceClient(): SyncClient | null {
     return this.signal ?? this.client;
+  }
+
+  /**
+   * AI apps on this computer (through the stdio bridge): whether the hub lets them in, and
+   * the workspace they use (this database's on the hub). Null without a hub.
+   */
+  async localAgents(enabled?: boolean): Promise<{ enabled: boolean; workspaceId: string } | null> {
+    const workspace = this.deps.store.getSetting<HubWorkspace>(HUB_WORKSPACE);
+    const link = this.hubLink;
+    if (!workspace || !link) return null;
+    const answer =
+      enabled === undefined
+        ? await hubRequest<{ enabled: boolean }>(link, 'GET', '/hub/agents')
+        : await hubRequest<{ enabled: boolean }>(link, 'POST', '/hub/agents', { enabled });
+    return { enabled: answer.enabled, workspaceId: workspace.workspaceId };
   }
 
   /** The hub's workspace for this database, and the link (for the other apps and tests). */

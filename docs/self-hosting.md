@@ -178,3 +178,6 @@ sudo systemctl enable --now workspace
 - **On a desktop:** open **Sync** in the sidebar and enter `https://<DOMAIN>` (see the
   [desktop guide](desktop.md#sync)).
 - **Integrations:** see the [API guide](api.md).
+- **AI apps** (ChatGPT, Claude, Gemini, Grok and others): they connect at `https://<DOMAIN>/mcp`
+  and sign in like you do; see [AI agents](agents.md). Cloud apps need the server on https at a
+  public address.

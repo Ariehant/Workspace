@@ -63,7 +63,9 @@ import { CalDavEditTarget } from './caldav/edits';
 import { CalDavCalendarSync } from './caldav/sync';
 import { Outbox, type EditTarget } from './outbox';
 import { SyncService } from './sync';
+import type { HubLink } from '@workspace/hub/client';
 import { normaliseServer, WorkspaceClient, type ClientOptions } from './workspace/client';
+import { hubFetch, isLocalServer, localServer, localWorkspaceOf } from './workspace/local';
 import { WorkspaceEngine, type Person, type ViewInfo } from './workspace/engine';
 
 export interface ServiceOptions {
@@ -81,6 +83,10 @@ export interface ServiceOptions {
   builtInGoogle?: GoogleClientConfig | null;
   /** This machine's time zone (tests set one). */
   zone?: () => string;
+  /** The local hub, for this computer's Workspace (found, or started). */
+  connectHub?: () => Promise<HubLink>;
+  /** The workspaces the hub keeps (none where there's no hub). */
+  hubWorkspaces?: () => Promise<{ id: string; name: string }[]>;
   onChange?: () => void;
   log?: Log;
 }
@@ -207,13 +213,33 @@ export class CalendarService {
   }
 
   private client(server: string, token: string) {
+    if (isLocalServer(server)) return this.localClient(server);
     return new WorkspaceClient({ ...this.options.clientOptions, server, token });
+  }
+
+  /** This computer's Workspace, through the local hub (no token of its own, no rate limit). */
+  private localClient(server: string) {
+    const connect = this.options.connectHub;
+    if (!connect) throw new Error("This computer's Workspace isn't available here.");
+    return new WorkspaceClient({
+      ...this.options.clientOptions,
+      server,
+      token: 'hub',
+      perSecond: 1000,
+      burst: 1000,
+      fetch: hubFetch(connect, this.options.clientOptions?.fetch),
+    });
   }
 
   /** One source (and so one rate limiter) per account. */
   engineFor(account: WorkspaceAccount): WorkspaceEngine | null {
     const cached = this.engines.get(account.id);
     if (cached) return cached;
+    if (isLocalServer(account.server)) {
+      const engine = new WorkspaceEngine(this.localClient(account.server));
+      this.engines.set(account.id, engine);
+      return engine;
+    }
     const sealed = this.cache.sealedToken(account.id);
     const token = sealed && this.options.unseal(sealed);
     if (!token) return null;
@@ -776,6 +802,37 @@ export class CalendarService {
     });
   }
 
+  /**
+   * The workspaces the Workspace desktop keeps on this computer (through the local hub,
+   * started if need be); none if it isn't installed or has never run.
+   */
+  async localWorkspaces(): Promise<{ id: string; name: string }[]> {
+    const { hubWorkspaces } = this.options;
+    if (!hubWorkspaces) return [];
+    try {
+      return await hubWorkspaces();
+    } catch (error) {
+      this.options.log?.('warn', `hub: ${(error as Error).message}`);
+      return [];
+    }
+  }
+
+  /** Start setting up calendars from this computer's Workspace (no server, no token). */
+  async connectLocal(workspaceId: string): Promise<ConnectSession> {
+    const server = localServer(workspaceId);
+    const engine = new WorkspaceEngine(this.localClient(server));
+    const me = await engine.connect();
+    return this.startSession({
+      engine,
+      server,
+      token: 'hub',
+      botId: me.botId,
+      botName: me.name,
+      workspaceName: me.workspaceName,
+      accountId: null,
+    });
+  }
+
   /** Add calendars to an account that's already connected. */
   async connectExisting(accountId: string): Promise<ConnectSession> {
     const account = this.cache.account(accountId);
@@ -850,7 +907,9 @@ export class CalendarService {
           accountId = existing.id;
         } else {
           accountId = randomUUID();
-          const host = new URL(session.server).host;
+          const host = localWorkspaceOf(session.server)
+            ? 'This computer'
+            : new URL(session.server).host;
           this.cache.addAccount(
             {
               id: accountId,
