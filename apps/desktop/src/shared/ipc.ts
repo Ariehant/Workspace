@@ -106,6 +106,9 @@ export const IPC = {
   buttonWebhook: 'buttons:webhook',
   /** A button's "Send notification" step, shown on this device. */
   buttonNotify: 'buttons:notify',
+  /** Webhook addresses allowed on this device (one that came with a document is held). */
+  webhookAllow: 'webhooks:allow',
+  webhooksAllowed: 'webhooks:allowed',
 } as const;
 
 export type TeamMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';

@@ -241,7 +241,17 @@ export interface LocalAutomationsPlatform {
   }): void;
   /** A button's "Send notification" step (shown on this device). */
   buttonNotify(request: { title: string; body: string; pageId: string | null }): void;
+  /**
+   * Allow a webhook address on this device: one typed here, or one that came with a
+   * document and was looked at. Asks first (outside the page) for plain http or an address
+   * on this computer or its network.
+   */
+  allowWebhook(url: string): Promise<WebhookAllowResult>;
+  /** Which of these webhook addresses are allowed on this device. */
+  webhooksAllowed(urls: string[]): Promise<boolean[]>;
 }
+
+export type WebhookAllowResult = { ok: true } | { ok: false; error: string };
 
 /** The server's notifications, live (the list itself is the team API's). */
 export interface NotificationsPlatform {

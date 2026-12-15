@@ -239,6 +239,10 @@ const api = {
     }): void => ipcRenderer.send(IPC.buttonWebhook, request),
     buttonNotify: (request: { title: string; body: string; pageId: string | null }): void =>
       ipcRenderer.send(IPC.buttonNotify, request),
+    allowWebhook: (url: string): Promise<{ ok: true } | { ok: false; error: string }> =>
+      ipcRenderer.invoke(IPC.webhookAllow, url),
+    webhooksAllowed: (urls: string[]): Promise<boolean[]> =>
+      ipcRenderer.invoke(IPC.webhooksAllowed, urls),
   },
   ready: (): void => ipcRenderer.send(IPC.ready),
 };
