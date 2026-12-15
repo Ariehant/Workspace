@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { PgStore } from '@workspace/storage-remote';
 import { createTestDatabase } from '@workspace/storage-remote/testing';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
+import * as Y from 'yjs';
 import { buildServer } from './app';
 import { loadConfig } from './config';
 import { FsStorage } from './files';
@@ -122,7 +123,8 @@ describe('attachments API', () => {
       `INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'guest')`,
       [s.ws.id, bob.id],
     );
-    expect((await s.get(id, bob.token)).statusCode).toBe(200);
+    // A guest sees only what's shared with them: no page shows this file.
+    expect((await s.get(id, bob.token)).statusCode).toBe(404);
     const mine = Buffer.from('guest file');
     expect((await s.put(idOf(mine), mine, bob.token)).statusCode).toBe(403);
 
@@ -134,6 +136,50 @@ describe('attachments API', () => {
     expect(tooBig.statusCode).toBe(413);
     expect((await s.get(idOf(big))).statusCode).toBe(404);
     expect((await s.get('not-a-file-id')).statusCode).toBe(400);
+  });
+
+  it('serves a file only to who may read a page that shows it', async () => {
+    const s = await setup();
+    const secret = Buffer.from('salary sheet');
+    const shared = Buffer.from('gearbox drawing');
+    await s.put(idOf(secret), secret);
+    await s.put(idOf(shared), shared);
+    const bob = await s.signup('bob@lab.io');
+    await s.store.pool.query(
+      `INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`,
+      [s.ws.id, bob.id],
+    );
+    // One page in Ada's private pages, one in the teamspace everyone may read.
+    const mine = await s.store.scopes.privateScope(s.ws.id, s.ada.id);
+    const team = (await s.store.scopes.model(s.ws.id)).scopes.find((x) => x.kind === 'teamspace')!;
+    const write = async (docId: string, edit: (doc: Y.Doc) => void, scopeId?: string) => {
+      const doc = new Y.Doc();
+      const state = await s.store.docState(s.ws.id, docId);
+      if (state) Y.applyUpdate(doc, state);
+      const before = Y.encodeStateVector(doc);
+      edit(doc);
+      await s.store.appendUpdates(s.ws.id, [
+        { docId, data: Y.encodeStateAsUpdate(doc, before), userId: s.ada.id },
+      ]);
+      if (scopeId) await s.store.scopes.place(s.ws.id, docId, scopeId);
+    };
+    await write('private-page', (d) => d.getMap('m').set('fileId', idOf(secret)), mine.id);
+    await write('team-page', (d) => d.getMap('m').set('fileId', idOf(shared)), team.id);
+
+    // Not indexed yet: asking indexes first, so a file just added shows at once.
+    expect((await s.get(idOf(shared), bob.token)).statusCode).toBe(200);
+    expect((await s.get(idOf(secret), bob.token)).statusCode).toBe(404);
+    // Ada uploaded both (and may read both pages).
+    expect((await s.get(idOf(secret))).statusCode).toBe(200);
+
+    // Taken out of the team page: no longer Bob's to fetch, once indexed (about a second
+    // after the edit).
+    await write('team-page', (d) => d.getMap('m').delete('fileId'));
+    await s.app.indexer.run(s.ws.id);
+    expect((await s.get(idOf(shared), bob.token)).statusCode).toBe(404);
+
+    // Asked again every time, so a browser stops showing it once access ends.
+    expect((await s.get(idOf(secret))).headers['cache-control']).toBe('private, no-cache');
   });
 
   it('never serves active content inline', async () => {

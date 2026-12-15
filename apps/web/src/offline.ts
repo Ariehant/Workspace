@@ -4,13 +4,17 @@
  * and settings), in this browser's IndexedDB. The app then reopens without the server,
  * shows what was last seen, keeps edits, and sends them when it's back.
  *
- * Signing out deletes it all.
+ * Each account has a database of its own (`workspace-offline:<user id>`), so someone else
+ * signing in on this browser never sees, nor sends, what was kept for another account.
+ * Signing out deletes the account's database, in every tab at once (accountChannel).
  */
 import type { PushItem } from '@workspace/sync';
 import { NoAccessError, type PartialClient } from '@workspace/sync';
 import * as Y from 'yjs';
 
-const DB = 'workspace-offline';
+/** Before databases were per account: one for whoever was signed in. */
+const LEGACY_DB = 'workspace-offline';
+const dbName = (userId: string) => `${LEGACY_DB}:${userId}`;
 const DOCS = 'docs';
 const KEPT = 'kept';
 
@@ -21,37 +25,116 @@ function request<T>(req: IDBRequest<T>): Promise<T> {
   });
 }
 
+/** Open a database, made with its two stores if new. */
+async function openDb(name: string): Promise<IDBDatabase> {
+  const req = indexedDB.open(name, 1);
+  req.onupgradeneeded = () => {
+    req.result.createObjectStore(DOCS);
+    req.result.createObjectStore(KEPT);
+  };
+  return request(req);
+}
+
+/** An existing database, or null (without making one). */
+async function openExisting(name: string): Promise<IDBDatabase | null> {
+  const req = indexedDB.open(name, 1);
+  let missing = false;
+  req.onupgradeneeded = () => {
+    missing = true;
+    req.transaction?.abort();
+  };
+  try {
+    return await request(req);
+  } catch (error) {
+    if (missing) return null;
+    throw error;
+  }
+}
+
+function deleteDb(name: string): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const req = indexedDB.deleteDatabase(name);
+    // Blocked: another tab still has it open; it's deleted once that one lets go.
+    req.onsuccess = req.onerror = req.onblocked = () => resolve();
+  });
+}
+
+/**
+ * The database from before accounts had their own: moved into the account it belonged to
+ * (`owner`, who was signed in when it was written), or deleted if that's someone else.
+ */
+async function adoptLegacy(db: IDBDatabase, userId: string, owner: string | null) {
+  const legacy = await openExisting(LEGACY_DB);
+  if (!legacy) return;
+  try {
+    if (owner === userId) {
+      for (const name of [DOCS, KEPT]) {
+        const from = legacy.transaction(name, 'readonly').objectStore(name);
+        const [keys, values] = await Promise.all([
+          request(from.getAllKeys()),
+          request(from.getAll()),
+        ]);
+        const to = db.transaction(name, 'readwrite').objectStore(name);
+        keys.forEach((key, i) => to.put(values[i], key));
+        await new Promise<void>((resolve, reject) => {
+          to.transaction.oncomplete = () => resolve();
+          to.transaction.onerror = () =>
+            reject(to.transaction.error ?? new Error('IndexedDB failed'));
+        });
+      }
+    }
+  } finally {
+    legacy.close();
+    await deleteDb(LEGACY_DB);
+  }
+}
+
 /** One workspace's offline copy (null where IndexedDB isn't there, e.g. private windows). */
 export class OfflineStore {
+  private closed = false;
+
   private constructor(
     private readonly db: IDBDatabase,
     private readonly workspaceId: string,
-  ) {}
+  ) {
+    // Another tab is deleting it (signing out): let go at once, and keep nothing more.
+    db.onversionchange = () => this.close();
+  }
 
-  static async open(workspaceId: string): Promise<OfflineStore | null> {
+  /**
+   * `userId`'s copy of the workspace. `legacyOwner`: who was signed in when this browser last
+   * kept things in the shared database of earlier versions (their copy moves over).
+   */
+  static async open(
+    userId: string,
+    workspaceId: string,
+    legacyOwner: string | null = null,
+  ): Promise<OfflineStore | null> {
     try {
-      const req = indexedDB.open(DB, 1);
-      req.onupgradeneeded = () => {
-        req.result.createObjectStore(DOCS);
-        req.result.createObjectStore(KEPT);
-      };
-      return new OfflineStore(await request(req), workspaceId);
+      const db = await openDb(dbName(userId));
+      await adoptLegacy(db, userId, legacyOwner).catch(() => {});
+      return new OfflineStore(db, workspaceId);
     } catch {
       return null;
     }
   }
 
-  /** Delete everything kept here (signing out). */
-  static async clear(): Promise<void> {
-    await new Promise<void>((resolve) => {
-      const req = indexedDB.deleteDatabase(DB);
-      req.onsuccess = req.onerror = req.onblocked = () => resolve();
-    });
+  /** Delete what's kept here for `userId` (signing out), and anything from before. */
+  static async clear(userId: string | null): Promise<void> {
+    await Promise.all([...(userId ? [deleteDb(dbName(userId))] : []), deleteDb(LEGACY_DB)]);
+  }
+
+  /** Stop using the database (signed out here or in another tab): reads find nothing, writes keep nothing. */
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.db.close();
   }
 
   private key = (id: string) => `${this.workspaceId}/${id}`;
 
   private store(name: string, mode: IDBTransactionMode) {
+    if (this.closed) throw new Error('The offline copy is closed');
     return this.db.transaction(name, mode).objectStore(name);
   }
 
@@ -61,11 +144,11 @@ export class OfflineStore {
     return value ?? null;
   }
 
-  putDoc(docId: string, state: Uint8Array): Promise<unknown> {
+  async putDoc(docId: string, state: Uint8Array): Promise<unknown> {
     return request(this.store(DOCS, 'readwrite').put(state, this.key(docId)));
   }
 
-  deleteDoc(docId: string): Promise<unknown> {
+  async deleteDoc(docId: string): Promise<unknown> {
     return request(this.store(DOCS, 'readwrite').delete(this.key(docId)));
   }
 
@@ -73,8 +156,23 @@ export class OfflineStore {
     return ((await request(this.store(KEPT, 'readonly').get(this.key(name)))) as T) ?? null;
   }
 
-  put(name: string, value: unknown): Promise<unknown> {
+  async put(name: string, value: unknown): Promise<unknown> {
     return request(this.store(KEPT, 'readwrite').put(value, this.key(name)));
+  }
+}
+
+/**
+ * Tabs of this browser tell each other about signing out: each lets go of its offline copy and
+ * goes back to the start, so none keeps showing (or saving) the account's pages.
+ */
+export const ACCOUNT_CHANNEL = 'workspace-account';
+export type AccountMessage = { type: 'signed-out'; userId: string | null };
+
+export function accountChannel(): BroadcastChannel | null {
+  try {
+    return new BroadcastChannel(ACCOUNT_CHANNEL);
+  } catch {
+    return null;
   }
 }
 

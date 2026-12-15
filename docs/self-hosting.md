@@ -99,6 +99,10 @@ docker compose -f docker-compose.yml -f docker-compose.s3.yml up -d
 `docker-compose.s3.yml` starts a SeaweedFS S3 server; point `S3_ENDPOINT` at your own S3 instead
 and drop that service if you have one.
 
+Who may download an attachment: someone who may read a page (or database, or comment) that shows
+it, or who uploaded it. Being a member of the workspace isn't enough. See
+[Security](security.md#attachments).
+
 ## Webhooks
 
 Automations, buttons and integrations can send webhooks. By default they only go to public
@@ -163,6 +167,10 @@ cd infra && docker compose up -d --build
 ```
 
 Back up first: migrations only go forward.
+
+Migration 22 (which attachments each page shows) has the server index every workspace again when
+it starts. Search works meanwhile; an attachment that isn't indexed yet is indexed when someone
+asks for it, so the first download in a large workspace can take a moment.
 
 The desktop apps and the server speak one sync protocol version. When it changes (version 8
 adds _signal_ connections: presence, the online check and notifications, without pages), update
