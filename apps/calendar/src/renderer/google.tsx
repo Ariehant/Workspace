@@ -7,11 +7,14 @@ import { AlertTriangle, Loader2 } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import type { GoogleConnect, GoogleSetup } from '../shared/ipc';
 import { api, colourVar, unwrap } from './api';
+import { KeyringNote } from './keyring-note';
 
 interface Props {
   setup: GoogleSetup;
   /** Add calendars of this account (already signed in), or sign in to one. */
   accountId: string | null;
+  /** The sign-in is saved with the system keyring (else for this run only). */
+  secure: boolean;
   onClose: () => void;
 }
 
@@ -24,7 +27,7 @@ type Step =
 const inputClass =
   'h-8 w-full rounded-md border border-line bg-surface px-2 text-sm text-fg outline-none focus:border-accent';
 
-export function GoogleDialog({ setup, accountId, onClose }: Props) {
+export function GoogleDialog({ setup, accountId, secure, onClose }: Props) {
   const [step, setStep] = useState<Step>(accountId ? { kind: 'loading' } : { kind: 'start' });
   const [error, setError] = useState<string | null>(null);
 
@@ -77,6 +80,7 @@ export function GoogleDialog({ setup, accountId, onClose }: Props) {
                   calendars and to read and change their events; it keeps the sign-in on this
                   computer only.
                 </p>
+                {!secure && <KeyringNote />}
                 <div className="flex justify-end">
                   <Button variant="primary" onClick={() => void signIn()}>
                     Sign in with Google

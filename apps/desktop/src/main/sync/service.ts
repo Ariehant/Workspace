@@ -25,7 +25,13 @@ import {
   type FileStore,
   type SqliteStore,
 } from '@workspace/storage-local';
-import { SyncClient, type ClientStore, type PingResult, type SyncStatus } from '@workspace/sync';
+import {
+  CloseCode,
+  SyncClient,
+  type ClientStore,
+  type PingResult,
+  type SyncStatus,
+} from '@workspace/sync';
 import { safeStorage } from 'electron';
 import WebSocket from 'ws';
 import type {
@@ -38,9 +44,10 @@ import type {
   TeamRequest,
 } from '../../shared/ipc';
 import { ApiError, ServerApi, normalizeServerUrl, type Account } from './api';
-import { hubRequest } from '@workspace/hub/client';
+import { credentialUrlProblem, hubRequest } from '@workspace/hub/client';
 import { connectHub, hubEnabled, syncAuto, type HubLink } from './hub';
 import { signInWithBrowser } from './oidc';
+import { SecretSlot, secretPolicy, type StoredSecret } from '../secrets';
 
 const CONFIG = 'sync.config';
 const ACCOUNT = 'sync.account';
@@ -99,8 +106,6 @@ interface StoredAccount extends Account {
   server: string;
 }
 
-type StoredToken = { enc: 'os' | 'plain'; value: string };
-
 /** Settings carried into a fresh database when this device takes the server's workspace. */
 export type CarrySettings = Record<string, unknown>;
 
@@ -124,6 +129,15 @@ const deviceName = () => {
     return 'Desktop';
   }
 };
+
+/**
+ * A connection never opened (its URL would send the token unprotected): the client stops, with
+ * the reason, instead of retrying.
+ */
+function refuse(handlers: { onClose: (code: number, reason: string) => void }, reason: string) {
+  queueMicrotask(() => handlers.onClose(CloseCode.forbidden, reason));
+  return { send: () => {}, close: () => {} };
+}
 
 /** No word from the server for this long (it pings every 30 s): the link is dead. */
 const SILENCE_MS = 75_000;
@@ -173,8 +187,17 @@ export class SyncService {
   private uploading = false;
   private fileTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly downloads = new Map<string, Promise<boolean>>();
+  /** The session token: with the keyring, or in memory for this run (`secrets.ts`). */
+  private readonly tokenSlot: SecretSlot;
 
   constructor(private readonly deps: SyncDeps) {
+    this.tokenSlot = new SecretSlot({
+      keyring: safeStorage,
+      policy: () => secretPolicy(safeStorage),
+      load: () => deps.store.getSetting<StoredSecret>(TOKEN),
+      save: (stored) =>
+        stored ? deps.store.setSetting(TOKEN, stored) : deps.store.deleteSetting(TOKEN),
+    });
     deps.manager.onUpdate((_docId, _update, origin) => {
       if (origin === SYNC_ORIGIN || !this.client) return;
       this.client.flush();
@@ -192,30 +215,15 @@ export class SyncService {
     return this.deps.store.getSetting<StoredAccount>(ACCOUNT) ?? null;
   }
 
+  /** Null if signed out, or the keyring changed (another login, a reinstall): sign in again. */
   private get token(): string | null {
-    const stored = this.deps.store.getSetting<StoredToken>(TOKEN);
-    if (!stored) return null;
-    if (stored.enc === 'plain') return stored.value;
-    try {
-      return safeStorage.decryptString(Buffer.from(stored.value, 'base64'));
-    } catch {
-      // The keyring changed (another login, a reinstall): sign in again.
-      return null;
-    }
+    return this.tokenSlot.get();
   }
 
-  private saveToken(token: string) {
-    const value: StoredToken = safeStorage.isEncryptionAvailable()
-      ? { enc: 'os', value: safeStorage.encryptString(token).toString('base64') }
-      : { enc: 'plain', value: token };
-    this.deps.store.setSetting(TOKEN, value);
-  }
-
-  private secureStorage(): boolean {
-    if (!safeStorage.isEncryptionAvailable()) return false;
-    // On Linux without a keyring, Electron "encrypts" with a fixed key.
-    const backend = process.platform === 'linux' ? safeStorage.getSelectedStorageBackend() : 'os';
-    return backend !== 'basic_text' && backend !== 'unknown';
+  /** Why the account's server can't have the token (plain HTTP to another computer), or null. */
+  private get insecure(): string | null {
+    const account = this.account;
+    return account ? credentialUrlProblem(account.server) : null;
   }
 
   // --- The account while syncing ---------------------------------------------------------
@@ -284,20 +292,30 @@ export class SyncService {
     // Through the hub: the server connection is the signal one; what waits is what isn't on
     // the hub yet plus what the hub hasn't sent.
     const s = viaHub ? this.signalStatus : this.status;
-    const state: SyncInfo['state'] = !config ? 'off' : !this.token ? 'unauthorized' : s.state;
+    // A server saved before addresses were checked: nothing is sent to it.
+    const insecure = config ? this.insecure : null;
+    const state: SyncInfo['state'] = !config
+      ? 'off'
+      : insecure
+        ? 'error'
+        : !this.token
+          ? 'unauthorized'
+          : s.state;
     const pending = config
       ? store.outboxCount() + (viaHub ? (this.hubStatus?.pending ?? 0) : 0)
       : 0;
     if (viaHub) this.lastSyncedAt = this.hubStatus?.lastSyncedAt ?? null;
     else if (state === 'live' && pending === 0) this.lastSyncedAt = Date.now();
     return {
-      mode: config && account ? 'on' : account ? 'account' : 'off',
+      // Signed in, but the token is gone (it lasted the last run only): sign in again.
+      mode: config && account ? 'on' : account && this.token ? 'account' : 'off',
       server: account?.server ?? null,
       account: account ? { email: account.email, name: account.name } : null,
       workspace: config ? { id: config.workspaceId, name: config.workspaceName } : null,
       state,
-      reason:
-        s.state === 'offline' || s.state === 'unauthorized' || s.state === 'error'
+      reason: insecure
+        ? insecure
+        : s.state === 'offline' || s.state === 'unauthorized' || s.state === 'error'
           ? s.reason
           : config && !this.token
             ? 'Sign in again to keep syncing.'
@@ -306,7 +324,7 @@ export class SyncService {
       pending,
       files: config ? store.unsyncedFileCount() : 0,
       lastSyncedAt: this.lastSyncedAt,
-      secureStorage: this.secureStorage(),
+      secureStorage: secretPolicy(safeStorage).persist,
       manual: viaHub && !syncAuto(),
       // Online, not "Synced" while the hub is still syncing with the server, or this app
       // hasn't yet got all the hub has (a large first sync arrives over a while). Offline
@@ -333,6 +351,8 @@ export class SyncService {
 
   /** At startup: resume syncing if a workspace is set up. */
   start() {
+    // A token saved without a secure keyring moves off disk now (kept for this run).
+    void this.token;
     if (this.config || hubEnabled()) this.connect();
     this.emit();
   }
@@ -477,6 +497,7 @@ export class SyncService {
     const token = this.token;
     const link = this.hubLink;
     if (!config || !account || !token || !link || this.target?.kind !== 'hub') return;
+    if (this.insecure) return;
     try {
       this.hubStatus = await hubRequest<HubSyncStatus>(
         link,
@@ -576,7 +597,10 @@ export class SyncService {
       store: NO_DOCS,
       deviceId: config.deviceId,
       connect: (handlers) => {
-        const ws = new WebSocket(api.syncUrl(config.workspaceId), {
+        const url = api.syncUrl(config.workspaceId);
+        const insecure = credentialUrlProblem(url);
+        if (insecure) return refuse(handlers, insecure);
+        const ws = new WebSocket(url, {
           headers: { authorization: `Bearer ${token}` },
           handshakeTimeout: 15_000,
         });
@@ -675,6 +699,8 @@ export class SyncService {
       connect: (handlers) => {
         // The hub's address and token, as of now (a new hub may have taken over).
         if (target.kind === 'hub') this.api = target.api();
+        const insecure = credentialUrlProblem(target.url());
+        if (insecure) return refuse(handlers, insecure);
         const ws = new WebSocket(target.url(), {
           headers: { authorization: `Bearer ${target.token()}` },
           maxPayload: 512 * 1024 * 1024,
@@ -806,7 +832,7 @@ export class SyncService {
         this.forgetWorkspace();
       }
       this.deps.store.setSetting(ACCOUNT, { ...user, server } satisfies StoredAccount);
-      this.saveToken(token);
+      this.tokenSlot.set(token);
       if (this.config) this.connect();
       this.emit();
       return { ok: true };
@@ -891,7 +917,7 @@ export class SyncService {
       await new ServerApi(account.server, token).logout().catch(() => {});
     }
     this.deps.store.deleteSetting(ACCOUNT);
-    this.deps.store.deleteSetting(TOKEN);
+    this.tokenSlot.set(null);
     // Back on the hub: this database's state goes up again (the cursor was the server's).
     const workspace = this.deps.store.getSetting<HubWorkspace>(HUB_WORKSPACE);
     if (workspace) this.deps.store.setSetting(HUB_WORKSPACE, { ...workspace, uploaded: false });

@@ -2,8 +2,8 @@
  * The local cache (SQLite, Node's built-in `node:sqlite`): accounts, calendars, events and
  * settings. Everything the window shows comes from here, so the app opens and works offline.
  *
- * Tokens are stored sealed (see `secrets.ts`), never in plain text unless the system has no
- * keyring, and never logged.
+ * Tokens are stored sealed by the system keyring (see `keyring.ts`), or not at all (kept in
+ * memory for the run) when there's no secure keyring; never in plain text, never logged.
  */
 import { DatabaseSync } from 'node:sqlite';
 import type { EventTime } from '../shared/dates';

@@ -144,7 +144,11 @@ export class SyncService {
             offline = true;
             break; // The rest of this account's calendars would fail the same way.
           }
-          if (e instanceof WorkspaceApiError && e.code === 'unauthorized') {
+          // A token refused, or not sent (the server's address isn't safe for it).
+          if (
+            e instanceof WorkspaceApiError &&
+            (e.code === 'unauthorized' || e.code === 'insecure')
+          ) {
             reached = true;
             this.setAccountError(account, e.message);
             break;

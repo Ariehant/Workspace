@@ -189,6 +189,9 @@ export async function launchApp(
       WORKSPACE_HUB_IDLE_MS: '3000',
       // Quit steps are written out (see src/main/index.ts).
       CALENDAR_E2E: '1',
+      // No keyring here: tokens last a run unless the tests take the fixed-key one (they
+      // restart with accounts). `keyring.spec.ts` turns it off.
+      CALENDAR_E2E_PLAIN_KEYRING: '1',
       ...env,
     },
     timeout: 40_000,

@@ -104,8 +104,9 @@ and `files\`), Chromium's profile is in `%APPDATA%\Workspace\`, and the local hu
 `%APPDATA%\workspace-hub\`. Paste
 `%APPDATA%\workspace-app` into File Explorer's address bar to open the folder.
 
-With sync on, the database also holds the changes waiting to be sent, and the sign-in
-(encrypted with the system keyring when there is one).
+With sync on, the database also holds the changes waiting to be sent, and the sign-in,
+encrypted with the system keyring. With no secure keyring, the sign-in isn't saved (see
+[Sync](#sync)).
 
 ## Backups
 
@@ -165,7 +166,8 @@ The page keeps a pointer: the file's name, size and date, and where it is.
 Each becomes a card with its name, kind, size and date, kept current while Drive is connected
 (renamed, changed, deleted); it opens in Drive. Workspace asks Google only for `drive.file`:
 it can see the files you pick and nothing else in your Drive. The sign-in stays on this
-computer (encrypted by the system keyring where there is one).
+computer, encrypted by the system keyring; with no secure keyring, it lasts until Workspace
+quits.
 
 **Connect it:** Settings → Connections → **Connect Google Drive…**, and allow it in the
 browser. The packages CI and releases make have Workspace's own Google client built in
@@ -236,6 +238,17 @@ it does to `workspace-hub/hub.log`.
 Open **Sync** in the sidebar (or File → Sync…) and enter your server's address. Sign in with a
 password or single sign-on, then upload this workspace or use one from the server. Setting up a
 server is covered in the [self-hosting guide](self-hosting.md).
+
+**Your sign-in is protected:**
+
+- The address must start with `https://`. Plain `http://` works only for a server on this
+  computer (`localhost`, `127.0.0.1`, `[::1]`): anywhere else it would send your password
+  unprotected, so Workspace refuses it. It also won't follow the server to another address
+  with your sign-in.
+- The sign-in is saved encrypted with the system keyring (GNOME Keyring or KWallet on Linux, the
+  Keychain on macOS, Windows' own). If there's no secure keyring, it isn't saved: you sign in
+  again after restarting Workspace, and Settings → Sync says so. A sign-in an older version
+  saved without one is used once, then removed from disk.
 
 **You choose when to sync**, like saving a file:
 

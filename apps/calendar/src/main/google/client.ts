@@ -8,6 +8,7 @@
  *   Tokens never appear in an error or a log line.
  */
 import type { GoogleCalendarEntry, GoogleEvent } from '../../shared/google';
+import { InsecureUrlError, fetchWithCredentials } from '@workspace/hub/client';
 import { GoogleAuthError } from './oauth';
 
 export type GoogleErrorCode =
@@ -103,7 +104,7 @@ export class GoogleClient {
       }
       let res: Response;
       try {
-        res = await this.fetch(url, {
+        res = await fetchWithCredentials(this.fetch, url, {
           method,
           headers: {
             authorization: `Bearer ${token}`,
@@ -114,7 +115,9 @@ export class GoogleClient {
           body: init.body === undefined ? undefined : JSON.stringify(init.body),
           signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         });
-      } catch {
+      } catch (error) {
+        if (error instanceof InsecureUrlError)
+          throw new GoogleApiError('unauthorized', error.message);
         throw new GoogleApiError('network', "Couldn't reach Google.");
       }
       if (res.ok) {

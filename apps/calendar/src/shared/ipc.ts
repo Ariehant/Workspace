@@ -108,7 +108,7 @@ export interface AppState {
   calendars: Calendar[];
   status: SyncStatusView;
   settings: Settings;
-  /** Whether tokens are encrypted by the system's keyring. */
+  /** Whether tokens are saved, encrypted by the system's keyring (else: for this run only). */
   secureStorage: boolean;
   google: GoogleSetup;
 }

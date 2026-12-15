@@ -6,7 +6,17 @@
  * and reads changes (`sync-collection`, or ETags where a server has no sync tokens). Writes are
  * plain `PUT` and `DELETE` with `If-Match` (or `If-None-Match: *` to create), sent here so their
  * status codes and ETags are ours to read.
+ *
+ * Every request (tsdav's too) goes through `fetchWithCredentials`: only to https:// (or this
+ * computer), and never along a redirect to another origin, so the password stays with the
+ * server it was given for. (Discovery may still name a calendar home on another HTTPS host, as
+ * iCloud's does: that's the server's answer, not a redirect.)
  */
+import {
+  InsecureUrlError,
+  credentialUrlProblem,
+  fetchWithCredentials,
+} from '@workspace/hub/client';
 import { createDAVClient, type DAVCalendar, type DAVObject } from 'tsdav';
 
 export class CalDavError extends Error {
@@ -19,6 +29,7 @@ export class CalDavError extends Error {
       | 'forbidden'
       | 'precondition_failed'
       | 'not_caldav'
+      | 'insecure'
       | 'server',
     message: string,
     readonly status: number | null = null,
@@ -59,12 +70,11 @@ export function normaliseServer(input: string): string {
   } catch {
     throw new CalDavError('not_caldav', "That isn't a server address.");
   }
-  const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && local))
-    throw new CalDavError(
-      'not_caldav',
-      'Use an https:// address (the password is sent with every request).',
-    );
+  if (url.protocol !== 'https:' && url.protocol !== 'http:')
+    throw new CalDavError('not_caldav', 'Use an https:// address.');
+  // The password goes with every request: HTTPS, unless the server is this machine.
+  const insecure = credentialUrlProblem(url);
+  if (insecure) throw new CalDavError('insecure', insecure);
   url.hash = '';
   url.search = '';
   return url.href.replace(/\/$/, '');
@@ -84,6 +94,7 @@ function errorFromStatus(status: number, what: string): CalDavError {
 /** tsdav's failures as ours (it throws plain errors, with the status in the message). */
 function asCalDavError(error: unknown, what: string): CalDavError {
   if (error instanceof CalDavError) return error;
+  if (error instanceof InsecureUrlError) return new CalDavError('insecure', error.message);
   const message = error instanceof Error ? error.message : String(error);
   if (
     error instanceof TypeError ||
@@ -126,7 +137,7 @@ export class CalDavClient {
     fetchImpl: typeof fetch = fetch,
   ) {
     this.auth = `Basic ${Buffer.from(`${credentials.username}:${credentials.password}`).toString('base64')}`;
-    this.fetch = fetchImpl;
+    this.fetch = (input, init) => fetchWithCredentials(fetchImpl, input, init);
   }
 
   /** tsdav's client, logged in once (it discovers the account's calendar home). */
@@ -217,7 +228,8 @@ export class CalDavClient {
         ...(init.body !== undefined && { body: init.body }),
         signal: AbortSignal.timeout(30_000),
       });
-    } catch {
+    } catch (error) {
+      if (error instanceof InsecureUrlError) throw new CalDavError('insecure', error.message);
       throw new CalDavError('network', "Couldn't reach the server.");
     }
   }

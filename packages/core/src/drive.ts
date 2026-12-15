@@ -57,7 +57,7 @@ export interface GoogleState {
   hasApiKey: boolean;
   /** Connected as (null: not connected; '' when Google didn't say). */
   email: string | null;
-  /** The token is encrypted by the OS keyring. */
+  /** The token is saved, encrypted by the OS keyring (without one: for this run only). */
   secure: boolean;
 }
 

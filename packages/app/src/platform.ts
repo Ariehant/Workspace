@@ -339,7 +339,10 @@ export interface SyncInfo {
   manual?: boolean;
   /** A Sync now is running. */
   syncing?: boolean;
-  /** The session token is encrypted with the system keyring. */
+  /**
+   * The session token is saved, encrypted with the system keyring. Without a secure keyring it's
+   * kept for this run only (sign in again after a restart).
+   */
   secureStorage: boolean;
   /** The scopes the person can read (`null` until the server has said, or not syncing). */
   scopes: ScopeInfo[] | null;
