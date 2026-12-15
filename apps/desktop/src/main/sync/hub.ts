@@ -1,0 +1,41 @@
+/**
+ * The local hub (packages/hub): the small process the Workspace apps on this computer sync
+ * through, on one port of 127.0.0.1. The first app that needs it starts it, with its own
+ * binary as Node (`ELECTRON_RUN_AS_NODE`) and the bundled `hub.js`; it exits by itself once
+ * no app has used it for a minute.
+ *
+ * `WORKSPACE_HUB=off` keeps the desktop off the hub (it then works alone, as before).
+ */
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { defaultHubDir } from '@workspace/hub';
+import { ensureHub, type HubLink } from '@workspace/hub/client';
+import { app } from 'electron';
+
+export type { HubLink };
+
+export const hubEnabled = () => process.env.WORKSPACE_HUB !== 'off';
+
+const hubScript = () => fileURLToPath(new URL('./hub.js', import.meta.url));
+
+/** Start a hub process, detached: it outlives this app while another app uses it. */
+function startHubProcess(): void {
+  const child = spawn(process.execPath, [hubScript()], {
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: true,
+    env: {
+      ...process.env,
+      ELECTRON_RUN_AS_NODE: '1',
+      WORKSPACE_HUB_DIR: defaultHubDir(),
+      WORKSPACE_HUB_VERSION: app.getVersion(),
+    },
+  });
+  child.on('error', (error) => console.warn('hub: could not start:', error.message));
+  child.unref();
+}
+
+/** The running hub, or a new one (waits for it to listen). */
+export function connectHub(): Promise<HubLink> {
+  return ensureHub({ dir: defaultHubDir(), spawn: startHubProcess });
+}

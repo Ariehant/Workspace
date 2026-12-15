@@ -137,6 +137,9 @@ importers:
       '@workspace/exporters':
         specifier: workspace:*
         version: link:../../packages/exporters
+      '@workspace/hub':
+        specifier: workspace:*
+        version: link:../../packages/hub
       '@workspace/importers':
         specifier: workspace:*
         version: link:../../packages/importers
@@ -552,6 +555,22 @@ importers:
       yjs:
         specifier: ^13.6.27
         version: 13.6.33
+
+  packages/hub:
+    dependencies:
+      '@workspace/sync':
+        specifier: workspace:*
+        version: link:../sync
+      ws:
+        specifier: ^8.22.0
+        version: 8.22.0
+      yjs:
+        specifier: ^13.6.27
+        version: 13.6.33
+    devDependencies:
+      '@types/ws':
+        specifier: ^8.18.2
+        version: 8.18.2
 
   packages/importers:
     dependencies:

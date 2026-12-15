@@ -47,6 +47,8 @@ export default defineConfig({
     define: googleClient,
     build: {
       rollupOptions: {
+        // The local hub's process runs out/main/hub.js (see src/main/sync/hub.ts).
+        input: { index: 'src/main/index.ts', hub: 'src/main/hub-entry.ts' },
         external: [
           'node:sqlite',
           // The import worker uses the editor's schema, never its Mermaid preview: keep that out.

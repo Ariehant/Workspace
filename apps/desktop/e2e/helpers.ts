@@ -142,6 +142,9 @@ export async function launchApp(
       WORKSPACE_DATA_DIR: dataDir,
       WORKSPACE_E2E: '1',
       WORKSPACE_VERSION_INTERVAL_MS: '1500',
+      // Each test's own local hub, gone soon after its app quits.
+      WORKSPACE_HUB_DIR: join(dataDir, 'hub'),
+      WORKSPACE_HUB_IDLE_MS: '3000',
       ...env,
     },
   });

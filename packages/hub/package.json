@@ -1,0 +1,25 @@
+{
+  "name": "@workspace/hub",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The local hub: one small process on 127.0.0.1 that the Workspace apps on this computer sync through",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./client": "./src/client.ts",
+    "./main": "./src/main.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@workspace/sync": "workspace:*",
+    "ws": "^8.22.0",
+    "yjs": "^13.6.27"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.2"
+  },
+  "license": "AGPL-3.0-or-later"
+}
