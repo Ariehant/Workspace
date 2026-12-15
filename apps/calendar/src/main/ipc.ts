@@ -5,6 +5,7 @@
 import { ipcMain, nativeTheme, shell } from 'electron';
 import {
   IPC,
+  type CalDavElsewhere,
   type CalendarDraft,
   type CalendarPatch,
   type Result,
@@ -13,6 +14,7 @@ import {
 import { isDay, type EventTime } from '../shared/dates';
 import { REMINDER_CHOICES } from '../shared/reminders';
 import type { EditScope } from '../shared/types';
+import { CalDavError } from './caldav/dav';
 import type { CalendarService } from './service';
 
 const isString = (v: unknown, max = 2048): v is string => typeof v === 'string' && v.length <= max;
@@ -209,7 +211,11 @@ export function registerIpc(service: CalendarService, hooks: IpcHooks) {
           username.trim() !== '' &&
           password !== '',
       );
-      return service.caldavConnect(server, username, password);
+      return service.caldavConnect(server, username, password).catch((error: unknown) => {
+        if (error instanceof CalDavError && error.code === 'elsewhere' && error.url)
+          return { elsewhere: error.url, message: error.message } satisfies CalDavElsewhere;
+        throw error;
+      });
     }),
   );
   ipcMain.handle(IPC.caldavAccount, (_e, accountId: unknown) =>

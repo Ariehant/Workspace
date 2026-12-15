@@ -130,6 +130,13 @@ calendars. Choose **Connect CalDAV** (in the sidebar), and enter:
   keeps it encrypted like the other accounts' sign-ins; addresses must be `https://` (except on
   this computer), because the password goes with every request.
 
+The password is only ever sent to the server address you entered (its scheme, host and port).
+If the server points somewhere else (a redirect, or calendars on another host, as iCloud's
+are), nothing is sent there: the calendar names that address and offers **Connect to** it. Only
+choose it if you trust it; it then becomes the account's address. Addresses the server hands
+back later (events, redirects) are refused if they're on another host or drop from `https` to
+`http`. An account added before this uses the host of the address it was added with.
+
 Then choose the calendars to show. Their events can be changed here as anywhere: drag, resize,
 the panel, Delete with Undo, and for recurring events **This event**, **This and following
 events** or **All events**. Changes reach the server at once (or when it's back, if you're
@@ -152,6 +159,9 @@ a team's schedule, or another calendar app's "secret address in iCal format". Ch
   zone names. Times a feed gives without a zone show at the same clock time wherever you are.
 - If the feed moves away (its address answers "not found"), the calendar shows ⚠ and keeps the
   events it had; remove it (its ⋯ menu) or subscribe to the new address.
+- A username and password in the address (`https://name:password@…`, `https` only) are sent
+  only to that host; if the feed redirects to another host, the rest of the way goes without
+  them.
 
 ## Use it
 
@@ -213,6 +223,7 @@ another column of hours.
 | A Google calendar with ⚠ "can no longer see"      | The calendar was deleted or unshared in Google. Remove it here.                                       |
 | A subscribed calendar with ⚠                      | The feed moved, went away or isn't a calendar any more. Remove it and subscribe to its new address.   |
 | "The server refused the username or app password" | The app password was revoked or mistyped. Make a new one, then Connect CalDAV again with it.          |
+| CalDAV ⚠ "pointed to another address"             | The server moved it to another host. If you trust that host, remove the account and connect to it.    |
 
 **Logs** are in the calendar's data folder, in `logs/` (`~/.config/Workspace Calendar/logs` on
 Linux, `%APPDATA%\Workspace Calendar\logs` on Windows). They have what the calendar did and what
