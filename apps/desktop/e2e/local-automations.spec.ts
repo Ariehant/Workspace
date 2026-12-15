@@ -3,6 +3,9 @@
  * runs them: a page added fills in a date, notifies, and sends a signed webhook; a
  * scheduled one runs at its time, and once at the next start when it was missed while
  * the app was closed. A button's webhook and notification steps go from here too.
+ * Webhooks go only to addresses allowed here: the receiver is plain http on this computer,
+ * so saving asks about it first; a button whose address came with its page asks when
+ * pressed, and sends nothing unless allowed.
  */
 import { createHmac } from 'node:crypto';
 import { createServer, type IncomingMessage } from 'node:http';
@@ -60,6 +63,30 @@ const notifications = (app: ElectronApplication) =>
         []) as { title: string; body: string }[],
   );
 
+/** The app's own dialogs answered: `answer` gives the button index; the asks are kept. */
+const asked: { message: string; detail: string }[] = [];
+async function answerDialogs(app: ElectronApplication, answer: number) {
+  await app.evaluate(({ dialog }, answer) => {
+    const g = globalThis as { __asked?: unknown[] };
+    g.__asked = [];
+    dialog.showMessageBox = (async (...args: unknown[]) => {
+      const options = args.at(-1) as { message: string; detail: string };
+      g.__asked!.push({ message: options.message, detail: options.detail });
+      return { response: answer, checkboxChecked: false };
+    }) as never;
+  }, answer);
+}
+const askedSoFar = async (app: ElectronApplication) => {
+  asked.splice(
+    0,
+    asked.length,
+    ...(await app.evaluate(
+      () => ((globalThis as { __asked?: unknown[] }).__asked ?? []) as typeof asked,
+    )),
+  );
+  return asked;
+};
+
 const sign = (secret: string, body: string) =>
   `sha256=${createHmac('sha256', secret).update(body).digest('hex')}`;
 
@@ -89,6 +116,16 @@ test('a page added: the desktop logs it, tells me, and sends a signed webhook', 
   const secret = (await editor.getByTestId('webhook-secret').textContent())!;
   expect(secret).toMatch(/^whsec_/);
   await shot(W, 'local-automations-1-editor');
+  // Plain http on this computer: saying no leaves it unsaved, with why.
+  await answerDialogs(me.app, 0);
+  await editor.getByTestId('automation-save').click();
+  await expect(editor.getByTestId('automation-save-error')).toContainText('Not allowed');
+  const port = new URL(hookUrl).port;
+  expect((await askedSoFar(me.app)).map((a) => a.message)).toEqual([
+    `Send webhooks to http://127.0.0.1:${port}?`,
+  ]);
+  expect(asked[0]!.detail).toContain('plain http');
+  await answerDialogs(me.app, 1);
   await editor.getByTestId('automation-save').click();
   await expect(automations.getByTestId('automation-row')).toContainText('When a page is added');
   await W.keyboard.press('Escape');
@@ -244,6 +281,46 @@ test('a button sends a signed webhook and a notification from the desktop', asyn
   await expect
     .poll(async () => (await notifications(me.app)).map((n) => `${n.title}: ${n.body}`))
     .toContain('Button: Ping the lab: Someone pinged the lab');
+  // Its address was allowed when it was saved: nothing was asked.
+  expect(await askedSoFar(me.app)).toEqual([]);
+});
+
+test("a button whose address came with its page asks when pressed; no means nothing's sent", async () => {
+  const W = me.window;
+  const imported = `${hookUrl}/imported`;
+  const press = () =>
+    W.evaluate(
+      (url) =>
+        window.workspace.automations.buttonWebhook({
+          url,
+          headers: {},
+          body: { source: { type: 'button' }, data: { title: 'Plans' } },
+          label: 'Sync plans',
+        }),
+      imported,
+    );
+  await answerDialogs(me.app, 0);
+  const before = received.length;
+  await press();
+  await expect.poll(async () => (await askedSoFar(me.app)).length).toBe(1);
+  expect(asked[0]!.message).toBe(
+    `“Sync plans” sends this page to 127.0.0.1:${new URL(hookUrl).port}`,
+  );
+  expect(asked[0]!.detail).toContain('came with the page');
+  await W.waitForTimeout(500);
+  expect(received.length).toBe(before);
+  expect(
+    await W.evaluate((url) => window.workspace.automations.webhooksAllowed([url]), imported),
+  ).toEqual([false]);
+
+  await answerDialogs(me.app, 1);
+  await press();
+  await expect.poll(() => received.length, { timeout: 10_000 }).toBe(before + 1);
+  // Allowed now: pressed again, it isn't asked about.
+  await answerDialogs(me.app, 0);
+  await press();
+  await expect.poll(() => received.length, { timeout: 10_000 }).toBe(before + 2);
+  expect(await askedSoFar(me.app)).toEqual([]);
 });
 
 test('a button pressed edits the linked pages in another database, a formula for a value', async () => {

@@ -45,6 +45,3 @@ export const lockPath = (dir: string) => join(dir, 'hub.lock');
 export const dbPath = (dir: string) => join(dir, 'hub.db');
 export const filesDir = (dir: string) => join(dir, 'files');
 export const logPath = (dir: string) => join(dir, 'hub.log');
-
-/** A bridge started with `--read-only` says so on each request (the person's own choice). */
-export const READ_ONLY_HEADER = 'x-workspace-access';

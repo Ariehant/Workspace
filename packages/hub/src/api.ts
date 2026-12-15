@@ -26,7 +26,7 @@ import { MEMBERS_DOC_ID, WORKSPACE_DOC_ID, isTreeDocId, pageUrl, userNames } fro
 import type { AccessScope, SyncHub } from '@workspace/sync';
 import * as Y from 'yjs';
 import { callsWriteTool, handleMcpRequest } from '@workspace/mcp';
-import { READ_ONLY_HEADER } from './paths';
+import { AGENT_HEADER, findAgentClient } from './agents';
 import type { HubStore } from './store';
 
 /** Who the local API acts as: the apps on this computer. */
@@ -159,16 +159,18 @@ export function localApi(
 
   /**
    * What the apps here may see: a workspace synced with a server has the scopes the server
-   * gave (the person's roles: the server checks them again on Sync now); one that isn't is
-   * all theirs, in one tree.
+   * gave (the person's roles: the server checks them again on Sync now), and none before the
+   * server has said (or when it gives none); one that has never synced with a server is all
+   * theirs, in one tree.
    */
   async function accessOf(workspaceId: string): Promise<ApiAccess> {
-    const given = (store.upstream(workspaceId).scopes as AccessScope[] | null) ?? [];
+    const upstream = store.upstream(workspaceId);
+    const given = (upstream.scopes as AccessScope[] | null) ?? [];
     const scopes: { scope: ApiScope; role: ApiRole }[] = given.map((s) => ({
       scope: { id: s.id, treeDoc: s.treeDoc },
       role: s.role,
     }));
-    if (scopes.length === 0) {
+    if (upstream.server === null) {
       const trees = store.docIds(workspaceId).filter(isTreeDocId);
       if (!trees.includes(WORKSPACE_DOC_ID)) trees.unshift(WORKSPACE_DOC_ID);
       for (const tree of trees) scopes.push({ scope: { id: tree, treeDoc: tree }, role: 'full' });
@@ -235,6 +237,11 @@ export function localApi(
       },
     ));
 
+  const header = (request: IncomingMessage, name: string) => {
+    const value = request.headers[name];
+    return typeof value === 'string' ? value : undefined;
+  };
+
   const mcpError = (res: ServerResponse, status: number, error: string, message: string) =>
     send(res, status, { error, error_description: message });
 
@@ -261,7 +268,17 @@ export function localApi(
       } catch (error) {
         return mcpError(res, 400, 'invalid_request', (error as Error).message);
       }
-      const canWrite = request.headers[READ_ONLY_HEADER] !== 'read';
+      // Which app this is, as the person set it up here: that decides what it may do.
+      const agent = findAgentClient(store, header(request, AGENT_HEADER));
+      if (!agent || agent.workspaceId !== workspaceId) {
+        return mcpError(
+          res,
+          403,
+          'not_set_up',
+          'This app isn’t set up in Workspace. Add it in Settings → AI apps on this computer, and use the setup shown there.',
+        );
+      }
+      const canWrite = agent.access === 'write';
       if (!canWrite && callsWriteTool(body)) {
         return mcpError(
           res,

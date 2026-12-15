@@ -1,0 +1,61 @@
+# Security
+
+How Workspace checks access, the limits that keep a public server up, and what is known not to be
+covered yet. To report a problem, open a private security advisory on GitHub rather than an issue.
+
+## Pages
+
+Access is per _scope_: a teamspace, someone's private pages, or a page shared on its own. Each doc
+(page, database, comments) is placed in one scope, and the sync server, the API, search, exports
+and publishing all ask the same in-memory access model before they read or write a doc. See
+[Phase 5](PHASE5.md) for the model.
+
+## Attachments
+
+Attachments are stored once per workspace under their content hash (`<sha256>.<ext>`).
+
+- **Downloads** (`GET /api/workspaces/<id>/files/<file id>`) are allowed to someone who may read a
+  doc that shows the file, or who uploaded it (a page they're still writing). Membership of the
+  workspace alone isn't enough, and guests only get files on pages shared with them. Anything
+  else is answered `404`, so whether a file exists isn't told either.
+- **Which docs show which files** is kept by the search indexer (`doc_files`): it reads each
+  changed doc's current state and records every content hash in it. That covers every kind of
+  reference (blocks, covers, icons, database "files" cells, comments, custom emoji) without
+  knowing each. A file added a moment ago may not be indexed yet: a download that would be refused
+  while the index is behind indexes the workspace first and asks again.
+- **Removing** a file from a page ends access through that page once the page is indexed again
+  (about a second after the edit).
+- **Caching:** files are sent `Cache-Control: private, no-cache` with their hash as `ETag`. The
+  browser asks again each time (a `304` when unchanged) and access is checked before that, so a
+  file stops showing once its page is no longer shared.
+- **Content:** files are sent with `X-Content-Type-Options: nosniff` and `CSP: sandbox`. HTML,
+  SVG and XML are always sent as downloads, never shown inline.
+- **Published pages** (`/p/<slug>/…`) serve only the files the published pages show, with the
+  same `sandbox` CSP and download rule.
+- **Signed links** that the API gives integrations work for an hour without signing in, as
+  Notion's do. They're only made for files in content the integration may read.
+
+Known limit: a content hash is the file's id. Someone who knows a file's id (because they once
+had access to it) and can still edit some page in the same workspace can put that id in their page
+and download the file again. Ids aren't shown to people who never had access.
+
+## Sync connections
+
+The sync socket (`/api/sync/<workspace>`) is checked when it opens: the session token, then
+membership.
+
+- While that check runs, the socket is paused (nothing more is read off the network). Messages
+  that already arrived wait, at most 16 or 1 MB; more is refused (`1008`).
+- At most 256 sockets may be in that check at once (`maxPending`); past it, upgrades get `503` and
+  apps retry with backoff. A check that takes longer than 10 seconds closes the socket.
+- One person may have at most 50 sockets, counting ones still being checked.
+- Messages are at most 16 MB, binary only. Sockets that stop answering pings are dropped, and every
+  minute each socket's session and membership are checked again.
+
+The local hub on a desktop listens on `127.0.0.1` only and checks its token before upgrading.
+
+## Dependencies
+
+`pnpm audit` is kept clean for what the server runs. Where a package we use brings in an older
+version of something with an advisory, `pnpm.overrides` in the root `package.json` pins a fixed
+one until that package moves on.

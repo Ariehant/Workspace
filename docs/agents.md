@@ -57,17 +57,23 @@ Apps that run on your computer (**Claude Desktop** and **Claude Code**, **Cursor
 server, through its local hub.
 
 1. In Workspace: Settings → **AI apps on this computer**, and turn on **Let AI apps on this
-   computer use Workspace**. (It's off until you do: any program you run could then read your pages
-   through them.)
-2. Choose **Read and edit** or **Read only**, and your app. Settings shows the exact config with
-   this computer's paths, for example for Claude Desktop:
+   computer use Workspace**. (It's off until you do.)
+2. Choose your app and what it may do (**Read only**, the default, or **Read and edit**), then
+   **Set up**. Settings shows the exact config with this computer's paths and the app's own id,
+   for example for Claude Desktop:
 
    ```json
    {
      "mcpServers": {
        "workspace": {
          "command": "/opt/Workspace/workspace",
-         "args": ["/opt/Workspace/resources/app.asar/out/main/mcp.js", "--workspace", "<id>"],
+         "args": [
+           "/opt/Workspace/resources/app.asar/out/main/mcp.js",
+           "--workspace",
+           "<workspace id>",
+           "--client",
+           "<the app's id>"
+         ],
          "env": { "ELECTRON_RUN_AS_NODE": "1" }
        }
      }
@@ -78,7 +84,14 @@ server, through its local hub.
 
 The app starts Workspace's small **bridge**, which talks to the local hub (starting it if Workspace
 isn't open). Changes show in Workspace at once, and go to your server with the rest when you sync.
-Turning the switch off stops every app at once.
+
+The hub decides what each app may do, from the list in Settings: the app's config only names its
+id. Changing an app to **Read only** or removing it there takes effect at its next connection,
+whatever its config says, and turning the switch off stops every app at once. An app set up before
+apps had their own ids (a config with `--read-only` and no `--client`) is told to set up again.
+
+In a workspace that syncs with a server, apps see what the server lets you see (the scopes it
+gave at the last sync), and nothing before the first one.
 
 ## What an agent can do
 

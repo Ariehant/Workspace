@@ -55,6 +55,7 @@ import { GoogleCalendarSync } from './google/sync';
 import { feedUrl, IcsCalendarSync, probeFeed } from './ics/sync';
 import {
   CalDavClient,
+  CalDavError,
   normaliseServer as normaliseCalDav,
   sameUrl,
   type RemoteCalendar,
@@ -546,7 +547,13 @@ export class CalendarService {
     };
   }
 
-  /** Connect to a CalDAV server and list its calendars (nothing is saved yet). */
+  /**
+   * Connect to a CalDAV server and list its calendars (nothing is saved yet). The account's
+   * password only ever goes to the origin of `serverInput`. If the server sends its calendars
+   * somewhere else (a `.well-known` redirect, a principal or calendar home on another host, as
+   * iCloud does), nothing is sent there: this fails with an `elsewhere` error naming that
+   * address, and the person can connect again with it as the server address, which approves it.
+   */
   async caldavConnect(
     serverInput: string,
     username: string,
@@ -554,7 +561,15 @@ export class CalendarService {
   ): Promise<CalDavConnect> {
     const server = normaliseCalDav(serverInput);
     const client = this.caldavClient(server, username.trim(), password);
-    const calendars = await client.calendars();
+    let calendars: RemoteCalendar[];
+    try {
+      calendars = await client.calendars();
+    } catch (error) {
+      if (error instanceof CalDavError && error.code === 'unauthorized') throw error;
+      throw (client.elsewhere && elsewhereError(client.elsewhere, client.origin)) || error;
+    }
+    if (calendars.length === 0 && client.elsewhere)
+      throw elsewhereError(client.elsewhere, client.origin);
     const existing = this.cache
       .accounts()
       .find(
@@ -1002,3 +1017,25 @@ const workspaceTarget = (engine: WorkspaceEngine): EditTarget => ({
   trash: (_calendar, sourceId) => engine.trash(sourceId),
   // (Workspace has no recurring rows: the context isn't needed.)
 });
+
+/**
+ * Connecting found the server pointing to `url`, on another origin than `origin`: an
+ * `elsewhere` error offering it as the server address (if it's an https one).
+ */
+function elsewhereError(url: string, origin: string): CalDavError {
+  let server: string;
+  try {
+    server = normaliseCalDav(url);
+  } catch {
+    return new CalDavError(
+      'not_caldav',
+      `The server pointed to ${new URL(url).origin}, which isn't an https:// address, so the password wasn't sent there.`,
+    );
+  }
+  return new CalDavError(
+    'elsewhere',
+    `The server says your calendars are at ${new URL(server).origin}, not ${origin}. The password hasn't been sent there. Connect to it only if you trust that address.`,
+    null,
+    server,
+  );
+}

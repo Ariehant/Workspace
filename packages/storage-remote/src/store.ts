@@ -368,6 +368,49 @@ export class PgStore {
     return rows[0] ?? null;
   }
 
+  /** Who uploaded a stored file (null: unknown, or the account is gone). */
+  async fileUploader(workspaceId: string, id: string): Promise<string | null> {
+    const { rows } = await this.pool.query<{ uploaded_by: string | null }>(
+      'SELECT uploaded_by FROM files WHERE workspace_id = $1 AND id = $2',
+      [workspaceId, id],
+    );
+    return rows[0]?.uploaded_by ?? null;
+  }
+
+  /** The attachments a doc shows now (their content hashes), as the indexer read them. */
+  async setDocFiles(workspaceId: string, docId: string, hashes: readonly string[]) {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('DELETE FROM doc_files WHERE workspace_id = $1 AND doc_id = $2', [
+        workspaceId,
+        docId,
+      ]);
+      if (hashes.length > 0) {
+        await client.query(
+          `INSERT INTO doc_files (workspace_id, doc_id, file_hash)
+           SELECT $1, $2, h FROM unnest($3::text[]) AS h ON CONFLICT DO NOTHING`,
+          [workspaceId, docId, [...new Set(hashes)]],
+        );
+      }
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  /** The docs that show an attachment (by its content hash). */
+  async docsWithFile(workspaceId: string, hash: string): Promise<string[]> {
+    const { rows } = await this.pool.query<{ doc_id: string }>(
+      'SELECT doc_id FROM doc_files WHERE workspace_id = $1 AND file_hash = $2',
+      [workspaceId, hash],
+    );
+    return rows.map((r) => r.doc_id);
+  }
+
   /** Bytes of attachments stored for a workspace. */
   async storageUsed(workspaceId: string): Promise<number> {
     const { rows } = await this.pool.query<{ total: string | null }>(
