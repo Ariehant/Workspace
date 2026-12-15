@@ -15,6 +15,11 @@ function extensionFor(name: string): string {
   return /^[a-z0-9]{1,10}$/.test(ext) ? `.${ext}` : '';
 }
 
+/** The id `FileStore.import` stores `bytes` under (its content hash, and the name's extension). */
+export function fileIdFor(bytes: Uint8Array, name: string): string {
+  return `${createHash('sha256').update(bytes).digest('hex')}${extensionFor(name)}`;
+}
+
 /**
  * Attachments (images, videos, PDFs, any file) for one workspace, stored once per
  * content hash under `<dataDir>/files/`. Metadata lives in the `files` table.
@@ -32,8 +37,7 @@ export class FileStore {
 
   /** Store `bytes` and return the record. Importing the same content again is a no-op. */
   import(bytes: Uint8Array, name: string, mime: string): FileRecord {
-    const hash = createHash('sha256').update(bytes).digest('hex');
-    const id = `${hash}${extensionFor(name)}`;
+    const id = fileIdFor(bytes, name);
     const path = this.pathOf(id);
     if (!existsSync(path)) {
       // Write to a temp name first so a crash never leaves a truncated file under its id.
