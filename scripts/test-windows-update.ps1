@@ -1,7 +1,8 @@
 # The Windows installer updates itself: build the current version and a newer one, serve the
 # newer one as an update feed, install the older one silently, run it with --update-check, and
-# check that the newer one was installed. Run from the repository root on Windows. Used by the
-# release workflow.
+# check that the newer one was installed. Both builds carry a throwaway update key made here, and
+# the feed is signed with it (scripts/update-sign.mjs). Run from the repository root on Windows.
+# Used by the release workflow and CI.
 #
 #   pwsh scripts/test-windows-update.ps1 -App desktop|calendar
 param([ValidateSet('desktop', 'calendar')][string]$App = 'desktop')
@@ -36,6 +37,11 @@ function Build([string]$out) {
   } finally { Pop-Location }
 }
 
+# A key of this test's own (the release's installers are already built with the real one).
+$pair = node scripts/update-sign.mjs keypair --json | ConvertFrom-Json
+$env:UPDATE_SIGNING_KEY = $pair.UPDATE_SIGNING_KEY
+$env:UPDATE_PUBLIC_KEY = $pair.UPDATE_PUBLIC_KEY
+
 Write-Host "${App}: building $current and $newer…"
 Build "$work/current"
 try {
@@ -50,6 +56,8 @@ $track = $config.Channel
 if ($current.Contains('-')) { $track = if ($App -eq 'desktop') { 'rc' } else { "$($config.Channel)-rc" } }
 Copy-Item "$work/newer/*.exe", "$work/newer/*.exe.blockmap" "$work/feed/"
 Copy-Item "$work/newer/$($config.Channel).yml" "$work/feed/$track.yml"
+node scripts/update-sign.mjs sign $App win32 "$work/feed/$track.yml"
+if ($LASTEXITCODE -ne 0) { throw "Signing the feed failed ($LASTEXITCODE)" }
 
 $port = Get-Random -Minimum 20000 -Maximum 40000
 $server = Start-Process python -ArgumentList '-m', 'http.server', $port, '--bind', '127.0.0.1', '--directory', "$work/feed" -PassThru -WindowStyle Hidden

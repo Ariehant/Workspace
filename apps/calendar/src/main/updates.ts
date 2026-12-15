@@ -3,8 +3,11 @@
  * the feed in update-channel.ts (electron-updater): a new version downloads in the background,
  * Settings and the tray say so, and it's installed on restart, or when the calendar next quits.
  * The `.deb` updates through apt (the project's apt repository), so there this does nothing.
- * `CALENDAR_UPDATE_URL` points it at another feed (tests).
+ * `CALENDAR_UPDATE_URL` points it at another feed (tests). Only updates signed with the
+ * project's key are installed (update-signature.ts in the hub package); a build without the key
+ * doesn't update itself.
  */
+import { publicKeyFrom, signedInstalls } from '@workspace/hub/update-signature';
 import { app, BrowserWindow, ipcMain } from 'electron';
 import electronUpdater from 'electron-updater';
 import { IPC, type UpdateState } from '../shared/ipc';
@@ -30,12 +33,20 @@ export interface UpdatesOptions {
   quitAndInstall?: () => void;
 }
 
-/** Whether this copy can update itself: an AppImage, or the installed Windows app. */
+/** The project's update key (UPDATE_PUBLIC_KEY at build time); none in builds without it. */
+const updateKey = () =>
+  publicKeyFrom(typeof __UPDATE_PUBLIC_KEY__ === 'string' ? __UPDATE_PUBLIC_KEY__ : '');
+
+/**
+ * Whether this copy can update itself: an AppImage, or the installed Windows app, built with the
+ * key to check updates with.
+ */
 export function canUpdate(feed = process.env.CALENDAR_UPDATE_URL): boolean {
   const installed = process.platform === 'win32' ? app.isPackaged : !!process.env.APPIMAGE;
-  return installed && (app.isPackaged || !!feed);
+  return installed && (app.isPackaged || !!feed) && updateKey() !== null;
 }
 
+/** Set up the updater; installs wait for the downloaded update's signature to check out. */
 function configure() {
   autoUpdater.setFeedURL({
     provider: 'generic',
@@ -48,6 +59,7 @@ function configure() {
   autoUpdater.logger = null;
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
+  return signedInstalls(autoUpdater, updateKey(), 'calendar');
 }
 
 export class Updates {
@@ -69,16 +81,24 @@ export class Updates {
     ipcMain.handle(IPC.updatesInstall, () => this.install());
     if (!supported) return;
 
-    configure();
+    const installs = configure();
     autoUpdater.on('checking-for-update', () => this.set({ status: 'checking', error: null }));
     autoUpdater.on('update-not-available', () => this.set({ status: 'none' }));
-    autoUpdater.on('update-available', (info) =>
-      this.set({ status: 'downloading', version: info.version, progress: 0 }),
-    );
+    autoUpdater.on('update-available', (info) => {
+      installs.refuse();
+      this.set({ status: 'downloading', version: info.version, progress: 0 });
+    });
     autoUpdater.on('download-progress', (p) => this.set({ progress: Math.round(p.percent) }));
     autoUpdater.on('update-downloaded', (info) => {
-      options.log('info', `update ${info.version} downloaded`);
-      this.set({ status: 'ready', version: info.version, progress: 100 });
+      void installs.check(info).then((problem) => {
+        if (problem) {
+          options.log('warn', `update ${info.version} refused: ${problem}`);
+          this.set({ status: 'error', error: `Update ${info.version} not installed: ${problem}.` });
+          return;
+        }
+        options.log('info', `update ${info.version} downloaded`);
+        this.set({ status: 'ready', version: info.version, progress: 100 });
+      });
     });
     autoUpdater.on('error', (error) => {
       // No feed for this channel yet (before the first release of its kind): nothing to update to.
@@ -151,14 +171,21 @@ export function runUpdateCheck(): void {
     app.exit(1);
     return;
   }
-  configure();
+  const installs = configure();
   autoUpdater.on('update-not-available', () => {
     console.log('update-check: none');
     app.exit(0);
   });
   autoUpdater.on('update-downloaded', (info) => {
-    console.log(`update-check: downloaded ${info.version}`);
-    autoUpdater.quitAndInstall(true, false);
+    void installs.check(info).then((problem) => {
+      if (problem) {
+        console.error(`update-check: refused ${info.version}: ${problem}`);
+        app.exit(1);
+        return;
+      }
+      console.log(`update-check: downloaded ${info.version}`);
+      autoUpdater.quitAndInstall(true, false);
+    });
   });
   autoUpdater.on('error', (error) => {
     console.error(`update-check: ${error.message}`);

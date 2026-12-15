@@ -4,10 +4,14 @@ name: Release
 # Workspace Calendar for Linux and Windows, installs each one in a clean system to smoke-test it,
 # checks that the AppImages and the Windows installers update themselves, then publishes a
 # GitHub release, the update feed (the `updates` release the apps read) and the apt repository.
-# Signing needs the GPG_PRIVATE_KEY secret (and GPG_PASSPHRASE if the key has one); the Snap
-# Store upload needs SNAPCRAFT_STORE_CREDENTIALS; the apps' own Google client needs the GOOGLE_*
-# secrets (docs/google-oauth.md). Without them, those steps are skipped and the release says so.
-# See CONTRIBUTING.md, "Making a release".
+# Every release is signed: UPDATE_SIGNING_KEY signs the update feed, and the apps install only
+# updates signed with it (scripts/update-sign.mjs); GPG_PRIVATE_KEY (and GPG_PASSPHRASE if the key
+# has one) signs the packages, the checksums and the apt repository. Without either secret the
+# release stops before building. The Snap Store upload needs SNAPCRAFT_STORE_CREDENTIALS; the
+# apps' own Google client needs the GOOGLE_* secrets (docs/google-oauth.md). Without those, those
+# steps are skipped and the release says so. See CONTRIBUTING.md, "Making a release".
+#
+# Third-party actions are pinned to commits (the tag is in the comment beside each).
 #
 # Started by hand (Actions → Release → Run workflow, on main, with the version), it first makes the
 # tag on main's latest commit when the tag doesn't exist yet.
@@ -34,7 +38,19 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v5
+      - name: The signing keys are set
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+        run: |
+          missing=""
+          [ -n "$UPDATE_SIGNING_KEY" ] || missing="$missing UPDATE_SIGNING_KEY"
+          [ -n "$GPG_PRIVATE_KEY" ] || missing="$missing GPG_PRIVATE_KEY"
+          if [ -n "$missing" ]; then
+            echo "Releases are signed: set the secret(s)$missing first (CONTRIBUTING.md, \"Making a release\")." >&2
+            exit 1
+          fi
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         if: github.event_name == 'workflow_dispatch'
       # A tag pushed with this workflow's token doesn't start another run of it.
       - name: Check the version, and make the tag if it's missing
@@ -75,17 +91,24 @@ jobs:
       GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
       GOOGLE_PROJECT_NUMBER: ${{ secrets.GOOGLE_PROJECT_NUMBER }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ env.TAG }}
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Version from the tag
         run: node scripts/version.mjs set "$TAG"
+      # Only the public half reaches the build's environment.
+      - name: The update key the apps check updates with
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          key="$(node scripts/update-sign.mjs public)"
+          echo "UPDATE_PUBLIC_KEY=$key" >> "$GITHUB_ENV"
       - name: Allow user namespaces for the Chromium sandbox
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Packaging tools (Snapcraft, Flatpak)
@@ -112,7 +135,7 @@ jobs:
           cp apps/calendar/dist/*.deb apps/calendar/dist/*.AppImage \
             apps/calendar/dist/calendar-linux.yml packages/
           ls -l packages
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: linux-packages
           path: packages/*
@@ -128,11 +151,11 @@ jobs:
       GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
       GOOGLE_PROJECT_NUMBER: ${{ secrets.GOOGLE_PROJECT_NUMBER }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ env.TAG }}
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 24
           cache: pnpm
@@ -140,6 +163,13 @@ jobs:
       - name: Version from the tag
         shell: bash
         run: node scripts/version.mjs set "$TAG"
+      - name: The update key the apps check updates with
+        shell: bash
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          key="$(node scripts/update-sign.mjs public)"
+          echo "UPDATE_PUBLIC_KEY=$key" >> "$GITHUB_ENV"
       - name: 'Workspace and Workspace Calendar: NSIS installers'
         run: |
           pnpm --filter @workspace/desktop package:win
@@ -151,7 +181,7 @@ jobs:
           cp apps/desktop/dist/*.exe apps/desktop/dist/*.exe.blockmap apps/desktop/dist/latest.yml packages/
           cp apps/calendar/dist/*.exe apps/calendar/dist/*.exe.blockmap apps/calendar/dist/calendar.yml packages/
           ls -l packages
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: windows-packages
           path: packages/*
@@ -185,7 +215,7 @@ jobs:
       APPIMAGE: ${{ matrix.app == 'calendar' && 'Workspace-Calendar-*.AppImage' || 'Workspace-[0-9]*.AppImage' }}
       BIN: ${{ matrix.app == 'calendar' && 'workspace-calendar' || 'workspace-app' }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: linux-packages
           path: packages
@@ -234,7 +264,7 @@ jobs:
           - { app: workspace, setup: 'Workspace-Setup-*.exe', exe: workspace-app.exe }
           - { app: calendar, setup: 'Workspace-Calendar-Setup-*.exe', exe: workspace-calendar.exe }
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: windows-packages
           path: packages
@@ -258,20 +288,33 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ env.TAG }}
-      - uses: actions/download-artifact@v4
+      # Node 24 runs scripts/update-sign.mjs (it imports a TypeScript module).
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: linux-packages
           path: packages
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: windows-packages
           path: packages
       # The feed files go to the `updates` release, not this one.
       - name: Set the update files aside
         run: mkdir feed-in && mv packages/*.yml feed-in/ && ls feed-in
+      # The apps install an update only if its feed file is signed for that app and platform.
+      - name: Sign the update files
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          node scripts/update-sign.mjs sign desktop win32 feed-in/latest.yml
+          node scripts/update-sign.mjs sign desktop linux feed-in/latest-linux.yml
+          node scripts/update-sign.mjs sign calendar win32 feed-in/calendar.yml
+          node scripts/update-sign.mjs sign calendar linux feed-in/calendar-linux.yml
       - name: Import the signing key
         id: key
         env:
@@ -279,9 +322,8 @@ jobs:
           GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
         run: |
           if [ -z "$GPG_PRIVATE_KEY" ]; then
-            echo "No GPG_PRIVATE_KEY secret: the packages and the apt repository stay unsigned."
-            echo "id=" >> "$GITHUB_OUTPUT"
-            exit 0
+            echo "No GPG_PRIVATE_KEY secret: releases are signed." >&2
+            exit 1
           fi
           echo "$GPG_PRIVATE_KEY" | gpg --batch --import
           if [ -n "$GPG_PASSPHRASE" ]; then
@@ -296,12 +338,10 @@ jobs:
         working-directory: packages
         run: |
           sha256sum *.deb *.AppImage *.snap *.flatpak *.exe > SHA256SUMS
-          if [ -n "${{ steps.key.outputs.id }}" ]; then
-            gpg --batch --yes --default-key "${{ steps.key.outputs.id }}" -abs -o SHA256SUMS.asc SHA256SUMS
-            for f in *.deb *.AppImage *.exe; do
-              gpg --batch --yes --default-key "${{ steps.key.outputs.id }}" -abs -o "$f.asc" "$f"
-            done
-          fi
+          gpg --batch --yes --default-key "${{ steps.key.outputs.id }}" -abs -o SHA256SUMS.asc SHA256SUMS
+          for f in *.deb *.AppImage *.exe; do
+            gpg --batch --yes --default-key "${{ steps.key.outputs.id }}" -abs -o "$f.asc" "$f"
+          done
       - name: The GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -335,9 +375,7 @@ jobs:
           sudo apt-get update -q && sudo apt-get install -y -q apt-utils
           git fetch origin gh-pages:gh-pages || git branch gh-pages
           git worktree add pages gh-pages
-          key=()
-          if [ -n "${{ steps.key.outputs.id }}" ]; then key=(--key "${{ steps.key.outputs.id }}"); fi
-          bash scripts/apt-repo.sh pages/apt packages/*.deb "${key[@]}"
+          bash scripts/apt-repo.sh pages/apt packages/*.deb --key "${{ steps.key.outputs.id }}"
           cd pages
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
