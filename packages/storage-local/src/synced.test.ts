@@ -82,6 +82,7 @@ describe('synced blocks', () => {
         .map((r) => r.id)
         .sort(),
     ).toEqual([a, b].sort());
+    manager.close();
     store.close();
   });
 });
