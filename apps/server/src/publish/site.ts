@@ -23,6 +23,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import * as Y from 'yjs';
 import type { ServerContext } from '../context';
 import { FILE_ID, fileKey } from '../files';
+import { ACTIVE } from '../files/sniff';
 
 /** What a visitor may fetch: pages (HTML) and the files they show. */
 interface Rendered {
@@ -259,9 +260,18 @@ export function siteRoutes(app: FastifyInstance, ctx: ServerContext, site: Site)
     const meta = await store.getFile(pub.workspaceId, fileId);
     const stored = await files.get(fileKey(pub.workspaceId, fileId));
     if (!meta || !stored) return notFound(reply);
-    return reply
-      .header('content-type', meta.mime || 'application/octet-stream')
-      .header('content-length', stored.size)
-      .send(stored.body);
+    const filename = encodeURIComponent(meta.name);
+    return (
+      reply
+        // As the app's own file route: whatever it is, it can't run as a page of this site.
+        .header('content-security-policy', "sandbox; default-src 'none'")
+        .header(
+          'content-disposition',
+          `${ACTIVE.test(meta.mime) ? 'attachment' : 'inline'}; filename*=UTF-8''${filename}`,
+        )
+        .header('content-type', meta.mime || 'application/octet-stream')
+        .header('content-length', stored.size)
+        .send(stored.body)
+    );
   });
 }

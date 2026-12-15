@@ -209,6 +209,9 @@ describe('publishing', () => {
     const bytes = await w.call('GET', `/p/gearbox/${image!}`, null);
     expect(bytes.statusCode).toBe(200);
     expect(bytes.body).toBe('png bytes');
+    // Served as a file, never as a page of the site.
+    expect(bytes.headers['content-security-policy']).toContain('sandbox');
+    expect(bytes.headers['content-disposition']).toMatch(/^inline;/);
     expect((await w.call('GET', `/p/gearbox/${OTHER}`, null)).statusCode).toBe(404);
     expect((await w.call('GET', '/p/gearbox/Secret plans secret.html', null)).statusCode).toBe(404);
 
