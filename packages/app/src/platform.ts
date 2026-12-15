@@ -102,14 +102,17 @@ export interface Platform {
    * workspace's linked folders are on it. Hosts with files of their own (the desktop).
    */
   linkedFiles?: {
-    /** Pick files to link (`one`: a file to locate a moved one). */
-    pick(one: boolean): Promise<LinkedFileRef[]>;
+    /**
+     * Pick files to link (`one`: a file to locate a moved one, or to choose one this computer
+     * wasn't given, suggesting `name`). What's picked may be used on this computer.
+     */
+    pick(one: boolean, name?: string): Promise<LinkedFileRef[]>;
     status(ref: LinkedFileRef): Promise<LinkedFileStatus>;
     /** Open with the default app; false if it couldn't (or wasn't confirmed). */
     open(ref: LinkedFileRef): Promise<boolean>;
     /** Show it in the file manager. */
     reveal(ref: LinkedFileRef): Promise<boolean>;
-    /** A URL the UI can show a linked image from. */
+    /** A URL the UI can show a linked image from (files granted on this computer only). */
     previewUrl(ref: LinkedFileRef): string;
     /** Where each linked folder is on this computer. */
     folders(): Promise<Record<string, string>>;
@@ -349,7 +352,10 @@ export interface SyncInfo {
   manual?: boolean;
   /** A Sync now is running. */
   syncing?: boolean;
-  /** The session token is encrypted with the system keyring. */
+  /**
+   * The session token is saved, encrypted with the system keyring. Without a secure keyring it's
+   * kept for this run only (sign in again after a restart).
+   */
   secureStorage: boolean;
   /** The scopes the person can read (`null` until the server has said, or not syncing). */
   scopes: ScopeInfo[] | null;

@@ -6,6 +6,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { credentialUrlProblem } from '@workspace/hub/client';
 import type { ServerApi } from './api';
 import { ApiError } from './api';
 
@@ -23,6 +24,9 @@ export async function signInWithBrowser(
   openExternal: (url: string) => Promise<void>,
   invite?: string,
 ) {
+  // The one-time code is exchanged with this server: only over HTTPS (or on this computer).
+  const insecure = credentialUrlProblem(api.baseUrl);
+  if (insecure) throw new ApiError(0, 'insecure', insecure);
   const verifier = randomBytes(32).toString('base64url');
   const challenge = createHash('sha256').update(verifier).digest('base64url');
 

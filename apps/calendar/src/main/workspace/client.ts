@@ -4,8 +4,15 @@
  * It keeps under the server's limit with a token bucket (3 requests a second, bursts of 30,
  * per integration), waits for `Retry-After` on a `429`, and turns failures into
  * `WorkspaceApiError`s with a message fit to show the user. The token never leaves this module
- * in an error or a log line.
+ * in an error or a log line, and goes only to an https:// server (or one on this computer),
+ * never along a redirect to another origin (`@workspace/hub`'s `secure-url.ts`).
  */
+import {
+  InsecureUrlError,
+  credentialUrlProblem,
+  fetchWithCredentials,
+} from '@workspace/hub/client';
+import { isLocalServer } from './local';
 
 export const NOTION_VERSION = '2022-06-28';
 
@@ -23,6 +30,7 @@ export type ApiErrorCode =
   | 'service_unavailable'
   | 'network'
   | 'not_workspace'
+  | 'insecure'
   | (string & {});
 
 export class WorkspaceApiError extends Error {
@@ -111,14 +119,20 @@ export interface ApiResponse<T> {
   serverTime: number | null;
 }
 
-/** A server address as the user typed it: a scheme added if missing, no trailing slash. */
+/**
+ * A server address as the user typed it: a scheme added if missing, no trailing slash. Plain
+ * http:// only for this computer (and the local hub's stand-in address).
+ */
 export function normaliseServer(input: string): string {
   let s = input.trim();
   if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) s = `https://${s}`;
   const url = new URL(s);
   if (url.protocol !== 'https:' && url.protocol !== 'http:')
     throw new WorkspaceApiError('invalid_request', 'The address should start with https://.');
-  return `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
+  const server = `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
+  const insecure = isLocalServer(server) ? null : credentialUrlProblem(url);
+  if (insecure) throw new WorkspaceApiError('insecure', insecure);
+  return server;
 }
 
 export class WorkspaceClient {
@@ -149,8 +163,12 @@ export class WorkspaceClient {
     for (let attempt = 0; ; attempt++) {
       await this.bucket.take();
       let res: Response;
+      // The local hub's stand-in address is never fetched as is (`local.ts`).
+      const send = isLocalServer(this.server)
+        ? this.fetch
+        : (url: string, init: RequestInit) => fetchWithCredentials(this.fetch, url, init);
       try {
-        res = await this.fetch(`${this.server}/v1${path}`, {
+        res = await send(`${this.server}/v1${path}`, {
           method,
           headers: {
             authorization: `Bearer ${this.token}`,
@@ -161,7 +179,9 @@ export class WorkspaceClient {
           body: body === undefined ? undefined : JSON.stringify(body),
           signal: AbortSignal.timeout(this.timeoutMs),
         });
-      } catch {
+      } catch (error) {
+        if (error instanceof InsecureUrlError)
+          throw new WorkspaceApiError('insecure', error.message);
         throw new WorkspaceApiError('network', `Can't reach ${hostOf(this.server)}.`);
       }
       if (res.status === 429 && attempt < this.maxRetries) {

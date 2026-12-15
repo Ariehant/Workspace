@@ -71,8 +71,13 @@ a Workspace owner or admin for the first step.
    - **Only mine:** only rows with you in a people property. Choose the property and yourself.
    - **Notify:** none, at the start, or 5, 10 (the default), 30 or 60 minutes before.
 
-The token is kept encrypted with your system's keyring (GNOME Keyring, KWallet, Windows' DPAPI).
-If the system has none, the sidebar says so, and the token is stored as is on this computer.
+The server's address must be `https://` (plain `http://` only for a server on this computer), so
+the token isn't sent unprotected, and it's never sent on to another address the server points
+to. The token is kept encrypted with your system's keyring (GNOME Keyring, KWallet, the macOS
+Keychain, Windows' DPAPI). With no secure keyring, it isn't saved: it lasts until the calendar
+quits, and the connect dialogs and the sidebar say so. After a restart, connect the account
+again. Tokens an older version saved without a keyring are used once, then removed from disk.
+This goes for all accounts: Workspace, Google and CalDAV.
 
 ## Connect Google Calendar
 
@@ -127,8 +132,9 @@ calendars. Choose **Connect CalDAV** (in the sidebar), and enter:
 - **Username**, and an **app password**: make one for this calendar in your account's security
   settings (Nextcloud: Settings → Security → Devices & sessions; Fastmail: Settings → Privacy &
   Security → App passwords; iCloud: appleid.apple.com → App-Specific Passwords). The calendar
-  keeps it encrypted like the other accounts' sign-ins; addresses must be `https://` (except on
-  this computer), because the password goes with every request.
+  keeps it like the other accounts' sign-ins; addresses must be `https://` (except on this
+  computer), because the password goes with every request, and it isn't sent along a redirect
+  to another address.
 
 The password is only ever sent to the server address you entered (its scheme, host and port).
 If the server points somewhere else (a redirect, or calendars on another host, as iCloud's
@@ -223,6 +229,8 @@ another column of hours.
 | A Google calendar with ⚠ "can no longer see"      | The calendar was deleted or unshared in Google. Remove it here.                                       |
 | A subscribed calendar with ⚠                      | The feed moved, went away or isn't a calendar any more. Remove it and subscribe to its new address.   |
 | "The server refused the username or app password" | The app password was revoked or mistyped. Make a new one, then Connect CalDAV again with it.          |
+| "This server isn't using HTTPS…"                  | Use the server's `https://` address. Plain `http://` works only for a server on this computer.        |
+| A token or password "can't be read"               | It was kept only until the calendar quit (no secure keyring), or the keyring changed. Connect again.  |
 | CalDAV ⚠ "pointed to another address"             | The server moved it to another host. If you trust that host, remove the account and connect to it.    |
 
 **Logs** are in the calendar's data folder, in `logs/` (`~/.config/Workspace Calendar/logs` on

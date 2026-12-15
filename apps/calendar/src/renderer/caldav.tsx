@@ -7,16 +7,20 @@ import { AlertTriangle, Loader2 } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import type { CalDavConnect, CalDavElsewhere } from '../shared/ipc';
 import { api, colourVar, unwrap } from './api';
+import { KeyringNote } from './keyring-note';
 
 const inputClass =
   'h-8 w-full rounded-md border border-line bg-surface px-2 text-sm text-fg outline-none focus:border-accent';
 
 export function CalDavDialog({
   accountId,
+  secure,
   onClose,
 }: {
   /** Add calendars of this account (already connected), or connect one. */
   accountId: string | null;
+  /** Passwords are saved with the system keyring (else for this run only). */
+  secure: boolean;
   onClose: () => void;
 }) {
   const [session, setSession] = useState<CalDavConnect | null>(null);
@@ -62,7 +66,7 @@ export function CalDavDialog({
             </p>
           )}
           {!session && !loading && !accountId && (
-            <ServerForm onConnected={setSession} onError={setError} />
+            <ServerForm onConnected={setSession} onError={setError} secure={secure} />
           )}
           {session && <PickCalendars session={session} onSaved={onClose} onError={setError} />}
         </div>
@@ -74,9 +78,11 @@ export function CalDavDialog({
 function ServerForm({
   onConnected,
   onError,
+  secure,
 }: {
   onConnected: (session: CalDavConnect) => void;
   onError: (message: string | null) => void;
+  secure: boolean;
 }) {
   const [server, setServer] = useState('');
   const [username, setUsername] = useState('');
@@ -163,6 +169,7 @@ function ServerForm({
           </div>
         </div>
       )}
+      {!secure && <KeyringNote />}
       <div className="flex justify-end">
         <Button
           type="submit"

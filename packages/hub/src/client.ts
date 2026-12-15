@@ -6,6 +6,8 @@ import { readFileSync } from 'node:fs';
 import { PROTOCOL_VERSION } from '@workspace/sync';
 import { HUB_API, hubFilePath, type HubFile } from './paths';
 
+export * from './secure-url';
+
 export interface HubLink {
   port: number;
   token: string;

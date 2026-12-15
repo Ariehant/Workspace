@@ -27,7 +27,7 @@ import { createLog } from './log';
 import { Notifier } from './notifier';
 import { connectHub, hubWorkspaces } from './hub';
 import { Scheduler } from './scheduler';
-import { seal, secureStorage, unseal } from './secrets';
+import { migrateSecrets, seal, secureStorage, unseal } from './secrets';
 import { CalendarService } from './service';
 import { CalendarTray } from './tray';
 import { runUpdateCheck, Updates } from './updates';
@@ -191,6 +191,7 @@ function main() {
   };
 
   const cache = new Cache(join(dataDir, 'calendar.db'));
+  migrateSecrets(cache);
   const service = new CalendarService({
     cache,
     seal,

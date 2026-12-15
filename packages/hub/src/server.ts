@@ -51,6 +51,7 @@ import {
   updateAgentClient,
 } from './agents';
 import { Upstream, UpstreamError, type AccessNews } from './upstream';
+import { credentialUrlProblem } from './secure-url';
 
 export interface HubOptions {
   dir: string;
@@ -265,6 +266,8 @@ export async function startHub(options: HubOptions): Promise<RunningHub> {
         ) {
           return fail(res, 400, 'invalid', 'Give the server, token and device id');
         }
+        const insecure = credentialUrlProblem(address);
+        if (insecure) return fail(res, 400, 'insecure', insecure);
         upstream.link(workspaceId, {
           server: address.replace(/\/+$/, ''),
           token: secret,

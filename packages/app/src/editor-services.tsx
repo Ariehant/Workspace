@@ -132,6 +132,7 @@ export function useEditorServices(
       linkedFiles: platform.linkedFiles && {
         pick: () => platform.linkedFiles!.pick(false),
         locate: async () => (await platform.linkedFiles!.pick(true))[0] ?? null,
+        choose: async (name) => (await platform.linkedFiles!.pick(true, name))[0] ?? null,
         status: (ref) => platform.linkedFiles!.status(ref),
         open: (ref) => platform.linkedFiles!.open(ref),
         reveal: (ref) => platform.linkedFiles!.reveal(ref),

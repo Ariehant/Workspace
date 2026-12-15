@@ -36,7 +36,7 @@
     "@workspace/hub": "workspace:*",
     "@workspace/server": "workspace:*",
     "@workspace/ui": "workspace:*",
-    "electron": "^44.5.1",
+    "electron": "^44.12.1",
     "electron-builder": "^26.15.3",
     "electron-updater": "^6.8.11",
     "electron-vite": "^5.0.0",
@@ -47,6 +47,6 @@
     "rrule": "^2.8.1",
     "tailwindcss": "^4.3.3",
     "tsdav": "^2.5.1",
-    "vite": "^7.3.6"
+    "vite": "^7.3.8"
   }
 }

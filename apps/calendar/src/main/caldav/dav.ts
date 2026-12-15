@@ -8,12 +8,13 @@
  * status codes and ETags are ours to read.
  *
  * The password only goes to the account's approved origin: the scheme, host and port of the
- * server address it was connected with (https, or http on this machine). Every request, tsdav's
- * included, goes through `originFetch`, which refuses any other origin, follows redirects itself
- * (refusing one to another origin, which an https to http one always is), and so covers the
- * addresses the server hands back (`.well-known`, the principal, the calendar home, calendars'
- * and events' hrefs).
+ * server address it was connected with (https, or http on this machine only: the shared
+ * `credentialUrlProblem` check). Every request, tsdav's included, goes through `originFetch`,
+ * which refuses any other origin, follows redirects itself (refusing one to another origin,
+ * which an https to http one always is), and so covers the addresses the server hands back
+ * (`.well-known`, the principal, the calendar home, calendars' and events' hrefs).
  */
+import { InsecureUrlError, credentialUrlProblem } from '@workspace/hub/client';
 import { createDAVClient, type DAVCalendar, type DAVObject } from 'tsdav';
 
 export class CalDavError extends Error {
@@ -26,6 +27,7 @@ export class CalDavError extends Error {
       | 'forbidden'
       | 'precondition_failed'
       | 'not_caldav'
+      | 'insecure'
       | 'elsewhere'
       | 'server',
     message: string,
@@ -61,8 +63,6 @@ export interface RemoteObject {
   ics: string;
 }
 
-const LOOPBACK = ['localhost', '127.0.0.1', '[::1]'];
-
 /** `https://cloud.example.com` (or with a path), checked; HTTP only for this machine. */
 export function normaliseServer(input: string): string {
   let url: URL;
@@ -71,16 +71,16 @@ export function normaliseServer(input: string): string {
   } catch {
     throw new CalDavError('not_caldav', "That isn't a server address.");
   }
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && LOOPBACK.includes(url.hostname)))
-    throw new CalDavError(
-      'not_caldav',
-      'Use an https:// address (the password is sent with every request).',
-    );
+  if (url.protocol !== 'https:' && url.protocol !== 'http:')
+    throw new CalDavError('not_caldav', 'Use an https:// address.');
   if (url.username || url.password)
     throw new CalDavError(
       'not_caldav',
       'Leave the username and password out of the server address (they have their own boxes).',
     );
+  // The password goes with every request: HTTPS, unless the server is this machine.
+  const insecure = credentialUrlProblem(url);
+  if (insecure) throw new CalDavError('insecure', insecure);
   url.hash = '';
   url.search = '';
   return url.href.replace(/\/$/, '');
@@ -92,8 +92,8 @@ export function normaliseServer(input: string): string {
  */
 export function approvedOrigin(server: string): string {
   const url = new URL(server);
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && LOOPBACK.includes(url.hostname)))
-    throw new CalDavError('not_caldav', 'Use an https:// address.');
+  const insecure = credentialUrlProblem(url);
+  if (insecure) throw new CalDavError('insecure', insecure);
   return url.origin;
 }
 
@@ -178,6 +178,7 @@ function errorFromStatus(status: number, what: string): CalDavError {
 /** tsdav's failures as ours (it throws plain errors, with the status in the message). */
 function asCalDavError(error: unknown, what: string): CalDavError {
   if (error instanceof CalDavError) return error;
+  if (error instanceof InsecureUrlError) return new CalDavError('insecure', error.message);
   const message = error instanceof Error ? error.message : String(error);
   if (
     error instanceof TypeError ||
@@ -324,6 +325,7 @@ export class CalDavClient {
       });
     } catch (error) {
       if (error instanceof CalDavError) throw error;
+      if (error instanceof InsecureUrlError) throw new CalDavError('insecure', error.message);
       throw new CalDavError('network', "Couldn't reach the server.");
     }
   }

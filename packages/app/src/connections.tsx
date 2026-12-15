@@ -8,6 +8,7 @@ import { Button } from '@workspace/ui';
 import { HardDrive } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import type { Platform } from './platform';
+import { KeyringNote } from './sync-settings';
 
 /** Why the last Drive pick couldn't happen (shown when Settings opens for it). */
 let pickProblem: string | null = null;
@@ -186,11 +187,7 @@ export function ConnectionsPanel({ google }: { google: Google }) {
             </Button>
           </div>
         )}
-        {state.email !== null && !state.secure && (
-          <p className="text-xs text-muted">
-            There’s no system keyring here, so the sign-in is kept without the OS’s encryption.
-          </p>
-        )}
+        {!showForm && !state.secure && <KeyringNote />}
         {message && (
           <p role="status" className="text-xs" data-testid="connections-message">
             {message}

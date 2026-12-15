@@ -217,6 +217,23 @@ describe('the hub', () => {
     expect([...new Uint8Array(await got.arrayBuffer())]).toEqual([1, 2, 3, 4]);
   });
 
+  it('takes a token only for an https:// server, or one on this computer', async () => {
+    const h = await hub();
+    const url = `http://127.0.0.1:${h.port}/hub/upstream/ws1`;
+    const link = (server: string) =>
+      fetch(url, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${h.token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ server, token: 'secret', deviceId: 'd1' }),
+      });
+    const refused = await link('http://notes.example.com');
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toMatchObject({ error: 'insecure', message: /HTTPS/ });
+    expect(h.upstream.linked('ws1')).toBe(false);
+    expect((await link('https://notes.example.com')).status).toBe(200);
+    expect((await link('http://127.0.0.1:3000')).status).toBe(200);
+  });
+
   it('shuts down once unused, removing hub.json and its lock', async () => {
     const dir = tempDir();
     let closed = false;

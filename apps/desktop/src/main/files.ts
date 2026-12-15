@@ -6,10 +6,10 @@ import {
   type LinkPreview,
   type SqliteStore,
 } from '@workspace/storage-local';
-import { ipcMain, net, protocol, shell } from 'electron';
+import { BrowserWindow, dialog, ipcMain, net, protocol, shell } from 'electron';
 import { IPC } from '../shared/ipc';
 import { driveThumbnail } from './google';
-import { LINKED_PREVIEW_HOST, linkedPreview } from './linked-files';
+import { LINKED_PREVIEW_HOST, isProgramName, linkedPreview } from './linked-files';
 
 /** `ws-file://<id>` serves attachments to the sandboxed renderer. */
 export const FILE_SCHEME = 'ws-file';
@@ -101,10 +101,29 @@ export function registerFiles(
     return record;
   });
 
-  ipcMain.handle(IPC.fileOpen, async (_event, id: unknown) => {
+  // Open an attachment with the default app. Attachments come from pages others can edit, so
+  // a program or script doesn't open (it can be shown in its folder instead).
+  ipcMain.handle(IPC.fileOpen, async (event, id: unknown) => {
     let path = isFileId(id) ? files.resolve(id) : null;
     if (!path && isFileId(id) && (await sync.fetchMissing(id))) path = files.resolve(id);
     if (!path) return false;
+    if (isProgramName(path)) {
+      const ask = {
+        type: 'warning' as const,
+        message: 'This attachment is a program or script',
+        detail:
+          'Programs and scripts don’t open from a page, so a page can’t run anything on this computer.\n\nTo run it, show it in its folder and open it from there.',
+        buttons: ['Cancel', 'Show in folder'],
+        defaultId: 0,
+        cancelId: 0,
+      };
+      const window = BrowserWindow.fromWebContents(event.sender);
+      const { response } = window
+        ? await dialog.showMessageBox(window, ask)
+        : await dialog.showMessageBox(ask);
+      if (response === 1) shell.showItemInFolder(path);
+      return false;
+    }
     return (await shell.openPath(path)) === '';
   });
 
