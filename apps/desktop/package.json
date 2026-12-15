@@ -48,7 +48,7 @@
     "@workspace/storage-remote": "workspace:*",
     "@workspace/sync": "workspace:*",
     "@workspace/ui": "workspace:*",
-    "electron": "^44.5.1",
+    "electron": "^44.12.1",
     "electron-builder": "^26.15.3",
     "electron-updater": "^6.8.11",
     "electron-vite": "^5.0.0",
