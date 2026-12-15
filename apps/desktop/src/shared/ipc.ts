@@ -96,6 +96,7 @@ export const IPC = {
   syncNow: 'sync:now',
   agentsStatus: 'agents:status',
   agentsSet: 'agents:set',
+  agentsChange: 'agents:change',
   /** Members, invites, groups and the profile, on the synced workspace's server. */
   syncTeam: 'sync:team',
   /** Automations this device runs (a workspace that isn't synced): an automation's runs. */
@@ -106,6 +107,9 @@ export const IPC = {
   buttonWebhook: 'buttons:webhook',
   /** A button's "Send notification" step, shown on this device. */
   buttonNotify: 'buttons:notify',
+  /** Webhook addresses allowed on this device (one that came with a document is held). */
+  webhookAllow: 'webhooks:allow',
+  webhooksAllowed: 'webhooks:allowed',
 } as const;
 
 export type TeamMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
@@ -265,10 +269,27 @@ export type ImportStatus =
   | { state: 'cancelled' }
   | { state: 'failed'; error: string };
 
+/** What an AI app on this computer may do in the workspace (the hub enforces it). */
+export type LocalAgentAccess = 'read' | 'write';
+
+/** An AI app set up in Settings → AI apps on this computer. */
+export interface LocalAgentClient {
+  /** Its id: the bridge names it (`--client`), and the hub looks it up. */
+  id: string;
+  name: string;
+  access: LocalAgentAccess;
+}
+
+export type LocalAgentChange =
+  | { kind: 'add'; name: string; access: LocalAgentAccess }
+  | { kind: 'access'; id: string; access: LocalAgentAccess }
+  | { kind: 'remove'; id: string };
+
 /** AI apps on this computer (Settings): the hub's switch, and how they start the bridge. */
 export interface LocalAgentsInfo {
   enabled: boolean;
   workspaceId: string;
+  clients: LocalAgentClient[];
   command: string;
   script: string;
   env: Record<string, string>;

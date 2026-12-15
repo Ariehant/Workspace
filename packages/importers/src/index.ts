@@ -15,3 +15,4 @@ export * from './tracker';
 export * from './trello';
 export * from './xlsx';
 export * from './xml';
+export * from './zip';

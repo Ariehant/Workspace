@@ -329,7 +329,16 @@ registerExport({
   createPrintWindow,
   restore: restoreWorkspace,
 });
-registerImport({ manager, dbPath, dataDir, onFiles: () => sync.fileAdded() });
+registerImport({
+  manager,
+  dbPath,
+  dataDir,
+  onFiles: () => sync.fileAdded(),
+  // The E2E tests stop an import early to see the message.
+  timeLimitMs: process.env.WORKSPACE_E2E
+    ? Number(process.env.WORKSPACE_IMPORT_TIME_LIMIT_MS) || undefined
+    : undefined,
+});
 registerSyncIpc(sync);
 registerPresence(sync);
 registerNotifications(sync, store, manager, reminders);

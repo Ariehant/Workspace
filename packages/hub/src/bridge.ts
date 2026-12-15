@@ -11,14 +11,15 @@ import { spawn } from 'node:child_process';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
-import { READ_ONLY_HEADER } from './paths';
+import { AGENT_HEADER, AGENT_ID } from './agents';
 import { ensureHub, type HubLink } from './client';
 
 export interface BridgeOptions {
   /** The hub's folder (`defaultHubDir()`). */
   dir: string;
   workspaceId: string;
-  readOnly: boolean;
+  /** The app's id, as set up in Workspace (it decides what the app may do). */
+  clientId: string;
   /** Start a hub process (the app's binary as Node, with its `hub.js`). */
   spawnHub(): void;
   /** Where messages come from and go (stdio, unless a test gives its own). */
@@ -37,14 +38,20 @@ export function spawnHubProcess(hubScript: string, env: NodeJS.ProcessEnv = proc
   child.unref();
 }
 
-/** Parse the bridge's arguments: `--workspace <id>` and `--read-only`. */
-export function bridgeArgs(argv: readonly string[]): { workspaceId: string; readOnly: boolean } {
-  const i = argv.indexOf('--workspace');
-  const workspaceId = i >= 0 ? (argv[i + 1] ?? '') : '';
-  if (!/^[A-Za-z0-9_-]{1,128}$/.test(workspaceId)) {
-    throw new Error('Usage: mcp.js --workspace <id> [--read-only]');
+/** Parse the bridge's arguments: `--workspace <id> --client <id>`. */
+export function bridgeArgs(argv: readonly string[]): { workspaceId: string; clientId: string } {
+  const value = (flag: string) => {
+    const i = argv.indexOf(flag);
+    return i >= 0 ? (argv[i + 1] ?? '') : '';
+  };
+  const workspaceId = value('--workspace');
+  const clientId = value('--client');
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(workspaceId) || !AGENT_ID.test(clientId)) {
+    throw new Error(
+      'Usage: mcp.js --workspace <id> --client <id> (copy it from Workspace: Settings → AI apps on this computer)',
+    );
   }
-  return { workspaceId, readOnly: argv.includes('--read-only') };
+  return { workspaceId, clientId };
 }
 
 /** Run the bridge until stdin closes. */
@@ -60,7 +67,7 @@ export async function runBridge(options: BridgeOptions): Promise<void> {
         authorization: `Bearer ${to.token}`,
         'content-type': 'application/json',
         accept: 'application/json, text/event-stream',
-        ...(options.readOnly && { [READ_ONLY_HEADER]: 'read' }),
+        [AGENT_HEADER]: options.clientId,
       },
       body: JSON.stringify(message),
       signal: AbortSignal.timeout(5 * 60_000),

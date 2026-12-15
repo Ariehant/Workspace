@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import type { ElectronApplication, Page } from '@playwright/test';
 import { zipSync } from 'fflate';
 import { cell, table } from './db';
-import { editor, expect, quit, settle, test } from './helpers';
+import { editor, expect, launchApp, quit, settle, sidebarTitles, test } from './helpers';
 
 const R = '1a2b3c4d5e6f40718293a4b5c6d7e8f9';
 const S = '2a2b3c4d5e6f40718293a4b5c6d7e8f9';
@@ -115,6 +115,64 @@ test('import a Notion export: pages, callout, image, links, databases and relati
   await window.keyboard.press('Control+k');
   await window.getByLabel('Search pages').fill('6-DOF');
   await expect(window.getByTestId('quick-find-result').first()).toContainText('Arm');
+});
+
+/** Attachments stored in the data dir (none after an import that failed). */
+const storedFiles = (dataDir: string) => {
+  try {
+    return readdirSync(join(dataDir, 'files'));
+  } catch {
+    return [];
+  }
+};
+
+test('a zip bomb is refused, saying why, and nothing of it is imported', async ({
+  launch,
+  dataDir,
+}) => {
+  const { app, window } = await launch();
+  // A Notion-style export (a zip in a zip) with a page, a picture and 20 MB of zeros, which
+  // pack to a few KB: over the compression ratio guard.
+  const zip = join(out, 'Bomb.zip');
+  const inner = zipSync({
+    [`Page ${R}.md`]: enc('# Page\n\nNothing to see.'),
+    [`Page ${R}/arm.png`]: PNG,
+    [`Page ${R}/zeros.bin`]: new Uint8Array(20 * 1024 * 1024),
+  });
+  writeFileSync(zip, zipSync({ 'Export-abc-Part-1.zip': inner }));
+  await stubOpen(app, zip);
+  await window.getByRole('button', { name: 'Import', exact: true }).click();
+
+  const status = window.getByTestId('import-status');
+  await expect(status).toHaveAttribute('data-state', 'failed', { timeout: 20_000 });
+  await expect(status).toContainText('Import failed');
+  await expect(status).toContainText('“Page ' + R + '/zeros.bin” in the archive unpacks to over');
+  await expect(sidebarTitles(window).filter({ hasText: /^(Bomb|Page)$/ })).toHaveCount(0);
+  expect(storedFiles(dataDir)).toEqual([]);
+});
+
+test('an import that runs too long is stopped, saying so, and nothing is imported', async ({
+  dataDir,
+}) => {
+  // A limit of 1 ms: any import is stopped (the real one is 10 minutes).
+  const { app, window } = await launchApp(dataDir, { WORKSPACE_IMPORT_TIME_LIMIT_MS: '1' });
+  try {
+    const zip = join(out, 'Notion export.zip');
+    notionExport(zip);
+    await stubOpen(app, zip);
+    await window.getByRole('button', { name: 'Import', exact: true }).click();
+    const status = window.getByTestId('import-status');
+    await expect(status).toHaveAttribute('data-state', 'failed', { timeout: 20_000 });
+    await expect(status).toContainText('This import took too long and was stopped.');
+    // Nothing arrives after it was stopped.
+    await window.waitForTimeout(1000);
+    await expect(sidebarTitles(window).filter({ hasText: /^(Notion export|Robot)$/ })).toHaveCount(
+      0,
+    );
+    expect(storedFiles(dataDir)).toEqual([]);
+  } finally {
+    await quit(app);
+  }
 });
 
 test('export a page to Markdown and import it back', async ({ launch }) => {

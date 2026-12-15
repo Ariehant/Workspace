@@ -28,6 +28,7 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 
 import { useApp } from '../context';
 import type { AutomationRun, Platform } from '../platform';
 import type { TeamApi } from '../team';
+import { HeldWebhook, allowTyped, useWebhookAllowance } from '../webhook-allowance';
 import { useDatabase, useDisplayContext } from './hooks';
 
 const field =
@@ -227,6 +228,16 @@ function AutomationEditor({
 }) {
   const [a, setA] = useState<Automation>(initial);
   const set = (changes: Partial<Automation>) => setA((x) => ({ ...x, ...changes }));
+  // Webhook addresses this device sends to: typed here, allowed on save; others are held.
+  const allowance = useWebhookAllowance();
+  const hooks = (x: Automation) => x.actions.flatMap((y) => (y.kind === 'webhook' ? [y.url] : []));
+  const initialHooks = hooks(initial);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const save = async () => {
+    const error = await allowTyped(allowance, initialHooks, hooks(a));
+    setSaveError(error);
+    if (!error) onSave(a);
+  };
   const writable = properties.filter((p) => !COMPUTED.has(p.type));
   const people = useDisplayContext();
   const personIds = people.people ?? [...people.users.keys()];
@@ -340,6 +351,9 @@ function AutomationEditor({
                 secret={() => host.secret(databaseId, a.id)}
                 onChange={(next) => setAction(i, next)}
               />
+              {action.kind === 'webhook' && allowance && initialHooks.includes(action.url) && (
+                <HeldWebhook url={action.url} allowance={allowance} />
+              )}
             </div>
             <IconButton
               label="Remove action"
@@ -369,9 +383,14 @@ function AutomationEditor({
 
       <RunLog host={host} databaseId={databaseId} automationId={a.id} />
 
-      <div className="flex justify-end gap-2">
+      <div className="flex items-center justify-end gap-2">
+        {saveError && (
+          <span className="mr-auto text-xs text-danger" data-testid="automation-save-error">
+            {saveError}
+          </span>
+        )}
         <Button onClick={onCancel}>Cancel</Button>
-        <Button variant="primary" onClick={() => onSave(a)} data-testid="automation-save">
+        <Button variant="primary" onClick={() => void save()} data-testid="automation-save">
           Save
         </Button>
       </div>

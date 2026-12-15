@@ -47,26 +47,64 @@ interface Validators {
 }
 
 /**
- * Fetch a feed. Null when it hasn't changed since `validators`; redirects are followed (fetch
- * stops at 20).
+ * The feed's address without a username and password, and those as a Basic `authorization`
+ * header (null without them). Only for https (or http on this machine): they'd be readable on
+ * the way otherwise.
+ */
+function splitCredentials(url: string): { url: URL; auth: string | null } {
+  const target = new URL(url);
+  if (!target.username && !target.password) return { url: target, auth: null };
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(target.hostname);
+  if (target.protocol !== 'https:' && !local)
+    throw new IcsFetchError(
+      'forbidden',
+      'A feed address with a username and password has to start with https://.',
+    );
+  const user = `${decodeURIComponent(target.username)}:${decodeURIComponent(target.password)}`;
+  target.username = '';
+  target.password = '';
+  return { url: target, auth: `Basic ${Buffer.from(user).toString('base64')}` };
+}
+
+const MAX_REDIRECTS = 20;
+
+/**
+ * Fetch a feed. Null when it hasn't changed since `validators`; redirects are followed (at most
+ * 20). A username and password in the address go only to that address's origin: with them,
+ * redirects are followed here, and once one leads to another origin (or from https to http)
+ * the rest of the way is asked without them.
  */
 export async function fetchFeed(
   url: string,
   validators: Pick<Validators, 'etag' | 'lastModified'> | null,
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ text: string; etag: string | null; lastModified: string | null } | null> {
+  const { url: start, auth } = splitCredentials(url);
   let res: Response;
   try {
-    res = await fetchImpl(url, {
-      headers: {
-        accept: 'text/calendar, text/plain;q=0.8, */*;q=0.5',
-        'user-agent': 'WorkspaceCalendar/1.2',
-        ...(validators?.etag && { 'if-none-match': validators.etag }),
-        ...(validators?.lastModified && { 'if-modified-since': validators.lastModified }),
-      },
-      redirect: 'follow',
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
+    let target = start;
+    let send = auth;
+    for (let hops = 0; ; hops++) {
+      res = await fetchImpl(target.href, {
+        headers: {
+          accept: 'text/calendar, text/plain;q=0.8, */*;q=0.5',
+          'user-agent': 'WorkspaceCalendar/1.2',
+          ...(send && { authorization: send }),
+          ...(validators?.etag && { 'if-none-match': validators.etag }),
+          ...(validators?.lastModified && { 'if-modified-since': validators.lastModified }),
+        },
+        redirect: auth ? 'manual' : 'follow',
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+      const location = res.status >= 300 && res.status < 400 && res.headers.get('location');
+      if (!auth || !location) break;
+      if (hops >= MAX_REDIRECTS) throw new Error('Too many redirects.');
+      await res.body?.cancel().catch(() => {});
+      target = new URL(location, target);
+      target.username = '';
+      target.password = '';
+      if (target.origin !== start.origin) send = null; // Not to another origin, ever.
+    }
   } catch {
     throw new IcsFetchError('network', "Couldn't reach the feed's server.");
   }

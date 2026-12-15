@@ -4,8 +4,8 @@
  * format) as local `YYYY-MM-DD` or `YYYY-MM-DDTHH:mm`, booleans as TRUE / FALSE; formulas as
  * their last computed value. Formatting, merged cells and charts are ignored.
  */
-import { unzipSync } from 'fflate';
 import { parseXml, type XmlElement, type XmlNode } from './xml';
+import { ArchiveLimitError, IMPORT_LIMITS, unzipLimited } from './zip';
 
 /** The most a workbook may unpack to (its parts' declared sizes, checked before inflating). */
 export const MAX_XLSX_BYTES = 200 * 1024 * 1024;
@@ -80,17 +80,17 @@ const numberText = (v: string) => {
 
 /** Read a workbook's sheets, in their order. Throws on something that isn't one. */
 export function readXlsx(data: Uint8Array): Sheet[] {
-  let total = 0;
-  const parts = unzipSync(data, {
-    filter: (file) => {
-      if (!file.name.startsWith('xl/')) return false;
-      total += file.originalSize;
-      if (total > MAX_XLSX_BYTES) throw new Error('too large');
-      return true;
-    },
-  });
+  let parts: Map<string, Uint8Array>;
+  try {
+    parts = unzipLimited(data, {
+      limits: { ...IMPORT_LIMITS, totalBytes: MAX_XLSX_BYTES },
+      filter: (name) => name.startsWith('xl/'),
+    });
+  } catch (error) {
+    throw error instanceof ArchiveLimitError ? new Error('too large') : error;
+  }
   const xml = (path: string) => {
-    const bytes = parts[path];
+    const bytes = parts.get(path);
     return bytes ? parseXml(new TextDecoder().decode(bytes)) : null;
   };
   const workbook = kid(xml('xl/workbook.xml') ?? undefined, 'workbook');

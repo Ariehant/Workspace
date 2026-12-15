@@ -29,8 +29,8 @@ export function webApp(app: FastifyInstance, webDir: string | null) {
     index: false,
     // Our own Cache-Control (below), not the plugin's.
     cacheControl: false,
-    setHeaders: (res, path) => {
-      res.setHeader(
+    setHeaders: (reply, path) => {
+      reply.header(
         'cache-control',
         path.includes(`${join(webDir, 'assets')}`)
           ? 'public, max-age=31536000, immutable'
