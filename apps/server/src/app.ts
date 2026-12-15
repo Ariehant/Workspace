@@ -260,21 +260,21 @@ export function buildServer({
   // Liveness: the process is up.
   app.get('/api/health', async () => ({ ok: true, version: VERSION }));
 
-  // Readiness: the database and file storage answer.
-  app.get('/api/ready', async (_request, reply) => {
-    const checks: Record<string, string> = {};
-    try {
-      await store.pool.query('SELECT 1');
-      checks.database = 'ok';
-    } catch (error) {
-      checks.database = error instanceof Error ? error.message : 'unreachable';
-    }
-    try {
-      await files.check();
-      checks.files = 'ok';
-    } catch (error) {
-      checks.files = error instanceof Error ? error.message : 'unreachable';
-    }
+  // Readiness: the database and file storage answer. Anyone can ask, so a failure says only
+  // which part failed; why (an address, a path, a driver's message) goes to the log.
+  app.get('/api/ready', async (request, reply) => {
+    const checks: Record<string, 'ok' | 'failed'> = {};
+    const check = async (name: string, run: () => Promise<unknown>) => {
+      try {
+        await run();
+        checks[name] = 'ok';
+      } catch (error) {
+        checks[name] = 'failed';
+        request.log.error({ err: error, check: name }, 'readiness check failed');
+      }
+    };
+    await check('database', () => store.pool.query('SELECT 1'));
+    await check('files', () => files.check());
     const ok = Object.values(checks).every((v) => v === 'ok');
     return reply.code(ok ? 200 : 503).send({ ok, checks });
   });

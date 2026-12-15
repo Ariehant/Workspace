@@ -44,7 +44,9 @@ describe('server', () => {
     const ready = await app.inject({ method: 'GET', url: '/api/ready' });
     expect(ready.statusCode).toBe(503);
     expect(ready.json().checks.files).toBe('ok');
-    expect(ready.json().checks.database).not.toBe('ok');
+    // Which part failed, not why: no address, port or driver message for whoever asks.
+    expect(ready.json().checks.database).toBe('failed');
+    expect(ready.body).not.toMatch(/127\.0\.0\.1|ECONNREFUSED|5432|:1\b/);
     await app.close();
     await down.close();
   });

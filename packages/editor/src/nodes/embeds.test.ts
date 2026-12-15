@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EMBED_PROVIDERS, isUrl, toEmbedUrl } from './embeds';
+import { EMBED_PROVIDERS, WEBSITE, embedFrame, isUrl, toEmbedUrl } from './embeds';
 
 describe('toEmbedUrl', () => {
   it.each([
@@ -118,5 +118,31 @@ describe('isUrl', () => {
     expect(isUrl('example.com')).toBe(false);
     expect(isUrl('see https://example.com')).toBe(false);
     expect(isUrl('ftp://example.com')).toBe(false);
+  });
+});
+
+describe('embedFrame', () => {
+  it('gives each kind of embed only what it needs', () => {
+    const site = embedFrame(WEBSITE);
+    expect(site.sandbox.split(' ')).not.toContain('allow-forms');
+    expect(site).toMatchObject({ allow: '', referrerPolicy: 'no-referrer', credentialless: true });
+    expect(embedFrame('YouTube').allow).toContain('fullscreen');
+    expect(embedFrame('YouTube').sandbox).not.toContain('allow-forms');
+    expect(embedFrame('Typeform').sandbox).toContain('allow-forms');
+    for (const provider of [WEBSITE, ...EMBED_PROVIDERS.map((p) => p.name)]) {
+      const { sandbox, allow } = embedFrame(provider);
+      // Never: leaving the app's page, downloads, modals, or escaping the sandbox in popups.
+      for (const never of [
+        'allow-top-navigation',
+        'allow-downloads',
+        'allow-modals',
+        'allow-popups-to-escape-sandbox',
+      ]) {
+        expect(sandbox, provider).not.toContain(never);
+      }
+      for (const feature of ['camera', 'microphone', 'geolocation', 'usb', 'midi']) {
+        expect(allow, provider).not.toContain(feature);
+      }
+    }
   });
 });

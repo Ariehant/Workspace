@@ -20,7 +20,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useEditorServices, type EditorServices, type FileRef } from '../services';
 import { atomBlock, dataAttr } from './atom';
 import { CroppedImage, ImageCropDialog } from './image-crop';
-import { WEBSITE, isUrl, toEmbedUrl } from './embeds';
+import { WEBSITE, embedFrame, isUrl, toEmbedUrl } from './embeds';
 
 export type MediaKind = 'image' | 'video' | 'audio' | 'pdf' | 'file';
 
@@ -635,6 +635,7 @@ function EmbedView({ node, updateAttributes, editor, getPos, selected }: ReactNo
   }
 
   const website = embed.provider === WEBSITE;
+  const frame = embedFrame(embed.provider);
   return (
     <NodeViewWrapper className={cn('ws-embed', selected && 'is-selected')}>
       {/* A website: which one, and a way out (some sites refuse to show in a frame). */}
@@ -657,9 +658,11 @@ function EmbedView({ node, updateAttributes, editor, getPos, selected }: ReactNo
         title={website ? `Embedded page: ${embed.src}` : `${embed.provider} embed`}
         data-provider={embed.provider}
         style={{ height: node.attrs.height as number }}
-        sandbox="allow-scripts allow-same-origin allow-popups allow-presentation allow-forms"
-        allow="fullscreen; picture-in-picture; clipboard-write; encrypted-media"
-        referrerPolicy="strict-origin-when-cross-origin"
+        sandbox={frame.sandbox}
+        allow={frame.allow}
+        referrerPolicy={frame.referrerPolicy}
+        // A boolean attribute React knows, though its types don't list it yet.
+        {...{ credentialless: frame.credentialless }}
         loading="lazy"
       />
     </NodeViewWrapper>

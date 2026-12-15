@@ -4,7 +4,17 @@ import { tmpdir } from 'node:os';
 import { Worker } from 'node:worker_threads';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, BrowserWindow, Menu, nativeTheme, Notification, powerMonitor, shell } from 'electron';
+import { limitPermissions } from '@workspace/hub/permissions';
+import {
+  app,
+  BrowserWindow,
+  Menu,
+  nativeTheme,
+  Notification,
+  powerMonitor,
+  session,
+  shell,
+} from 'electron';
 import trayIcon from '../../resources/tray.png?asset';
 import { addDays, minutesOf, today } from '../shared/dates';
 import { IPC, type Settings, type ShowEvent } from '../shared/ipc';
@@ -158,6 +168,12 @@ const clock = (time: string) =>
 
 function main() {
   Menu.setApplicationMenu(null);
+  // The calendar's page gets the clipboard and fullscreen; nothing else (no camera, location...).
+  const devUrl = !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined;
+  limitPermissions(
+    session.defaultSession,
+    (url) => url.startsWith('file:') || (!!devUrl && url.startsWith(devUrl)),
+  );
   const log = createLog(join(dataDir, 'logs'));
   log('info', `start ${app.getVersion()} (${process.platform})${startHidden ? ', hidden' : ''}`);
 
