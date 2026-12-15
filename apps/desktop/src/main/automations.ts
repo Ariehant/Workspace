@@ -2,14 +2,29 @@
  * Automations on this device (Phase 6 M4): for a workspace that isn't synced, the main
  * process runs the database automations (`LocalAutomations`) and a button's webhook and
  * notification steps. While the workspace syncs, the server does both.
+ *
+ * Webhooks go only to addresses allowed on this device. Saving an automation or a button
+ * here allows what was typed into it; one that came with a document (imported, or synced
+ * from someone else) is held until it's allowed: from the automation, or when its button is
+ * pressed, in a dialog of the app's own (not the page's). Plain http, or an address on this
+ * computer or its network, is asked about in that dialog first, once per origin.
  */
 import {
   LocalAutomations,
+  needsApproval,
+  parseWebhookUrl,
   type DocManager,
   type LocalNotice,
   type SqliteStore,
 } from '@workspace/storage-local';
-import { Notification, ipcMain } from 'electron';
+import {
+  BrowserWindow,
+  Notification,
+  dialog,
+  ipcMain,
+  type MessageBoxOptions,
+  type WebContents,
+} from 'electron';
 import { IPC } from '../shared/ipc';
 import { localUserId } from './ipc';
 import { openPage } from './reminders';
@@ -71,17 +86,28 @@ export function createAutomations(
     return host.secret(databaseId as string, automationId as string);
   });
   ipcMain.handle(IPC.buttonSecret, () => host.buttonSecret());
-  ipcMain.on(IPC.buttonWebhook, (_event, request: unknown) => {
+  ipcMain.handle(IPC.webhookAllow, async (event, url: unknown) => {
+    if (typeof url !== 'string') return { ok: false, error: 'Not a valid address' };
+    return allow(host, event.sender, url, null);
+  });
+  ipcMain.handle(IPC.webhooksAllowed, (_event, urls: unknown) =>
+    Array.isArray(urls)
+      ? urls.slice(0, 200).map((u) => typeof u === 'string' && host.webhookAllowed(u))
+      : [],
+  );
+  ipcMain.on(IPC.buttonWebhook, (event, request: unknown) => {
     const r = request as { url?: unknown; headers?: unknown; body?: unknown; label?: unknown };
     if (typeof r?.url !== 'string' || !/^https?:\/\//i.test(r.url) || r.url.length > 2048) return;
-    if (host.active()) {
-      host.buttonWebhook(
-        r.url,
-        stringRecord(r.headers),
-        r.body ?? null,
-        typeof r.label === 'string' ? r.label : '',
-      );
-    }
+    if (!host.active()) return;
+    const url = r.url;
+    const label = typeof r.label === 'string' ? r.label.slice(0, 200) : '';
+    // A button that came with the page: asked about once, when it's pressed.
+    const allowed = host.webhookAllowed(url)
+      ? Promise.resolve(true)
+      : allow(host, event.sender, url, label || 'Button').then((result) => result.ok);
+    void allowed.then((ok) => {
+      if (ok) host.buttonWebhook(url, stringRecord(r.headers), r.body ?? null, label);
+    });
   });
   ipcMain.on(IPC.buttonNotify, (_event, request: unknown) => {
     const r = request as { title?: unknown; body?: unknown; pageId?: unknown };
@@ -93,6 +119,58 @@ export function createAutomations(
     });
   });
   return host;
+}
+
+/**
+ * Allow `url` on this device, asking in the app's own dialog when it needs it: always for a
+ * button's address that came with its page (`button` names it), and for plain http or an
+ * address on this computer or its network (approving its origin).
+ */
+async function allow(
+  host: LocalAutomations,
+  sender: WebContents,
+  raw: string,
+  button: string | null,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  let url: URL;
+  try {
+    url = parseWebhookUrl(raw);
+  } catch (error) {
+    return { ok: false, error: (error as Error).message };
+  }
+  const local = !host.originApproved(url.href) && (await needsApproval(url));
+  if (button || local) {
+    const where =
+      url.protocol === 'http:'
+        ? 'It uses plain http: what it sends can be read on the way.'
+        : 'It is on this computer or your local network.';
+    const ask: MessageBoxOptions = {
+      type: 'warning',
+      message: button
+        ? `“${button}” sends this page to ${url.host}`
+        : `Send webhooks to ${url.origin}?`,
+      detail: [
+        url.href,
+        button
+          ? 'The button came with the page; it was not set up on this computer.'
+          : 'Webhooks send page contents to this address.',
+        local ? where : '',
+        'Allow it only if you know and trust this address.',
+      ]
+        .filter(Boolean)
+        .join('\n\n'),
+      buttons: ['Cancel', button ? 'Allow and send' : 'Allow'],
+      defaultId: 0,
+      cancelId: 0,
+    };
+    const window = BrowserWindow.fromWebContents(sender);
+    const { response } = window
+      ? await dialog.showMessageBox(window, ask)
+      : await dialog.showMessageBox(ask);
+    if (response !== 1) return { ok: false, error: 'Not allowed' };
+  }
+  host.allowWebhook(url.href, local);
+  return { ok: true };
 }
 
 function stringRecord(value: unknown): Record<string, string> {

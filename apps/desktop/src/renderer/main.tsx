@@ -132,6 +132,8 @@ const platform: Platform = {
     buttonSecret: api.automations.buttonSecret,
     buttonWebhook: api.automations.buttonWebhook,
     buttonNotify: api.automations.buttonNotify,
+    allowWebhook: api.automations.allowWebhook,
+    webhooksAllowed: api.automations.webhooksAllowed,
   },
   // Unsplash covers, through the server this workspace syncs with (when it has a key).
   unsplash: {

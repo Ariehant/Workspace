@@ -181,7 +181,7 @@ test('export a page as Markdown with its image, and print it to PDF', async ({ p
   await tab.close();
 });
 
-test('a second tab sees edits live, and signing out returns to sign-in', async ({
+test('a second tab sees edits live, and signing out leaves every tab', async ({
   browser,
   page,
 }) => {
@@ -223,11 +223,22 @@ test('a second tab sees edits live, and signing out returns to sign-in', async (
   // Exports work here; backups are the desktop's.
   await expect(page.getByRole('menuitem', { name: /Export all/ })).toBeVisible();
   await expect(page.getByRole('menuitem', { name: /Back up/ })).toHaveCount(0);
+  // Each account keeps its offline copy in a database of its own.
+  const offlineDbs = (p: Page) =>
+    p.evaluate(async () =>
+      (await indexedDB.databases())
+        .map((d) => d.name ?? '')
+        .filter((name) => name.startsWith('workspace-offline')),
+    );
+  expect(await offlineDbs(page)).toEqual([
+    expect.stringMatching(/^workspace-offline:[0-9a-f-]{36}$/),
+  ]);
   await page.getByRole('menuitem', { name: 'Sign out' }).click();
   await expect(page.getByTestId('sign-in')).toBeVisible();
-  // Signed out everywhere in this browser (the cookie is gone).
-  await other.reload();
+  // Signed out in every tab of this browser at once: the other one leaves the workspace on its
+  // own, and nothing of the account is kept here.
   await expect(other.getByTestId('sign-in')).toBeVisible();
+  await expect.poll(() => offlineDbs(other)).toEqual([]);
   void browser;
 });
 

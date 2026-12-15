@@ -13,7 +13,7 @@ import {
   type Me,
   type RemoteWorkspace,
 } from './api';
-import { OfflineStore } from './offline';
+import { accountChannel, OfflineStore, type AccountMessage } from './offline';
 import { createWebPlatform } from './platform';
 import {
   Card,
@@ -78,12 +78,27 @@ const keptBoot = (): Boot | null => {
   }
 };
 
-async function signOut() {
+/** This tab's offline copy, while a workspace is open. */
+let openStore: OfflineStore | null = null;
+const channel = accountChannel();
+// Signed out in another tab: let go of the copy (it's being deleted) and leave.
+channel?.addEventListener('message', (event: MessageEvent<AccountMessage>) => {
+  if (event.data?.type !== 'signed-out') return;
+  openStore?.close();
+  openStore = null;
+  location.assign('/');
+});
+
+async function signOut(user: Me | null) {
+  // The other tabs first, so none keeps the account's database open (or writes to it).
+  channel?.postMessage({ type: 'signed-out', userId: user?.id ?? null } satisfies AccountMessage);
+  openStore?.close();
+  openStore = null;
   await api('POST', '/api/auth/logout', {}).catch(() => {});
   remember(null);
   // Nothing of the account stays in this browser.
   keepBoot(null);
-  await OfflineStore.clear();
+  await OfflineStore.clear(user?.id ?? null);
   location.assign('/');
 }
 
@@ -116,6 +131,8 @@ type State =
 
 /** Where the app should be: signed out, choosing a workspace, or in one. */
 async function resolveState(): Promise<State> {
+  // Who kept things here last (a copy from before per-account databases is theirs).
+  const lastUser = keptBoot()?.user.id ?? null;
   try {
     const user = await me();
     // An app sent the person to sign in (connecting an AI agent): back to it.
@@ -181,7 +198,13 @@ async function resolveState(): Promise<State> {
     if (!wanted) history.replaceState(null, '', `/w/${workspace.id}${location.hash}`);
     const { settings } = await api<{ settings: Record<string, unknown> }>('GET', '/api/settings');
     keepBoot({ user, workspaces, settings });
-    return { screen: 'app', user, workspace, settings, offline: await openOffline(workspace.id) };
+    return {
+      screen: 'app',
+      user,
+      workspace,
+      settings,
+      offline: await openOffline(user.id, workspace.id, lastUser),
+    };
   } catch (error) {
     // No server: the workspace as it was last seen here, if it was.
     if (error instanceof ApiError && error.status === 0) {
@@ -196,7 +219,7 @@ async function resolveState(): Promise<State> {
           user: boot.user,
           workspace,
           settings: boot.settings,
-          offline: await openOffline(workspace.id),
+          offline: await openOffline(boot.user.id, workspace.id, lastUser),
         };
       }
     }
@@ -206,8 +229,13 @@ async function resolveState(): Promise<State> {
 
 type Offline = { store: OfflineStore | null; scopes: ScopeInfo[] | null };
 
-async function openOffline(workspaceId: string): Promise<Offline> {
-  const store = await OfflineStore.open(workspaceId);
+async function openOffline(
+  userId: string,
+  workspaceId: string,
+  lastUser: string | null,
+): Promise<Offline> {
+  const store = await OfflineStore.open(userId, workspaceId, lastUser);
+  openStore = store;
   const scopes = (await store?.get<ScopeInfo[]>('scopes').catch(() => null)) ?? null;
   return { store, scopes };
 }
@@ -264,7 +292,7 @@ function Root() {
       return (
         <WorkspacePicker
           email={state.user.email}
-          onSignOut={() => void signOut()}
+          onSignOut={() => void signOut(state.user)}
           onOpen={(w) => {
             remember(w.id);
             location.assign(`/w/${w.id}`);
@@ -308,7 +336,7 @@ function Workspace({
         settings,
         account: {
           switchWorkspace: () => location.assign('/?choose'),
-          signOut: () => void signOut(),
+          signOut: () => void signOut(user),
         },
         offline: kept,
       }),

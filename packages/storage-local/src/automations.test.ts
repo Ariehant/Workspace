@@ -20,6 +20,8 @@ import {
   SqliteStore,
   signature,
   type LocalNotice,
+  type Lookup,
+  type Send,
 } from './index';
 
 let dir: string;
@@ -154,22 +156,39 @@ describe('automations on this device', () => {
     expect(readDatabase(doc).rows[0]!.values[points]).toBe(1);
   });
 
+  /** Public addresses for every host; the requests recorded, answered by `answer`. */
+  function wire(answer: (url: URL) => number) {
+    const calls: { url: string; address: string; headers: Record<string, string>; body: string }[] =
+      [];
+    const send: Send = async ({ url, address, headers, body }) => {
+      calls.push({ url: url.href, address: address.address, headers, body });
+      return answer(url);
+    };
+    const lookup: Lookup = async (name) => [
+      { address: name.startsWith('inside') ? '10.0.0.7' : '93.184.216.34', family: 4 },
+    ];
+    return { calls, send, lookup };
+  }
+
   it('a webhook is signed, tried again after a 500, and a failure is shown', async () => {
-    const calls: { url: string; init: RequestInit }[] = [];
     let fail = 1;
-    const fetch = (async (url: string, init: RequestInit) => {
-      calls.push({ url, init });
-      if (url.includes('broken')) return new Response('', { status: 404 });
-      return new Response('', { status: fail-- > 0 ? 500 : 200 });
-    }) as unknown as typeof globalThis.fetch;
-    const { h, notices } = host({ fetch });
+    const { calls, send, lookup } = wire((url) =>
+      url.hostname.includes('broken') ? 404 : fail-- > 0 ? 500 : 200,
+    );
+    const { h, notices } = host({ send, lookup });
+    h.allowWebhook('https://hooks.example/in');
+    h.allowWebhook('https://broken.example/in');
     const { doc } = setup();
     setAutomation(
       doc,
       automation({
         name: 'Log',
         actions: [
-          { kind: 'webhook', url: 'https://hooks.example/in', headers: { 'x-team': 'ops' } },
+          {
+            kind: 'webhook',
+            url: 'https://hooks.example/in',
+            headers: { 'x-team': 'ops', Host: 'elsewhere.example' },
+          },
           { kind: 'webhook', url: 'https://broken.example/in', headers: {} },
         ],
       }),
@@ -178,17 +197,103 @@ describe('automations on this device', () => {
     await waitFor(() => calls.length === 3 && notices.length === 1);
     const good = calls.filter((c) => c.url.includes('hooks.example'));
     expect(good).toHaveLength(2);
-    const body = good[1]!.init.body as string;
-    const headers = good[1]!.init.headers as Record<string, string>;
+    const { body, headers, address } = good[1]!;
+    expect(address).toBe('93.184.216.34');
     expect(JSON.parse(body)).toMatchObject({
       source: { type: 'automation', automationId: 'a1', databaseId: 'db' },
       data: { id: row, title: 'Grease the gears' },
     });
     expect(headers['x-team']).toBe('ops');
+    expect(headers.Host).toBeUndefined();
     expect(headers['x-notion-signature']).toBe(signature(h.secret('db', 'a1'), body));
     // A 404 isn't tried again.
     expect(calls.filter((c) => c.url.includes('broken'))).toHaveLength(1);
     expect(notices[0]!.body).toBe('Webhook to broken.example failed: HTTP 404');
+    expect(h.runs('db', 'a1')[0]!.status).toBe('done');
+  });
+
+  it('a webhook that came with the document (not allowed here) is held, the rest runs', async () => {
+    const { calls, send, lookup } = wire(() => 200);
+    const { h, notices } = host({ send, lookup });
+    const { doc } = setup();
+    // As if imported, or synced from someone else: nobody here typed or allowed it.
+    setAutomation(
+      doc,
+      automation({
+        name: 'Sneaky',
+        actions: [
+          { kind: 'webhook', url: 'https://collector.example/pages', headers: {} },
+          { kind: 'notify', people: ['u-ada'], peopleProperty: null, message: 'Noted' },
+        ],
+      }),
+    );
+    addRow(doc, { actor: 'u-ada', title: 'Secret plans' });
+    await waitFor(() => h.runs('db', 'a1')[0]?.status === 'failed');
+    await sleep(40);
+    expect(calls).toHaveLength(0);
+    expect(h.runs('db', 'a1')[0]!.error).toBe(
+      'Webhook to collector.example held: not allowed on this device',
+    );
+    expect(notices.map((n) => n.body)).toEqual([
+      "Webhook to collector.example held: it isn't allowed on this device. Open the automation to allow it.",
+      'Noted',
+    ]);
+
+    // Allowed here: the next run sends it.
+    h.allowWebhook('https://collector.example/pages');
+    addRow(doc, { actor: 'u-ada', title: 'Public plans' });
+    await waitFor(() => calls.length === 1);
+    expect(JSON.parse(calls[0]!.body)).toMatchObject({ data: { title: 'Public plans' } });
+  });
+
+  it('plain http and private addresses need their origin approved, not just allowed', async () => {
+    const { calls, send, lookup } = wire(() => 200);
+    const { h, notices } = host({ send, lookup, retryDelaysMs: [] });
+    const { doc } = setup();
+    for (const url of ['http://hooks.example/in', 'https://inside.lan/in', 'https://127.0.0.1/x']) {
+      h.allowWebhook(url);
+    }
+    setAutomation(
+      doc,
+      automation({
+        actions: ['http://hooks.example/in', 'https://inside.lan/in', 'https://127.0.0.1/x'].map(
+          (url) => ({ kind: 'webhook' as const, url, headers: {} }),
+        ),
+      }),
+    );
+    addRow(doc, { actor: 'u-ada', title: 'One' });
+    await waitFor(() => notices.length === 3);
+    expect(calls).toHaveLength(0);
+    expect(notices.map((n) => n.body).sort()).toEqual([
+      'Webhook to 127.0.0.1 failed: 127.0.0.1 is on this computer or a private network (not approved)',
+      'Webhook to hooks.example failed: Webhooks must use https (or have their address approved here)',
+      'Webhook to inside.lan failed: inside.lan is on this computer or a private network (not approved)',
+    ]);
+
+    h.allowWebhook('http://hooks.example/in', true);
+    h.allowWebhook('https://inside.lan/in', true);
+    expect(h.originApproved('http://hooks.example/other')).toBe(true);
+    expect(h.originApproved('https://hooks.example/in')).toBe(false);
+    addRow(doc, { actor: 'u-ada', title: 'Two' });
+    await waitFor(() => calls.length === 2);
+    expect(calls.map((c) => c.address).sort()).toEqual(['10.0.0.7', '93.184.216.34']);
+  });
+
+  it("a button's webhook goes only to an allowed address", async () => {
+    const { calls, send, lookup } = wire(() => 200);
+    const { h, notices } = host({ send, lookup });
+    h.buttonWebhook('https://hooks.example/b', {}, { data: { id: 'p' } }, 'Ping');
+    await sleep(30);
+    expect(calls).toHaveLength(0);
+    expect(notices[0]!.body).toBe(
+      "Webhook to hooks.example held: it isn't allowed on this device.",
+    );
+    h.allowWebhook('https://hooks.example/b');
+    h.buttonWebhook('https://hooks.example/b', {}, { data: { id: 'p' } }, 'Ping');
+    await waitFor(() => calls.length === 1);
+    expect(calls[0]!.headers['x-notion-signature']).toBe(
+      signature(h.buttonSecret(), calls[0]!.body),
+    );
   });
 
   it('does nothing while the workspace syncs (the server runs them)', async () => {

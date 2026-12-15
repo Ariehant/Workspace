@@ -25,6 +25,7 @@
     "@workspace/storage-remote": "workspace:*",
     "@workspace/sync": "workspace:*",
     "@workspace/ui": "workspace:*",
+    "fake-indexeddb": "6.2.8",
     "fflate": "^0.8.3",
     "lucide-react": "^1.49.0",
     "react": "^19.3.0",
