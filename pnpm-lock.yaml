@@ -571,6 +571,9 @@ importers:
       '@types/ws':
         specifier: ^8.18.2
         version: 8.18.2
+      '@workspace/server':
+        specifier: workspace:*
+        version: link:../../apps/server
 
   packages/importers:
     dependencies:

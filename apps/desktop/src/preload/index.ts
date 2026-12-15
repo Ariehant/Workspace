@@ -215,6 +215,7 @@ const api = {
     enable: (request: SyncEnable): Promise<Result> => ipcRenderer.invoke(IPC.syncEnable, request),
     disable: (): Promise<Result> => ipcRenderer.invoke(IPC.syncDisable),
     retry: (): void => ipcRenderer.send(IPC.syncRetry),
+    syncNow: (): Promise<Result> => ipcRenderer.invoke(IPC.syncNow),
     team: (request: TeamRequest): Promise<Result<unknown>> =>
       ipcRenderer.invoke(IPC.syncTeam, request),
   },

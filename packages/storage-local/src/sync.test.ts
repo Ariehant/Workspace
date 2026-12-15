@@ -242,9 +242,21 @@ describe('access changes', () => {
     expect(store.outboxPending(100).filter((e) => e.docId === 'p1')).toEqual([]);
     const versions = manager.versions('p1');
     expect(versions[0]!.reason).toBe('not-saved');
+    // Kept once (denied, then reset), not twice.
+    expect(versions.filter((v) => v.reason === 'not-saved')).toHaveLength(1);
     const kept = new Y.Doc();
     Y.applyUpdate(kept, manager.versionState(versions[0]!.id)!);
     expect(getPageContent(kept).toString()).toContain('refused edit');
+
+    // Through the local hub the refusal comes as a reset alone: still kept in the history.
+    write(manager, 'p1', 'refused again');
+    sync.reset('p1', server);
+    expect(read(manager, 'p1')).toBe('server text');
+    const again = manager.versions('p1').filter((v) => v.reason === 'not-saved');
+    expect(again).toHaveLength(2);
+    const keptAgain = new Y.Doc();
+    Y.applyUpdate(keptAgain, manager.versionState(again[0]!.id)!);
+    expect(getPageContent(keptAgain).toString()).toContain('refused again');
     manager.release('p1');
     manager.close();
     store.close();

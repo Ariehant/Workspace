@@ -217,16 +217,26 @@ process, the **local hub**:
 - **Private to you:** every request needs the token in `workspace-hub/hub.json`, a file only your
   account can read.
 
-A workspace you sync with a server keeps syncing with the server directly. To run Workspace
-without the hub, start it with `WORKSPACE_HUB=off`. The hub writes what it does to
-`workspace-hub/hub.log`.
+A workspace on a server goes through the hub too: the hub, not the app, syncs it with the server,
+when you ask (see [Sync](#sync)). To run Workspace without the hub, start it with
+`WORKSPACE_HUB=off`: it then syncs with a server directly and live, as before. The hub writes what
+it does to `workspace-hub/hub.log`.
 
 ## Sync
 
 Open **Sync** in the sidebar (or File → Sync…) and enter your server's address. Sign in with a
-password or single sign-on, then upload this workspace or use one from the server. You keep
-working offline; changes and attachments sync when the connection is back. Setting up a server
-is covered in the [self-hosting guide](self-hosting.md).
+password or single sign-on, then upload this workspace or use one from the server. Setting up a
+server is covered in the [self-hosting guide](self-hosting.md).
+
+**You choose when to sync**, like saving a file:
+
+- Your changes stay on this computer, shared with its other Workspace apps through the local hub.
+  The sidebar counts them ("3 changes to sync").
+- **Sync now** (next to that count, in Settings → Sync, or **Ctrl+S**) sends them to the server and
+  brings everyone else's, attachments included. Starting to sync a workspace syncs it once at once.
+- Changes merge: nothing is overwritten, whoever synced first.
+- **Live meanwhile:** who's online, Ping, other people's cursors and notifications don't wait. The
+  app keeps a light connection to the server for them, which carries no pages.
 
 ### Sharing and who's online
 

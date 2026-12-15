@@ -126,6 +126,7 @@ export function registerSyncIpc(sync: SyncService) {
   });
   ipcMain.handle(IPC.syncDisable, () => sync.disable());
   ipcMain.on(IPC.syncRetry, () => sync.retryNow());
+  ipcMain.handle(IPC.syncNow, () => sync.syncNow());
   ipcMain.handle(IPC.syncTeam, (_e, request: unknown) =>
     isTeamRequest(request) ? sync.team(request) : { error: 'Invalid request' },
   );

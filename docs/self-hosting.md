@@ -154,6 +154,10 @@ The desktop apps and the server speak one sync protocol version. When it changes
 adds _signal_ connections: presence, the online check and notifications, without pages), update
 the server and the apps together; an app on another version is told to update and doesn't sync.
 
+Desktops sync pages with the server when their person asks (**Sync now**), through the local hub
+on their computer; between syncs each keeps one signal connection open, for presence and
+notifications. So the server sees a burst of updates per sync rather than a steady stream.
+
 ## Running under systemd
 
 [`workspace.service`](../infra/workspace.service) starts the stack at boot, from

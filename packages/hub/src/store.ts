@@ -30,7 +30,37 @@ CREATE TABLE IF NOT EXISTS files (
   size INTEGER NOT NULL,
   PRIMARY KEY (workspace_id, id)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS doc_scopes (
+  workspace_id TEXT NOT NULL,
+  doc_id TEXT NOT NULL,
+  scope TEXT NOT NULL,
+  PRIMARY KEY (workspace_id, doc_id)
+) WITHOUT ROWID;
 `;
+
+/** Columns added after the first version: [table, column, definition]. */
+const COLUMNS: [string, string, string][] = [
+  // The server this workspace syncs with (its address; the token is never stored).
+  ['workspaces', 'upstream', 'TEXT'],
+  // The server's log, read up to here; this hub's, sent up to here.
+  ['workspaces', 'upstream_cursor', 'INTEGER NOT NULL DEFAULT 0'],
+  ['workspaces', 'pushed_seq', 'INTEGER NOT NULL DEFAULT 0'],
+  ['workspaces', 'last_synced_at', 'INTEGER'],
+  // The server's `access` scopes, for the apps on this computer (JSON).
+  ['workspaces', 'scopes', 'TEXT'],
+  ['files', 'uploaded', 'INTEGER NOT NULL DEFAULT 0'],
+];
+
+/** The device the server's rows are stored as (`SyncHub.appendFromServer`). */
+const FROM_SERVER = 'server';
+
+export interface UpstreamState {
+  server: string | null;
+  cursor: number;
+  pushedSeq: number;
+  lastSyncedAt: number | null;
+  scopes: unknown[] | null;
+}
 
 export interface HubWorkspace {
   id: string;
@@ -52,6 +82,12 @@ export class HubStore implements LogStore {
     this.db = new DatabaseSync(path);
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
     this.db.exec(SCHEMA);
+    for (const [table, column, definition] of COLUMNS) {
+      const has = (this.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).some(
+        (c) => c.name === column,
+      );
+      if (!has) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    }
   }
 
   close(): void {
@@ -173,12 +209,19 @@ export class HubStore implements LogStore {
    * server compacts). Connections behind read the merged rows; tell the `SyncHub` after.
    */
   compact(workspaceId: string, minRows = 50): number {
+    // A workspace synced with a server: only docs whose rows are all there (merged, they're
+    // stored as from the server, so they aren't sent up again).
+    const upstream = this.upstream(workspaceId);
+    const synced = upstream.server !== null;
     const docs = this.db
       .prepare(
         `SELECT doc_id FROM updates WHERE workspace_id = ?
-         GROUP BY doc_id HAVING count(*) >= ?`,
+         GROUP BY doc_id HAVING count(*) >= ?
+           AND (? = 0 OR sum(seq > ? AND (device_id IS NULL OR device_id <> ?)) = 0)`,
       )
-      .all(workspaceId, minRows) as { doc_id: string }[];
+      .all(workspaceId, minRows, synced ? 1 : 0, upstream.pushedSeq, FROM_SERVER) as {
+      doc_id: string;
+    }[];
     for (const { doc_id: docId } of docs) {
       this.transaction(() => {
         const state = this.docStateSync(workspaceId, docId);
@@ -189,13 +232,150 @@ export class HubStore implements LogStore {
           .run(workspaceId, docId);
         this.db
           .prepare(
-            'INSERT INTO updates (workspace_id, seq, doc_id, data, device_id) VALUES (?, ?, ?, ?, NULL)',
+            'INSERT INTO updates (workspace_id, seq, doc_id, data, device_id) VALUES (?, ?, ?, ?, ?)',
           )
-          .run(workspaceId, last, docId, state);
+          .run(workspaceId, last, docId, state, synced ? FROM_SERVER : null);
         this.db.prepare('UPDATE workspaces SET last_seq = ? WHERE id = ?').run(last, workspaceId);
       });
     }
     return docs.length;
+  }
+
+  /**
+   * Replace what this log has of a doc with the server's copy (after the server refused
+   * changes to it): one row, as from the server, under a new seq. The refused rows go, sent
+   * or not. Tell the `SyncHub` after.
+   */
+  replaceDoc(workspaceId: string, docId: string, state: Uint8Array): void {
+    this.transaction(() => {
+      const last = this.latestSync(workspaceId) + 1;
+      this.db
+        .prepare('DELETE FROM updates WHERE workspace_id = ? AND doc_id = ?')
+        .run(workspaceId, docId);
+      this.db
+        .prepare(
+          'INSERT INTO updates (workspace_id, seq, doc_id, data, device_id) VALUES (?, ?, ?, ?, ?)',
+        )
+        .run(workspaceId, last, docId, state, FROM_SERVER);
+      this.db.prepare('UPDATE workspaces SET last_seq = ? WHERE id = ?').run(last, workspaceId);
+    });
+  }
+
+  /** Forget docs (the server took them away): an app that connects later doesn't get them. */
+  dropDocs(workspaceId: string, docIds: readonly string[]): void {
+    if (docIds.length === 0) return;
+    this.transaction(() => {
+      const drop = this.db.prepare('DELETE FROM updates WHERE workspace_id = ? AND doc_id = ?');
+      for (const docId of docIds) drop.run(workspaceId, docId);
+    });
+  }
+
+  // --- The server this workspace syncs with (on "Sync now") -----------------------------------
+
+  upstream(workspaceId: string): UpstreamState {
+    const row = this.db
+      .prepare(
+        'SELECT upstream, upstream_cursor, pushed_seq, last_synced_at, scopes FROM workspaces WHERE id = ?',
+      )
+      .get(workspaceId) as
+      | {
+          upstream: string | null;
+          upstream_cursor: number;
+          pushed_seq: number;
+          last_synced_at: number | null;
+          scopes: string | null;
+        }
+      | undefined;
+    return {
+      server: row?.upstream ?? null,
+      cursor: row?.upstream_cursor ?? 0,
+      pushedSeq: row?.pushed_seq ?? 0,
+      lastSyncedAt: row?.last_synced_at ?? null,
+      scopes: row?.scopes ? (JSON.parse(row.scopes) as unknown[]) : null,
+    };
+  }
+
+  /** Sync with `server` (another server than before: start over there, from nothing sent). */
+  setUpstream(workspaceId: string, server: string): void {
+    const current = this.upstream(workspaceId);
+    if (current.server === server) return;
+    this.db
+      .prepare(
+        `UPDATE workspaces SET upstream = ?, upstream_cursor = 0, pushed_seq = 0,
+           last_synced_at = NULL, scopes = NULL WHERE id = ?`,
+      )
+      .run(server, workspaceId);
+    this.db.prepare('UPDATE files SET uploaded = 0 WHERE workspace_id = ?').run(workspaceId);
+  }
+
+  setUpstreamCursor(workspaceId: string, cursor: number): void {
+    this.db
+      .prepare('UPDATE workspaces SET upstream_cursor = ? WHERE id = ?')
+      .run(cursor, workspaceId);
+  }
+
+  /** Rows up to `seq` reached the server. */
+  setPushed(workspaceId: string, seq: number): void {
+    this.db
+      .prepare('UPDATE workspaces SET pushed_seq = max(pushed_seq, ?) WHERE id = ?')
+      .run(seq, workspaceId);
+  }
+
+  setSynced(workspaceId: string, at: number): void {
+    this.db.prepare('UPDATE workspaces SET last_synced_at = ? WHERE id = ?').run(at, workspaceId);
+  }
+
+  setScopes(workspaceId: string, scopes: unknown[]): void {
+    this.db
+      .prepare('UPDATE workspaces SET scopes = ? WHERE id = ?')
+      .run(JSON.stringify(scopes), workspaceId);
+  }
+
+  /** Rows made on this computer that the server doesn't have yet, oldest first. */
+  unsent(workspaceId: string, limit: number): LoggedRow[] {
+    const { pushedSeq } = this.upstream(workspaceId);
+    return (
+      this.db
+        .prepare(
+          `SELECT seq, doc_id, data, device_id FROM updates
+           WHERE workspace_id = ? AND seq > ? AND (device_id IS NULL OR device_id <> ?)
+           ORDER BY seq LIMIT ?`,
+        )
+        .all(workspaceId, pushedSeq, FROM_SERVER, limit) as {
+        seq: number;
+        doc_id: string;
+        data: Uint8Array;
+        device_id: string | null;
+      }[]
+    ).map((r) => ({ seq: r.seq, docId: r.doc_id, data: r.data, deviceId: r.device_id }));
+  }
+
+  unsentCount(workspaceId: string): number {
+    const { pushedSeq } = this.upstream(workspaceId);
+    const row = this.db
+      .prepare(
+        `SELECT count(*) AS n FROM updates
+         WHERE workspace_id = ? AND seq > ? AND (device_id IS NULL OR device_id <> ?)`,
+      )
+      .get(workspaceId, pushedSeq, FROM_SERVER) as { n: number };
+    return row.n;
+  }
+
+  /** The scope an app named for a new doc (the server needs it to place the doc). */
+  setDocScope(workspaceId: string, docId: string, scope: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO doc_scopes (workspace_id, doc_id, scope) VALUES (?, ?, ?)
+         ON CONFLICT (workspace_id, doc_id) DO NOTHING`,
+      )
+      .run(workspaceId, docId, scope);
+  }
+
+  docScope(workspaceId: string, docId: string): string | null {
+    const row = this.db
+      .prepare('SELECT scope FROM doc_scopes WHERE workspace_id = ? AND doc_id = ?')
+      .get(workspaceId, docId) as { scope: string } | undefined;
+    return row?.scope ?? null;
   }
 
   // --- Attachments (their bytes are files on disk) -----------------------------------------
@@ -207,13 +387,28 @@ export class HubStore implements LogStore {
     return row ?? null;
   }
 
-  addFile(workspaceId: string, file: HubFileInfo): void {
+  /** Attachments the server may not have yet. */
+  filesToUpload(workspaceId: string): HubFileInfo[] {
+    return this.db
+      .prepare(
+        'SELECT id, name, mime, size FROM files WHERE workspace_id = ? AND uploaded = 0 ORDER BY id',
+      )
+      .all(workspaceId) as unknown as HubFileInfo[];
+  }
+
+  markUploaded(workspaceId: string, id: string): void {
+    this.db
+      .prepare('UPDATE files SET uploaded = 1 WHERE workspace_id = ? AND id = ?')
+      .run(workspaceId, id);
+  }
+
+  addFile(workspaceId: string, file: HubFileInfo, uploaded = false): void {
     this.db
       .prepare(
-        `INSERT INTO files (workspace_id, id, name, mime, size) VALUES (?, ?, ?, ?, ?)
+        `INSERT INTO files (workspace_id, id, name, mime, size, uploaded) VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT (workspace_id, id) DO UPDATE SET name = excluded.name, mime = excluded.mime,
-           size = excluded.size`,
+           size = excluded.size, uploaded = excluded.uploaded`,
       )
-      .run(workspaceId, file.id, file.name, file.mime, file.size);
+      .run(workspaceId, file.id, file.name, file.mime, file.size, uploaded ? 1 : 0);
   }
 }

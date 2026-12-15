@@ -8,7 +8,12 @@ import {
 import { IPC } from '../shared/ipc';
 import type { Zoom } from './zoom';
 
-export function buildMenu(createWindow: () => BrowserWindow, zoom: Zoom, isDev: boolean): Menu {
+export function buildMenu(
+  createWindow: () => BrowserWindow,
+  zoom: Zoom,
+  isDev: boolean,
+  syncNow: () => void,
+): Menu {
   const send = (command: string) => (_item: unknown, window: BaseWindow | undefined) => {
     if (window instanceof BrowserWindow) window.webContents.send(IPC.command, command);
   };
@@ -32,6 +37,14 @@ export function buildMenu(createWindow: () => BrowserWindow, zoom: Zoom, isDev: 
           click: () => createWindow(),
         },
         { type: 'separator' },
+        // A workspace on a server: send and get changes now (like saving a file). The renderer
+        // handles Ctrl+S itself, so the menu only shows it.
+        {
+          label: 'Sync Now',
+          accelerator: 'CmdOrCtrl+S',
+          registerAccelerator: false,
+          click: () => syncNow(),
+        },
         { label: 'Sync…', click: send('sync-settings') },
         { type: 'separator' },
         {

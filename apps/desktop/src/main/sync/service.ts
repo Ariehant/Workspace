@@ -2,8 +2,10 @@
  * Sync with a server (Phase 4): the account, the chosen workspace, and a `SyncClient`
  * that replicates the local database's docs through `/api/sync/<workspace>`.
  *
- * A workspace that isn't on a server syncs the same way with the local hub (`hub.ts`), the
- * small process on 127.0.0.1 that the Workspace apps on this computer share.
+ * Every workspace syncs this way with the local hub (`hub.ts`), the small process on 127.0.0.1
+ * that the Workspace apps on this computer share. A workspace on a server reaches it through
+ * the hub, only when the person asks (Sync now, Ctrl+S); meanwhile a *signal* connection to the
+ * server keeps presence, the online check and notifications live.
  *
  * Local changes are queued in the database's outbox by the DocManager (in the same
  * transaction as the change), so nothing is lost if the app quits offline; the
@@ -23,7 +25,7 @@ import {
   type FileStore,
   type SqliteStore,
 } from '@workspace/storage-local';
-import { SyncClient, type PingResult, type SyncStatus } from '@workspace/sync';
+import { SyncClient, type ClientStore, type PingResult, type SyncStatus } from '@workspace/sync';
 import { safeStorage } from 'electron';
 import WebSocket from 'ws';
 import type {
@@ -36,7 +38,8 @@ import type {
   TeamRequest,
 } from '../../shared/ipc';
 import { ApiError, ServerApi, normalizeServerUrl, type Account } from './api';
-import { connectHub, hubEnabled, type HubLink } from './hub';
+import { hubRequest } from '@workspace/hub/client';
+import { connectHub, hubEnabled, syncAuto, type HubLink } from './hub';
 import { signInWithBrowser } from './oidc';
 
 const CONFIG = 'sync.config';
@@ -55,6 +58,25 @@ interface HubWorkspace {
   /** Its full state was queued for the hub (once; afterwards only changes go). */
   uploaded: boolean;
 }
+
+/** What the hub says about syncing with the server (`GET /hub/status/<workspace>`). */
+interface HubSyncStatus {
+  linked: boolean;
+  syncing: boolean;
+  pending: number;
+  /** The newest seq of the hub's log (this app has it all once its cursor is there). */
+  latest: number;
+  lastSyncedAt: number | null;
+  error: string | null;
+}
+
+/** A signal connection reads and writes no docs. */
+const NO_DOCS: ClientStore = {
+  cursor: () => 0,
+  pending: () => [],
+  acknowledge: () => {},
+  applyRemote: () => {},
+};
 
 /** Where the `SyncClient` connects: the server, or the local hub. */
 interface Target {
@@ -133,6 +155,15 @@ export class SyncService {
   private hubLink: HubLink | null = null;
   private hubStarting: Promise<void> | null = null;
   private hubTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Presence, the online check and notifications from the server (data goes by the hub). */
+  private signal: SyncClient | null = null;
+  private signalStatus: SyncStatus = { state: 'stopped' };
+  private hubStatus: HubSyncStatus | null = null;
+  private hubStatusTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Bumped per status request: an older answer arriving late is dropped. */
+  private hubStatusAsked = 0;
+  private syncing: Promise<Result> | null = null;
+  private syncError: string | null = null;
   private socket: WebSocket | null = null;
   private lastHeard = 0;
   private watchdog: ReturnType<typeof setInterval> | null = null;
@@ -249,10 +280,16 @@ export class SyncService {
     const { store } = this.deps;
     const config = this.config;
     const account = this.account;
-    const s = this.status;
+    const viaHub = !!config && hubEnabled();
+    // Through the hub: the server connection is the signal one; what waits is what isn't on
+    // the hub yet plus what the hub hasn't sent.
+    const s = viaHub ? this.signalStatus : this.status;
     const state: SyncInfo['state'] = !config ? 'off' : !this.token ? 'unauthorized' : s.state;
-    const pending = config ? store.outboxCount() : 0;
-    if (state === 'live' && pending === 0) this.lastSyncedAt = Date.now();
+    const pending = config
+      ? store.outboxCount() + (viaHub ? (this.hubStatus?.pending ?? 0) : 0)
+      : 0;
+    if (viaHub) this.lastSyncedAt = this.hubStatus?.lastSyncedAt ?? null;
+    else if (state === 'live' && pending === 0) this.lastSyncedAt = Date.now();
     return {
       mode: config && account ? 'on' : account ? 'account' : 'off',
       server: account?.server ?? null,
@@ -264,12 +301,19 @@ export class SyncService {
           ? s.reason
           : config && !this.token
             ? 'Sign in again to keep syncing.'
-            : null,
+            : this.syncError,
       retryAt: s.state === 'offline' ? s.retryAt : null,
       pending,
       files: config ? store.unsyncedFileCount() : 0,
       lastSyncedAt: this.lastSyncedAt,
       secureStorage: this.secureStorage(),
+      manual: viaHub && !syncAuto(),
+      // Online, not "Synced" while the hub is still syncing with the server, or this app
+      // hasn't yet got all the hub has (a large first sync arrives over a while). Offline
+      // says so instead.
+      syncing:
+        this.syncing !== null ||
+        (viaHub && state === 'live' && (!!this.hubStatus?.syncing || this.hubBehind())),
       scopes: config ? (store.getSetting<SyncScope[]>(SYNC_ACCESS) ?? null) : null,
     };
   }
@@ -289,14 +333,7 @@ export class SyncService {
 
   /** At startup: resume syncing if a workspace is set up. */
   start() {
-    if (this.config) {
-      this.deps.manager.setOutbox(true);
-      this.connect();
-    } else if (hubEnabled()) {
-      // Queue changes from now on: the hub may take a moment to start.
-      this.deps.manager.setOutbox(true);
-      void this.startHub();
-    }
+    if (this.config || hubEnabled()) this.connect();
     this.emit();
   }
 
@@ -304,6 +341,11 @@ export class SyncService {
     this.client?.stop();
     this.client = null;
     this.target = null;
+    this.signal?.stop();
+    this.signal = null;
+    this.signalStatus = { state: 'stopped' };
+    if (this.hubStatusTimer) clearTimeout(this.hubStatusTimer);
+    this.hubStatusTimer = null;
     if (this.hubTimer) clearTimeout(this.hubTimer);
     this.hubTimer = null;
     if (this.watchdog) clearInterval(this.watchdog);
@@ -315,9 +357,23 @@ export class SyncService {
 
   retryNow() {
     this.client?.retryNow();
+    this.signal?.retryNow();
   }
 
+  /**
+   * (Re)connect: through the hub (and a signal connection to the server, if the workspace is
+   * on one), or straight to the server with the hub off.
+   */
   private connect() {
+    if (this.config && !hubEnabled()) return this.connectServer();
+    this.stop();
+    // Queue changes from now on: the hub may take a moment to start.
+    this.deps.manager.setOutbox(true);
+    void this.startHub();
+    if (this.config) this.openSignal();
+  }
+
+  private connectServer() {
     const config = this.config;
     const account = this.account;
     const token = this.token;
@@ -341,18 +397,23 @@ export class SyncService {
    * Workspace apps on this computer see it there. The first time, all of it goes up.
    */
   private startHub(): Promise<void> {
-    if (!hubEnabled() || this.config) return Promise.resolve();
+    if (!hubEnabled()) return Promise.resolve();
     this.hubStarting ??= (async () => {
       try {
         const link = await connectHub();
-        if (this.config || this.target) return;
+        if (this.target) return;
         this.hubLink = link;
         const { store, manager } = this.deps;
-        let workspace = store.getSetting<HubWorkspace>(HUB_WORKSPACE) ?? {
-          workspaceId: randomUUID(),
-          deviceId: randomUUID(),
-          uploaded: false,
-        };
+        const config = this.config;
+        let workspace = store.getSetting<HubWorkspace>(HUB_WORKSPACE);
+        // A workspace on a server has the server's id on the hub too.
+        if (!workspace || (config && workspace.workspaceId !== config.workspaceId)) {
+          workspace = {
+            workspaceId: config?.workspaceId ?? randomUUID(),
+            deviceId: randomUUID(),
+            uploaded: false,
+          };
+        }
         if (!workspace.uploaded) {
           store.outboxClear();
           store.clearSyncedFiles();
@@ -397,6 +458,154 @@ export class SyncService {
       .finally(() => (this.hubStarting = null));
   }
 
+  /** Whether this app hasn't yet applied all the hub had when it last said. */
+  private hubBehind(): boolean {
+    const latest = this.hubStatus?.latest ?? 0;
+    return (this.deps.store.getSetting<number>(SYNC_CURSOR) ?? 0) < latest;
+  }
+
+  /** Give the hub the server and the token; the first time, sync at once (both sides meet). */
+  private async linkUpstream(): Promise<void> {
+    const config = this.config;
+    const account = this.account;
+    const token = this.token;
+    const link = this.hubLink;
+    if (!config || !account || !token || !link || this.target?.kind !== 'hub') return;
+    try {
+      this.hubStatus = await hubRequest<HubSyncStatus>(
+        link,
+        'POST',
+        `/hub/upstream/${config.workspaceId}`,
+        { server: account.server, token, deviceId: config.deviceId },
+      );
+      this.emit();
+      if (syncAuto()) this.refreshHubStatus(500);
+      else if (this.hubStatus.lastSyncedAt === null) void this.syncNow();
+    } catch (error) {
+      console.warn('hub: linking the server failed:', message(error));
+    }
+  }
+
+  /** Ask the hub how syncing with the server stands (soon, not on every keystroke). */
+  private refreshHubStatus(delay = 300) {
+    const config = this.config;
+    if (!config || this.target?.kind !== 'hub' || this.hubStatusTimer) return;
+    this.hubStatusTimer = setTimeout(() => {
+      this.hubStatusTimer = null;
+      const link = this.hubLink;
+      if (!link) return;
+      const asked = ++this.hubStatusAsked;
+      hubRequest<HubSyncStatus>(link, 'GET', `/hub/status/${config.workspaceId}`)
+        .then((status) => {
+          if (asked !== this.hubStatusAsked) return;
+          this.hubStatus = status;
+          this.emit();
+          // Auto mode: the hub syncs on its own; follow it until it has.
+          if (syncAuto() && (status.pending > 0 || status.syncing)) this.refreshHubStatus(500);
+        })
+        .catch(() => {});
+    }, delay);
+  }
+
+  /**
+   * Sync now: what this app hasn't given the hub yet goes first, then the hub syncs with the
+   * server (both ways, attachments included). One at a time.
+   */
+  syncNow(): Promise<Result> {
+    const config = this.config;
+    if (!config) return Promise.resolve({ error: 'This workspace isn’t on a server.' });
+    if (!hubEnabled()) {
+      this.retryNow();
+      return Promise.resolve({ ok: true });
+    }
+    this.syncing ??= (async (): Promise<Result> => {
+      this.emit();
+      try {
+        const link = this.hubLink;
+        if (!link || this.target?.kind !== 'hub') {
+          throw new Error('This computer’s hub isn’t running; try again in a moment.');
+        }
+        // This app's own changes and attachments reach the hub first.
+        this.client?.flush();
+        const start = Date.now();
+        while (this.deps.store.outboxCount() > 0 && Date.now() - start < 15_000) {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        await this.uploadFiles();
+        const response = await fetch(`${link.baseUrl}/hub/sync/${config.workspaceId}`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${link.token}` },
+          signal: AbortSignal.timeout(15 * 60_000),
+        });
+        const body = (await response.json().catch(() => ({}))) as HubSyncStatus & {
+          message?: string;
+        };
+        if (!response.ok) throw new Error(body.message ?? `The hub answered ${response.status}.`);
+        // Newer than any status asked for before.
+        this.hubStatusAsked++;
+        this.hubStatus = body;
+        this.syncError = null;
+        return { ok: true };
+      } catch (error) {
+        this.syncError = message(error);
+        return { error: this.syncError };
+      } finally {
+        this.syncing = null;
+        this.refreshHubStatus(0);
+        this.emit();
+      }
+    })();
+    return this.syncing;
+  }
+
+  /** Presence, the online check and notifications, live from the server (no docs). */
+  private openSignal() {
+    const config = this.config;
+    const account = this.account;
+    const token = this.token;
+    if (!config || !account || !token) return;
+    const api = new ServerApi(account.server, token);
+    const client = new SyncClient({
+      mode: 'signal',
+      store: NO_DOCS,
+      deviceId: config.deviceId,
+      connect: (handlers) => {
+        const ws = new WebSocket(api.syncUrl(config.workspaceId), {
+          headers: { authorization: `Bearer ${token}` },
+          handshakeTimeout: 15_000,
+        });
+        ws.binaryType = 'nodebuffer';
+        ws.on('open', () => handlers.onOpen());
+        ws.on('message', (data) => handlers.onMessage(data as Buffer));
+        ws.on('close', (code, reason) => handlers.onClose(code, reason.toString()));
+        ws.on('error', () => {});
+        return { send: (data) => ws.send(data), close: () => ws.close() };
+      },
+      onError: (error) => console.warn('sync (signal):', message(error)),
+      onAwareness: (docId, update) => this.presence.onAwareness?.(docId, update),
+      onPresenceRejoin: () => this.presence.onRejoin?.(),
+      onPinged: (ping) => this.presence.onPinged?.(ping),
+      onAcked: (nonce, userId, name) => this.presence.onAcked?.(nonce, userId, name),
+      onNotify: (payload) => {
+        const notification = parseNotification(payload);
+        if (notification) this.onNotification?.(notification);
+      },
+    });
+    for (const docId of this.presenceDocs) client.presence.watch(docId);
+    client.onStatus((status) => {
+      this.signalStatus = status;
+      if (status.state === 'live') void this.sendTimeZone();
+      this.emit();
+    });
+    this.signal = client;
+    client.start();
+  }
+
+  /** Where presence goes: the server's people (signal), or this computer's apps (hub). */
+  private presenceClient(): SyncClient | null {
+    return this.signal ?? this.client;
+  }
+
   /** The hub's workspace for this database, and the link (for the other apps and tests). */
   hubWorkspace(): { workspaceId: string; port: number } | null {
     const workspace = this.deps.store.getSetting<HubWorkspace>(HUB_WORKSPACE);
@@ -415,10 +624,16 @@ export class SyncService {
         pending: (limit) => local.pending(limit),
         acknowledge: (ids) => {
           local.acknowledge(ids);
-          // "Syncing N changes" counts down as the server stores them.
+          // "Syncing N changes" counts down as the server stores them (or the hub: what it
+          // hasn't sent to the server is counted there).
           this.emitSoon();
+          if (target.kind === 'hub') this.refreshHubStatus();
         },
-        applyRemote: (items, cursor) => local.applyRemote(items, cursor),
+        applyRemote: (items, cursor) => {
+          local.applyRemote(items, cursor);
+          // Through the hub: "Syncing…" until this app has what the hub has.
+          if (target.kind === 'hub' && this.hubStatus) this.emitSoon();
+        },
         // Access (Phase 5): refused changes, docs gained and lost, the scopes held.
         denied: (items) => local.denied(items),
         reset: (docId, state) => local.reset(docId, state),
@@ -483,12 +698,14 @@ export class SyncService {
         if (notification) this.onNotification?.(notification);
       },
     });
-    for (const docId of this.presenceDocs) client.presence.watch(docId);
+    if (!this.signal) for (const docId of this.presenceDocs) client.presence.watch(docId);
     client.onStatus((status) => {
       this.status = status;
       if (status.state === 'live') {
         void this.uploadFiles();
         if (target.kind === 'server') void this.sendTimeZone();
+        // A new hub (or a restarted one) needs the server and the token again.
+        else void this.linkUpstream();
       }
       this.emit();
     });
@@ -506,22 +723,23 @@ export class SyncService {
 
   watchPresence(docId: string): void {
     this.presenceDocs.add(docId);
-    this.client?.presence.watch(docId);
+    this.presenceClient()?.presence.watch(docId);
   }
 
   unwatchPresence(docId: string): void {
     this.presenceDocs.delete(docId);
-    this.client?.presence.unwatch(docId);
+    this.presenceClient()?.presence.unwatch(docId);
   }
 
   sendPresence(docId: string, update: Uint8Array): void {
-    this.client?.presence.awareness(docId, update);
+    this.presenceClient()?.presence.awareness(docId, update);
   }
 
   /** Ask who's there for a doc (not while disconnected from the server). */
   ping(docId: string, manual: boolean): PingResult {
-    if (!this.client || this.client.state.state !== 'live') return { error: 'offline' };
-    return this.client.presence.ping(docId, manual);
+    const client = this.presenceClient();
+    if (!client || client.state.state !== 'live') return { error: 'offline' };
+    return client.presence.ping(docId, manual);
   }
 
   // --- Setup flows (from Settings → Sync) ----------------------------------------------

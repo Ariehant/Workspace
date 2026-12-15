@@ -3,11 +3,11 @@ import { createServer, request as httpRequest } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { SyncClient, type ClientStore, type OutboxEntry } from '@workspace/sync';
+import type { SyncClient } from '@workspace/sync';
 import { afterEach, describe, expect, it } from 'vitest';
-import WebSocket from 'ws';
 import * as Y from 'yjs';
 import { ensureHub, findHub, hubRequest } from './client';
+import { device as hubDevice } from './test-device';
 import { HUB_API, hubFilePath, lockPath, type HubFile } from './paths';
 import { HubRunningError, startHub, type RunningHub } from './server';
 import { HubStore } from './store';
@@ -15,6 +15,11 @@ import { HubStore } from './store';
 const dirs: string[] = [];
 const hubs: RunningHub[] = [];
 const clients: SyncClient[] = [];
+const device = (h: RunningHub, workspaceId: string, deviceId: string) => {
+  const d = hubDevice(h, workspaceId, deviceId);
+  clients.push(d.client);
+  return d;
+};
 afterEach(async () => {
   for (const c of clients.splice(0)) c.stop();
   for (const h of hubs.splice(0)) await h.close();
@@ -51,62 +56,6 @@ const edit = (text: string) => {
   doc.getText('t').insert(0, text);
   return Y.encodeStateAsUpdate(doc);
 };
-
-/** A device (Yjs docs + outbox) syncing with the hub through a real socket. */
-function device(h: RunningHub, workspaceId: string, deviceId: string) {
-  const docs = new Map<string, Y.Doc>();
-  let outbox: OutboxEntry[] = [];
-  let cursor = 0;
-  let next = 1;
-  const REMOTE = Symbol('remote');
-  const doc = (id: string) => {
-    let d = docs.get(id);
-    if (!d) {
-      d = new Y.Doc();
-      d.on('update', (update: Uint8Array, origin: unknown) => {
-        if (origin === REMOTE) return;
-        outbox.push({ localId: next++, docId: id, update });
-        client.flush();
-      });
-      docs.set(id, d);
-    }
-    return d;
-  };
-  const store: ClientStore = {
-    cursor: () => cursor,
-    pending: (limit) => outbox.slice(0, limit),
-    acknowledge: (ids) => {
-      outbox = outbox.filter((e) => !ids.includes(e.localId));
-    },
-    applyRemote: (items, c) => {
-      for (const item of items) Y.applyUpdate(doc(item.docId), item.update, REMOTE);
-      cursor = c;
-    },
-  };
-  const client = new SyncClient({
-    store,
-    deviceId,
-    backoff: { minMs: 20, maxMs: 200 },
-    connect: (handlers) => {
-      const ws = new WebSocket(`ws://127.0.0.1:${h.port}/api/sync/${workspaceId}`, {
-        headers: { authorization: `Bearer ${h.token}` },
-      });
-      ws.binaryType = 'nodebuffer';
-      ws.on('open', () => handlers.onOpen());
-      ws.on('message', (data) => handlers.onMessage(data as Buffer));
-      ws.on('close', (code, reason) => handlers.onClose(code, reason.toString()));
-      ws.on('error', () => {});
-      return { send: (data) => ws.send(data), close: () => ws.close() };
-    },
-  });
-  clients.push(client);
-  return {
-    client,
-    doc,
-    text: (id: string) => doc(id).getText('t').toString(),
-    pending: () => outbox.length,
-  };
-}
 
 /** A raw request, with any Host header (fetch won't send a made-up one). */
 function raw(port: number, path: string, headers: Record<string, string>) {
@@ -159,6 +108,19 @@ describe('HubStore', () => {
       [2, 'b', null],
       [4, 'a', null],
     ]);
+
+    // The server's copy replaces a doc (it refused changes to it); a doc taken away goes.
+    store.replaceDoc('w', 'a', edit('server copy'));
+    expect((await store.since('w', 0, 10)).map((r) => [r.seq, r.docId, r.deviceId])).toEqual([
+      [2, 'b', null],
+      [5, 'a', 'server'],
+    ]);
+    const replaced = new Y.Doc();
+    Y.applyUpdate(replaced, (await store.docState('w', 'a'))!);
+    expect(replaced.getText('t').toString()).toBe('server copy');
+    store.dropDocs('w', ['b']);
+    expect((await store.since('w', 0, 10)).map((r) => r.docId)).toEqual(['a']);
+    expect(await store.latest('w')).toBe(5);
     store.close();
   });
 });

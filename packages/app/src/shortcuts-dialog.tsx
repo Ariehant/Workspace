@@ -10,6 +10,7 @@ export const SHORTCUTS: { section: string; keys: [keys: string, does: string][] 
       ['Ctrl+T / Ctrl+W', 'New tab / close tab'],
       ['Ctrl+Tab', 'Next tab'],
       ['Ctrl+Shift+N', 'New window (desktop)'],
+      ['Ctrl+S', 'Sync now (a workspace on a server)'],
       ['Alt+← / Alt+→, or Ctrl+[ / Ctrl+]', 'Back / forward'],
       ['Ctrl+Shift+U', 'Go to the parent page'],
       ['Ctrl+\\', 'Show or hide the sidebar'],
