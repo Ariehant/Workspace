@@ -15,6 +15,7 @@ import { Cache } from './cache';
 import { applyTheme, registerIpc } from './ipc';
 import { createLog } from './log';
 import { Notifier } from './notifier';
+import { connectHub, hubWorkspaces } from './hub';
 import { Scheduler } from './scheduler';
 import { seal, secureStorage, unseal } from './secrets';
 import { CalendarService } from './service';
@@ -180,6 +181,8 @@ function main() {
     unseal,
     secureStorage,
     // Google's sign-in page, in the system browser (in E2E, followed here: no browser).
+    connectHub,
+    hubWorkspaces,
     openBrowser: E2E
       ? async (url) => {
           await fetch(url);

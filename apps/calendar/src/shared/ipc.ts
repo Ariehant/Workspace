@@ -6,6 +6,8 @@ export const IPC = {
   events: 'events:range',
   syncNow: 'sync:now',
   connectCheck: 'connect:check',
+  connectLocalList: 'connect:local-list',
+  connectLocal: 'connect:local',
   connectAccount: 'connect:account',
   connectDatabases: 'connect:databases',
   connectSchema: 'connect:schema',

@@ -39,14 +39,25 @@ export class LocalSyncStore implements ClientStore {
     this.store.setSetting(SYNC_CURSOR, cursor);
   }
 
+  /** Docs whose refused changes are already in the history (`denied`, before `reset`). */
+  private readonly kept = new Set<string>();
+
   /** Before the server's copy replaces them: keep the refused changes in the history. */
   denied(items: { localId: number; docId: string }[]): void {
     for (const docId of new Set(items.map((i) => i.docId))) {
-      if (docId) this.manager.snapshot(docId, 'not-saved');
+      if (docId && !this.kept.has(docId)) {
+        this.manager.snapshot(docId, 'not-saved');
+        this.kept.add(docId);
+      }
     }
   }
 
+  /**
+   * The server's copy replaces this device's. (Through the local hub, the refusal happened
+   * between the hub and the server, so no `denied` came first: keep the changes here.)
+   */
   reset(docId: string, state: Uint8Array): void {
+    if (!this.kept.delete(docId)) this.manager.snapshot(docId, 'not-saved');
     this.manager.reset(docId, state);
   }
 
@@ -55,6 +66,7 @@ export class LocalSyncStore implements ClientStore {
   }
 
   revoke(docIds: string[], scopes: string[]): void {
+    for (const docId of docIds) this.kept.delete(docId);
     // Stop claiming the scopes first: a crash midway gets the rest revoked again.
     if (scopes.length > 0) {
       this.store.setSetting(

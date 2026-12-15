@@ -4,7 +4,15 @@ import type { SyncStatus } from '@workspace/sync';
 import { CloudOff, Loader2 } from 'lucide-react';
 import { StrictMode, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ApiError, api, me, type InviteInfo, type Me, type RemoteWorkspace } from './api';
+import {
+  ApiError,
+  api,
+  me,
+  nextAfterSignIn,
+  type InviteInfo,
+  type Me,
+  type RemoteWorkspace,
+} from './api';
 import { OfflineStore } from './offline';
 import { createWebPlatform } from './platform';
 import {
@@ -110,6 +118,12 @@ type State =
 async function resolveState(): Promise<State> {
   try {
     const user = await me();
+    // An app sent the person to sign in (connecting an AI agent): back to it.
+    const next = nextAfterSignIn();
+    if (user && next) {
+      location.replace(next);
+      return { screen: 'loading' };
+    }
     const linkToken = shareLinkFromPath();
     if (linkToken) {
       const found = await api<ShareLinkInfo>(

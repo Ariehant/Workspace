@@ -95,6 +95,9 @@ jobs:
           "$RUNNER_TEMP/radicale/bin/pip" install --quiet radicale==3.9.2
           echo "$RUNNER_TEMP/radicale/bin" >> "$GITHUB_PATH"
       - run: pnpm --filter @workspace/calendar build
+      # local-workspace.spec.ts runs the Workspace desktop next to the calendar (both on the
+      # local hub).
+      - run: pnpm --filter @workspace/desktop build
       # The tests start a real Workspace server (built from apps/server, on a throwaway
       # Postgres from the runner's PostgreSQL).
       - run: xvfb-run -a pnpm --filter @workspace/calendar test:e2e

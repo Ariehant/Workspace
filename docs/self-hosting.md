@@ -154,6 +154,10 @@ The desktop apps and the server speak one sync protocol version. When it changes
 adds _signal_ connections: presence, the online check and notifications, without pages), update
 the server and the apps together; an app on another version is told to update and doesn't sync.
 
+Desktops sync pages with the server when their person asks (**Sync now**), through the local hub
+on their computer; between syncs each keeps one signal connection open, for presence and
+notifications. So the server sees a burst of updates per sync rather than a steady stream.
+
 ## Running under systemd
 
 [`workspace.service`](../infra/workspace.service) starts the stack at boot, from
@@ -174,3 +178,6 @@ sudo systemctl enable --now workspace
 - **On a desktop:** open **Sync** in the sidebar and enter `https://<DOMAIN>` (see the
   [desktop guide](desktop.md#sync)).
 - **Integrations:** see the [API guide](api.md).
+- **AI apps** (ChatGPT, Claude, Gemini, Grok and others): they connect at `https://<DOMAIN>/mcp`
+  and sign in like you do; see [AI agents](agents.md). Cloud apps need the server on https at a
+  public address.

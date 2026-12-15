@@ -38,6 +38,10 @@ const secret = { type: 'string', minLength: 1, maxLength: 200 } as const;
 const MAX_AVATAR_LENGTH = 64 * 1024;
 const AVATAR = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
 
+/** After an SSO sign-in in the browser, where to go (an app's authorization page). */
+const NEXT_COOKIE = 'ws_next';
+const safeNext = (next: string) => next.startsWith('/oauth/authorize?') && !next.includes('\\');
+
 /** base64url(sha256(verifier)): PKCE's S256, between the desktop app and us. */
 const s256 = (verifier: string) => createHash('sha256').update(verifier).digest('base64url');
 
@@ -129,6 +133,8 @@ export function authRoutes(app: FastifyInstance, ctx: ServerContext) {
     providers: ctx.oidc.list(),
     unsplash: ctx.config.unsplash !== null,
     source: ctx.config.sourceUrl,
+    // Where AI apps connect (MCP, with OAuth sign-in).
+    mcpUrl: `${ctx.config.publicUrl}/mcp`,
   }));
 
   app.post<{
@@ -338,6 +344,7 @@ export function authRoutes(app: FastifyInstance, ctx: ServerContext) {
       challenge?: string;
       device?: string;
       invite?: string;
+      next?: string;
     };
   }>(
     '/api/auth/oidc/:provider/start',
@@ -352,6 +359,7 @@ export function authRoutes(app: FastifyInstance, ctx: ServerContext) {
             challenge: { type: 'string', pattern: '^[A-Za-z0-9_-]{43}$' },
             device: deviceName,
             invite: secret,
+            next: { type: 'string', maxLength: 4000 },
           },
         },
       },
@@ -389,6 +397,15 @@ export function authRoutes(app: FastifyInstance, ctx: ServerContext) {
         },
         OIDC_STATE_TTL_MS,
       );
+      // Where the browser goes once signed in: an app's authorization page (an AI agent
+      // connecting), kept for the round trip through the provider.
+      const next = request.query.next;
+      if (kind === 'web' && next && safeNext(next)) {
+        reply.setCookie(NEXT_COOKIE, next, {
+          ...cookieOptions(ctx, OIDC_STATE_TTL_MS),
+          sameSite: 'lax',
+        });
+      }
       return reply.redirect(start.url);
     },
   );
@@ -478,7 +495,9 @@ export function authRoutes(app: FastifyInstance, ctx: ServerContext) {
         return reply.redirect(loopback({ code }));
       }
       await startSession(ctx, reply, user, 'web', pending.deviceName);
-      return reply.redirect('/');
+      const next = request.cookies[NEXT_COOKIE];
+      if (next) reply.clearCookie(NEXT_COOKIE, { path: '/' });
+      return reply.redirect(next && safeNext(next) ? next : '/');
     },
   );
 

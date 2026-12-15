@@ -14,9 +14,9 @@ import { ApiError, parseId } from '@workspace/api-model';
 import { MEMBERS_DOC_ID, WORKSPACE_DOC_ID, listPages, userNames } from '@workspace/core';
 import { parseMarkdown } from '@workspace/editor';
 import { blocksMarkdown, readContent, walk, type ContentNode } from '@workspace/exporters';
-import type { FastifyInstance } from 'fastify';
+import type { ApiRouter } from './router';
 import { appendBlocks, contentDocOf, replaceContent } from './content';
-import { viewOf } from './plugin';
+import { viewOf } from './router';
 import type { ApiView, Located } from './view';
 
 /** Markdown accepted in one request (the API's body limit is 500 KB). */
@@ -75,7 +75,7 @@ const json = (page: Located, markdown: string) => ({
   markdown,
 });
 
-export function markdownRoutes(app: FastifyInstance) {
+export function markdownRoutes(app: ApiRouter) {
   app.get<{ Params: { id: string } }>('/pages/:id/markdown', async (request) => {
     const api = viewOf(request);
     api.need('readContent');

@@ -87,9 +87,11 @@ import { duplicatePage } from './page-actions';
 import { SyncDialog, useSyncInfo } from './sync-settings';
 import {
   Bell,
+  Bot,
   Info,
   Keyboard,
   Languages,
+  Laptop,
   LayoutGrid,
   Palette,
   RefreshCw,
@@ -100,6 +102,8 @@ import {
   Users,
 } from 'lucide-react';
 import { EmailSetting, MembersDialog, ProfileDialog } from './members-dialog';
+import { AiAppsPanel } from './ai-apps-settings';
+import { LocalAgentsPanel } from './local-agents-settings';
 import { useTeam } from './team';
 import { InboxButton, useInbox } from './inbox';
 import { requestThread } from './comments';
@@ -706,6 +710,8 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
       else if (key === 'w') run('close-tab');
       else if (key === '\\') run('toggle-sidebar');
       else if (key === 'k' || key === 'p') run('quick-find');
+      // Sync now (a workspace that syncs with its server by hand).
+      else if (key === 's' && platform.sync?.syncNow) void platform.sync.syncNow();
       else return;
       event.preventDefault();
     };
@@ -850,6 +856,26 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
             label: 'Connections',
             icon: <Plug size={15} />,
             content: <ConnectionsPanel google={platform.google} />,
+          },
+        ]
+      : []),
+    ...(platform.localAgents
+      ? [
+          {
+            id: 'localAgents' as const,
+            label: 'AI apps on this computer',
+            icon: <Laptop size={15} />,
+            content: <LocalAgentsPanel agents={platform.localAgents} />,
+          },
+        ]
+      : []),
+    ...(team
+      ? [
+          {
+            id: 'aiApps' as const,
+            label: 'AI apps',
+            icon: <Bot size={15} />,
+            content: <AiAppsPanel team={team} />,
           },
         ]
       : []),
@@ -1058,6 +1084,7 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
               onCollapse={() => setSidebarOpen(false)}
               sync={syncInfo}
               onSync={() => setSettings('sync')}
+              onSyncNow={platform.sync?.syncNow ? () => void platform.sync!.syncNow!() : undefined}
               can={{
                 export: can(platform, 'export'),
                 import: can(platform, 'import'),

@@ -15,6 +15,7 @@ import {
   type ExportStatus,
   type ImportStatus,
   type FileRef,
+  type LocalAgentsInfo,
   type LinkPreview,
   type Result,
   type SyncEnable,
@@ -215,8 +216,14 @@ const api = {
     enable: (request: SyncEnable): Promise<Result> => ipcRenderer.invoke(IPC.syncEnable, request),
     disable: (): Promise<Result> => ipcRenderer.invoke(IPC.syncDisable),
     retry: (): void => ipcRenderer.send(IPC.syncRetry),
+    syncNow: (): Promise<Result> => ipcRenderer.invoke(IPC.syncNow),
     team: (request: TeamRequest): Promise<Result<unknown>> =>
       ipcRenderer.invoke(IPC.syncTeam, request),
+  },
+  agents: {
+    status: (): Promise<LocalAgentsInfo | null> => ipcRenderer.invoke(IPC.agentsStatus),
+    setEnabled: (enabled: boolean): Promise<LocalAgentsInfo | null> =>
+      ipcRenderer.invoke(IPC.agentsSet, enabled),
   },
   automations: {
     runs: (databaseId: string, automationId: string): Promise<unknown[]> =>

@@ -93,6 +93,9 @@ export const IPC = {
   syncEnable: 'sync:enable',
   syncDisable: 'sync:disable',
   syncRetry: 'sync:retry',
+  syncNow: 'sync:now',
+  agentsStatus: 'agents:status',
+  agentsSet: 'agents:set',
   /** Members, invites, groups and the profile, on the synced workspace's server. */
   syncTeam: 'sync:team',
   /** Automations this device runs (a workspace that isn't synced): an automation's runs. */
@@ -138,6 +141,13 @@ export interface SyncInfo {
   /** Attachments waiting to upload. */
   files: number;
   lastSyncedAt: number | null;
+  /**
+   * Changes reach the server only on Sync now (through the local hub); `pending` counts what
+   * hasn't. Absent: as soon as they're made.
+   */
+  manual?: boolean;
+  /** A Sync now is running. */
+  syncing?: boolean;
   /** The session token is encrypted with the system keyring. */
   secureStorage: boolean;
   /** The scopes the person can read (`null` until the server has said, or not syncing). */
@@ -254,3 +264,12 @@ export type ImportStatus =
   | { state: 'done'; report: ImportReportInfo }
   | { state: 'cancelled' }
   | { state: 'failed'; error: string };
+
+/** AI apps on this computer (Settings): the hub's switch, and how they start the bridge. */
+export interface LocalAgentsInfo {
+  enabled: boolean;
+  workspaceId: string;
+  command: string;
+  script: string;
+  env: Record<string, string>;
+}

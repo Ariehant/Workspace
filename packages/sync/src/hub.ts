@@ -221,12 +221,25 @@ export class SyncHub {
    * stored as from the device `SERVER_DEVICE`, so they aren't mistaken for compacted
    * rows (which have no device).
    */
-  async appendFromServer(
+  appendFromServer(
     workspaceId: string,
     updates: { docId: string; data: Uint8Array }[],
     userId: string | null = null,
   ): Promise<number[]> {
-    const rows = updates.map((u) => ({ ...u, deviceId: SERVER_DEVICE, userId }));
+    return this.appendAs(workspaceId, updates, SERVER_DEVICE, userId);
+  }
+
+  /**
+   * Append updates made by this host on behalf of `deviceId` (the local hub's API, writing
+   * for an app on the computer) and send them to every connection, in order with the rest.
+   */
+  async appendAs(
+    workspaceId: string,
+    updates: { docId: string; data: Uint8Array }[],
+    deviceId: string,
+    userId: string | null = null,
+  ): Promise<number[]> {
+    const rows = updates.map((u) => ({ ...u, deviceId, userId }));
     const workspace = this.workspaces.get(workspaceId);
     if (workspace) return this.append(workspace, rows);
     // Nobody is connected: store them; whoever connects next catches up from the log.
@@ -448,6 +461,23 @@ export class SyncConnection {
   /** The signed-in user (null for connections without one, in tests). */
   get userId(): string | null {
     return this.access.userId ?? null;
+  }
+
+  /**
+   * The doc's copy in the log was replaced (a hub's server refused changes to it): the
+   * client throws its own away for the log's. Handled in order with the client's messages.
+   */
+  resetDoc(docId: string): void {
+    this.queue = this.queue
+      .then(async () => {
+        if (this.closed || !this.mode || !this.canRead(docId)) return;
+        if (this.mode === 'partial' && !this.openDocs.has(docId)) return;
+        const state = await this.hub.store.docState(this.workspace.id, docId);
+        if (this.closed) return;
+        this.wiped.add(docId);
+        this.send({ type: 'state', docId, update: state ?? EMPTY_DOC_UPDATE });
+      })
+      .catch((error) => this.fail(error));
   }
 
   /** @internal A notification for this connection's user. */

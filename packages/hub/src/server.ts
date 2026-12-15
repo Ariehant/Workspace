@@ -6,6 +6,8 @@
  * - `WS  /api/sync/<workspace>`: sync (the desktop holds every doc, as with a server).
  * - `HEAD/GET/PUT /api/workspaces/<workspace>/files/<id>`: attachments.
  * - `GET /hub/info`, `POST /hub/workspaces`, `POST /hub/shutdown`.
+ * - `POST /hub/upstream/<workspace>` (the server and token, from the app), `POST /hub/sync/<id>`
+ *   (Sync now) and `GET /hub/status/<id>`: see `upstream.ts`.
  *
  * Every request needs the token from `hub.json` (readable by this user only), and a `Host`
  * of 127.0.0.1 or localhost at the hub's port (a web page can't reach it by a rebound name).
@@ -28,10 +30,20 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { CloseCode, MAX_CLIENT_MESSAGE_BYTES, PROTOCOL_VERSION, SyncHub } from '@workspace/sync';
+import {
+  CloseCode,
+  MAX_CLIENT_MESSAGE_BYTES,
+  PROTOCOL_VERSION,
+  SyncHub,
+  type AccessScope,
+  type DocPolicy,
+  type SyncConnection,
+} from '@workspace/sync';
 import { WebSocketServer, type WebSocket } from 'ws';
+import { AGENTS_SETTING, API_PATH, MCP_PATH, localApi } from './api';
 import { HUB_API, HUB_PORT, dbPath, filesDir, hubFilePath, lockPath, type HubFile } from './paths';
 import { HubStore } from './store';
+import { Upstream, UpstreamError, type AccessNews } from './upstream';
 
 export interface HubOptions {
   dir: string;
@@ -53,6 +65,7 @@ export interface RunningHub {
   sync: SyncHub;
   /** Open sync sockets. */
   connections(): number;
+  upstream: Upstream;
   close(): Promise<void>;
 }
 
@@ -69,6 +82,7 @@ const PING_MS = 30_000;
 /** Attachments up to this size. */
 const MAX_FILE_BYTES = 1024 * 1024 * 1024;
 const SYNC_PATH = /^\/api\/sync\/([A-Za-z0-9_-]{1,128})$/;
+const HUB_WORKSPACE_PATH = /^\/hub\/(upstream|sync|status)\/([A-Za-z0-9_-]{1,128})$/;
 const FILE_PATH = /^\/api\/workspaces\/([A-Za-z0-9_-]{1,128})\/files\/([A-Za-z0-9_.-]{1,128})$/;
 /** The person on this computer, as the hub's presence names them. */
 const LOCAL_USER = 'local';
@@ -130,7 +144,42 @@ export async function startHub(options: HubOptions): Promise<RunningHub> {
   }
   const token = randomBytes(32).toString('base64url');
   const tokenBytes = Buffer.from(`Bearer ${token}`);
-  const sync = new SyncHub(store, { onError: (error) => log(`sync error: ${String(error)}`) });
+  const sync = new SyncHub(store, {
+    onError: (error) => log(`sync error: ${String(error)}`),
+    onAppend: (workspaceId) => upstream.appended(workspaceId),
+  });
+  /** The apps' connections, per workspace (to pass the server's access changes on). */
+  const local = new Map<string, Set<SyncConnection>>();
+  /**
+   * Every doc, for the person here; the scope an app names for a new doc is kept (the server
+   * needs it to place the doc on the next sync).
+   */
+  const policyFor = (workspaceId: string): DocPolicy => ({
+    canRead: () => true,
+    canWrite: (docId, scope) => {
+      if (scope) store.setDocScope(workspaceId, docId, scope);
+      return true;
+    },
+  });
+  const scopesOf = (workspaceId: string) =>
+    (store.upstream(workspaceId).scopes as AccessScope[] | null) ?? undefined;
+  const passOn = (workspaceId: string, news: AccessNews) => {
+    for (const connection of local.get(workspaceId) ?? []) {
+      if (news.reset) {
+        for (const docId of news.reset) connection.resetDoc(docId);
+        continue;
+      }
+      connection.reauthorize({
+        policy: policyFor(workspaceId),
+        scopes: news.scopes ?? scopesOf(workspaceId) ?? [],
+        gained: [],
+        lost: news.lost ?? [],
+        lostScopes: news.lostScopes ?? [],
+      });
+    }
+  };
+  const upstream: Upstream = new Upstream(store, sync, filesDir(dir), passOn, log);
+  const api = localApi(store, sync, () => `http://127.0.0.1:${port}`, version);
   const sockets = new Set<WebSocket>();
   let requests = 0;
   let lastUsed = Date.now();
@@ -191,15 +240,71 @@ export async function startHub(options: HubOptions): Promise<RunningHub> {
       store.ensureWorkspace(id, name);
       return json(res, known ? 200 : 201, { id, latest: store.latestSync(id) });
     }
+    const scoped = HUB_WORKSPACE_PATH.exec(url.pathname);
+    if (scoped) {
+      const [, action, workspaceId] = scoped as unknown as [string, string, string];
+      if (action === 'status' && method === 'GET') {
+        return json(res, 200, upstream.status(workspaceId));
+      }
+      if (action === 'upstream' && method === 'POST') {
+        const body = await readJson(request);
+        const { server: address, token: secret, deviceId } = body;
+        if (
+          typeof address !== 'string' ||
+          !/^https?:\/\/\S+$/.test(address) ||
+          typeof secret !== 'string' ||
+          typeof deviceId !== 'string'
+        ) {
+          return fail(res, 400, 'invalid', 'Give the server, token and device id');
+        }
+        upstream.link(workspaceId, {
+          server: address.replace(/\/+$/, ''),
+          token: secret,
+          deviceId,
+        });
+        return json(res, 200, upstream.status(workspaceId));
+      }
+      if (action === 'sync' && method === 'POST') {
+        try {
+          const summary = await upstream.syncNow(workspaceId);
+          return json(res, 200, { ...summary, ...upstream.status(workspaceId) });
+        } catch (error) {
+          const code = error instanceof UpstreamError ? error.code : 'failed';
+          const status = code === 'not_linked' ? 409 : code === 'unauthorized' ? 401 : 502;
+          return fail(res, status, code, error instanceof Error ? error.message : String(error));
+        }
+      }
+    }
     if (method === 'POST' && url.pathname === '/hub/shutdown') {
       json(res, 200, { ok: true });
       setImmediate(() => void close());
       return;
     }
+    // AI apps on this computer (through the stdio bridge), and their switch.
+    const agent = MCP_PATH.exec(url.pathname);
+    if (agent) return api.mcp(request, res, agent[1]!);
+    if (url.pathname === '/hub/agents') {
+      if (method === 'POST') {
+        const body = await readJson(request);
+        store.setSetting(AGENTS_SETTING, body.enabled === true);
+      }
+      return json(res, 200, { enabled: store.setting(AGENTS_SETTING, false) });
+    }
+    const v1 = API_PATH.exec(url.pathname);
+    if (v1) {
+      const [, workspaceId, path] = v1 as unknown as [string, string, string];
+      return api.handle(request, res, workspaceId, `${path}${url.search}`);
+    }
     const file = FILE_PATH.exec(url.pathname);
     if (file) {
       const [, workspaceId, id] = file as unknown as [string, string, string];
-      const known = store.file(workspaceId, id);
+      let known = store.file(workspaceId, id);
+      // Made on another computer: the server has it (if this workspace syncs with one).
+      if (!known && method === 'GET') {
+        if (await upstream.fetchFile(workspaceId, id).catch(() => false)) {
+          known = store.file(workspaceId, id);
+        }
+      }
       if (method === 'HEAD' || method === 'GET') {
         if (!known) return fail(res, 404, 'not_found', 'No such file');
         const path = filePath(workspaceId, id);
@@ -246,6 +351,7 @@ export async function startHub(options: HubOptions): Promise<RunningHub> {
         }
         renameSync(partial, target);
         store.addFile(workspaceId, { id, name: name.slice(0, 500), mime, size });
+        upstream.fileAdded(workspaceId);
         return json(res, 201, { ok: true });
       }
     }
@@ -291,9 +397,18 @@ export async function startHub(options: HubOptions): Promise<RunningHub> {
           buffered: () => ws.bufferedAmount,
           close: (code, reason) => ws.close(code, reason),
         },
-        // One person, every doc: no policy, and no scopes (an app keeps its own sections).
-        { userId: LOCAL_USER, userName: 'This computer' },
+        // One person, every doc; the server's scopes once the workspace has synced with one
+        // (a local workspace has none: the app keeps its own sections).
+        {
+          userId: LOCAL_USER,
+          userName: 'This computer',
+          policy: policyFor(workspaceId),
+          scopes: scopesOf(workspaceId),
+        },
       );
+      let connections = local.get(workspaceId);
+      if (!connections) local.set(workspaceId, (connections = new Set()));
+      connections.add(connection);
       ws.on('message', (data, binary) => {
         lastUsed = Date.now();
         if (!binary) connection.close(CloseCode.protocol, 'Binary messages only');
@@ -310,6 +425,7 @@ export async function startHub(options: HubOptions): Promise<RunningHub> {
         sockets.delete(ws);
         lastUsed = Date.now();
         connection.onSocketClosed();
+        local.get(workspaceId)?.delete(connection);
       });
       ws.on('error', () => {});
     });
@@ -355,6 +471,7 @@ export async function startHub(options: HubOptions): Promise<RunningHub> {
   function close(): Promise<void> {
     closing ??= (async () => {
       clearInterval(idle);
+      upstream.close();
       sync.closeAll(CloseCode.goingAway, 'Hub shutting down');
       for (const ws of sockets) ws.terminate();
       wss.close();
@@ -380,5 +497,5 @@ export async function startHub(options: HubOptions): Promise<RunningHub> {
     return closing;
   }
 
-  return { port, token, store, sync, connections: () => sockets.size, close };
+  return { port, token, store, sync, upstream, connections: () => sockets.size, close };
 }

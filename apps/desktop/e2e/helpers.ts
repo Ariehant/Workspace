@@ -145,6 +145,9 @@ export async function launchApp(
       // Each test's own local hub, gone soon after its app quits.
       WORKSPACE_HUB_DIR: join(dataDir, 'hub'),
       WORKSPACE_HUB_IDLE_MS: '3000',
+      // The collaboration tests expect a server's changes live: the hub syncs as changes are
+      // made. `sync-now.spec.ts` turns it off (Sync now by hand, the default).
+      WORKSPACE_SYNC_AUTO: '1',
       ...env,
     },
   });
