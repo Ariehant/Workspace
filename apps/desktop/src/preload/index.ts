@@ -15,6 +15,7 @@ import {
   type ExportStatus,
   type ImportStatus,
   type FileRef,
+  type LocalAgentChange,
   type LocalAgentsInfo,
   type LinkPreview,
   type Result,
@@ -224,6 +225,8 @@ const api = {
     status: (): Promise<LocalAgentsInfo | null> => ipcRenderer.invoke(IPC.agentsStatus),
     setEnabled: (enabled: boolean): Promise<LocalAgentsInfo | null> =>
       ipcRenderer.invoke(IPC.agentsSet, enabled),
+    change: (change: LocalAgentChange): Promise<LocalAgentsInfo | null> =>
+      ipcRenderer.invoke(IPC.agentsChange, change),
   },
   automations: {
     runs: (databaseId: string, automationId: string): Promise<unknown[]> =>
