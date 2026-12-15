@@ -1,6 +1,15 @@
-/** The sync server's HTTP API, as the desktop uses it. */
+/**
+ * The sync server's HTTP API, as the desktop uses it. Only over HTTPS, or plain HTTP to this
+ * computer (`@workspace/hub`'s `secure-url.ts`): checked when the address is entered and again
+ * before each request, which never follows a redirect elsewhere with the token.
+ */
 import { createReadStream } from 'node:fs';
 import { Readable } from 'node:stream';
+import {
+  InsecureUrlError,
+  credentialUrlProblem,
+  fetchWithCredentials,
+} from '@workspace/hub/client';
 
 export interface ServerInfo {
   signup: 'open' | 'invite' | 'disabled';
@@ -33,16 +42,30 @@ export class ApiError extends Error {
 
 const TIMEOUT_MS = 15_000;
 
-/** `https://host/` → `https://host`; throws on anything but http(s). */
+/**
+ * `https://host/` → `https://host`; throws on anything but https, or http to this computer
+ * (127.0.0.0/8, ::1, localhost).
+ */
 export function normalizeServerUrl(input: string): string {
   let raw = input.trim();
   if (!/^[a-z]+:\/\//i.test(raw)) raw = `https://${raw}`;
-  const url = new URL(raw);
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    url = new URL('invalid:');
+  }
   if (url.protocol !== 'https:' && url.protocol !== 'http:') {
     throw new ApiError(0, 'invalid', 'Enter the server’s address, like https://notes.example.com');
   }
+  const insecure = credentialUrlProblem(url);
+  if (insecure) throw new ApiError(0, 'insecure', insecure);
   return `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
 }
+
+/** A refusal to send the token (an unsafe address or redirect) as an `ApiError`. */
+const refused = (error: unknown) =>
+  error instanceof InsecureUrlError ? new ApiError(0, 'insecure', error.message) : error;
 
 export class ServerApi {
   constructor(
@@ -75,7 +98,7 @@ export class ServerApi {
     if (body !== undefined) headers['content-type'] = 'application/json';
     let response: Response;
     try {
-      response = await fetch(`${this.baseUrl}${path}`, {
+      response = await fetchWithCredentials(fetch, `${this.baseUrl}${path}`, {
         method,
         ...init,
         headers,
@@ -83,6 +106,7 @@ export class ServerApi {
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
     } catch (error) {
+      if (error instanceof InsecureUrlError) throw refused(error);
       const reason = error instanceof Error ? error.message : String(error);
       throw new ApiError(0, 'unreachable', `Can’t reach the server (${reason}).`);
     }
@@ -169,10 +193,12 @@ export class ServerApi {
 
   /** Whether the server has the file. */
   async hasFile(workspaceId: string, fileId: string): Promise<boolean> {
-    const response = await fetch(this.fileUrl(workspaceId, fileId), {
+    const response = await fetchWithCredentials(fetch, this.fileUrl(workspaceId, fileId), {
       method: 'HEAD',
       headers: { authorization: `Bearer ${this.token}` },
       signal: AbortSignal.timeout(TIMEOUT_MS),
+    }).catch((error: unknown) => {
+      throw refused(error);
     });
     if (response.status === 404) return false;
     if (!response.ok) throw new ApiError(response.status, 'error', `HEAD ${response.status}`);
@@ -185,7 +211,7 @@ export class ServerApi {
     file: { id: string; name: string; mime: string },
     path: string,
   ): Promise<void> {
-    const response = await fetch(this.fileUrl(workspaceId, file.id), {
+    const response = await fetchWithCredentials(fetch, this.fileUrl(workspaceId, file.id), {
       method: 'PUT',
       headers: {
         authorization: `Bearer ${this.token}`,
@@ -196,7 +222,9 @@ export class ServerApi {
       body: Readable.toWeb(createReadStream(path)) as ReadableStream,
       // Node's fetch needs this to send a stream.
       duplex: 'half',
-    } as RequestInit & { duplex: 'half' });
+    } as RequestInit & { duplex: 'half' }).catch((error: unknown) => {
+      throw refused(error);
+    });
     if (!response.ok) {
       const data = (await response.json().catch(() => null)) as {
         error?: string;
@@ -215,9 +243,11 @@ export class ServerApi {
     workspaceId: string,
     fileId: string,
   ): Promise<{ bytes: Uint8Array; name: string; mime: string } | null> {
-    const response = await fetch(this.fileUrl(workspaceId, fileId), {
+    const response = await fetchWithCredentials(fetch, this.fileUrl(workspaceId, fileId), {
       headers: { authorization: `Bearer ${this.token}` },
       signal: AbortSignal.timeout(5 * 60_000),
+    }).catch((error: unknown) => {
+      throw refused(error);
     });
     if (response.status === 404) return null;
     if (!response.ok) throw new ApiError(response.status, 'error', `GET ${response.status}`);

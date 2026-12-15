@@ -1,37 +1,31 @@
 /**
- * Tokens, sealed with Electron's `safeStorage` (the system keyring: GNOME Keyring or KWallet
- * on Linux, DPAPI on Windows). If the system has no usable keyring, the token is kept as is
- * and the app says so in Settings (the same rule as the Workspace desktop app's Google
- * connection).
+ * Tokens and passwords, sealed with Electron's `safeStorage` (the system keyring: GNOME Keyring
+ * or KWallet on Linux, the Keychain on macOS, DPAPI on Windows). With no secure keyring they're
+ * kept in memory for this run only, and the app says so: never saved in plain text (the same
+ * rule as the Workspace desktop app's). See `keyring.ts`.
  */
 import { safeStorage } from 'electron';
+import type { Cache } from './cache';
+import { createSecrets, secretPolicy } from './keyring';
 
-interface Sealed {
-  enc: 'os' | 'plain';
-  value: string;
-}
+/** The end-to-end tests run without a keyring and restart with accounts (`keyring.ts`). */
+const testing = () => !!process.env.CALENDAR_E2E && process.env.CALENDAR_E2E_PLAIN_KEYRING === '1';
 
-/** Whether tokens are encrypted by the system's keyring. */
-export function secureStorage(): boolean {
-  if (!safeStorage.isEncryptionAvailable()) return false;
-  const backend = process.platform === 'linux' ? safeStorage.getSelectedStorageBackend() : 'os';
-  return backend !== 'basic_text' && backend !== 'unknown';
-}
+const secrets = createSecrets(safeStorage, () =>
+  secretPolicy(safeStorage, process.platform, testing()),
+);
 
-export function seal(token: string): string {
-  const sealed: Sealed = secureStorage()
-    ? { enc: 'os', value: safeStorage.encryptString(token).toString('base64') }
-    : { enc: 'plain', value: token };
-  return JSON.stringify(sealed);
-}
+/** Whether tokens are saved, encrypted by the system's keyring (else: for this run). */
+export const secureStorage = secrets.secureStorage;
+export const seal = secrets.seal;
+/** The token, or null if it can't be read (a keyring that changed, a previous run's). */
+export const unseal = secrets.unseal;
 
-/** The token, or null if it can't be read (a keyring that changed). */
-export function unseal(stored: string): string | null {
-  try {
-    const sealed = JSON.parse(stored) as Sealed;
-    if (sealed.enc === 'plain') return sealed.value;
-    return safeStorage.decryptString(Buffer.from(sealed.value, 'base64'));
-  } catch {
-    return null;
-  }
+/** At startup: tokens an older version saved without a secure keyring move off disk. */
+export function migrateSecrets(cache: Cache): void {
+  secrets.migrate({
+    ids: () => cache.accounts().map((account) => account.id),
+    get: (id) => cache.sealedToken(id),
+    set: (id, sealed) => cache.setSealedToken(id, sealed),
+  });
 }

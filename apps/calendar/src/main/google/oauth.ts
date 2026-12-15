@@ -14,6 +14,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { InsecureUrlError, fetchWithCredentials } from '@workspace/hub/client';
 
 export interface GoogleClientConfig {
   clientId: string;
@@ -104,7 +105,10 @@ export function emailFromIdToken(idToken: unknown): string | null {
   }
 }
 
-/** POST a form to the token endpoint; Google's `error` becomes the error's code. */
+/**
+ * POST a form to the token endpoint; Google's `error` becomes the error's code. Codes and
+ * tokens go over HTTPS only (or to a test's fake on this computer), never along a redirect.
+ */
 async function postForm(
   url: string,
   form: Record<string, string>,
@@ -112,7 +116,7 @@ async function postForm(
 ): Promise<Record<string, unknown>> {
   let response: Response;
   try {
-    response = await fetchImpl(url, {
+    response = await fetchWithCredentials(fetchImpl, url, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams(form).toString(),
@@ -120,7 +124,8 @@ async function postForm(
       redirect: 'error',
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof InsecureUrlError) throw new GoogleAuthError('insecure', error.message);
     throw new GoogleAuthError('network', "Couldn't reach Google.");
   }
   const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;

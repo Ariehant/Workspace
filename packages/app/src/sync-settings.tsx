@@ -145,6 +145,16 @@ function syncAnnouncement(info: SyncInfo): string {
 const input =
   'h-8 w-full rounded-md border border-line bg-transparent px-2 text-sm text-fg outline-none placeholder:text-faint focus:border-accent';
 
+/** Shown where the person signs in when the sign-in can't be saved (no secure keyring). */
+export function KeyringNote() {
+  return (
+    <p className="text-xs text-warning" data-testid="keyring-note">
+      This computer has no secure keyring, so you’ll need to sign in again after restarting
+      Workspace.
+    </p>
+  );
+}
+
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <label className="flex flex-col gap-1">
@@ -184,14 +194,16 @@ export function SyncDialog({
       data-testid="sync-dialog"
     >
       <div className="flex flex-col gap-4 p-4 pt-2">
-        {info.mode === 'off' && <SignIn sync={sync} />}
+        {info.mode === 'off' && <SignIn sync={sync} secure={info.secureStorage} />}
         {info.mode === 'account' && (
           <ChooseWorkspace sync={sync} info={info} onBackup={onBackup} onDone={onClose} />
         )}
         {info.mode === 'on' && (
           <>
             <Status sync={sync} info={info} />
-            {signedOut && <SignIn sync={sync} server={info.server ?? undefined} />}
+            {signedOut && (
+              <SignIn sync={sync} server={info.server ?? undefined} secure={info.secureStorage} />
+            )}
           </>
         )}
       </div>
@@ -199,7 +211,16 @@ export function SyncDialog({
   );
 }
 
-function SignIn({ sync, server: known }: { sync: SyncPlatform; server?: string }) {
+function SignIn({
+  sync,
+  server: known,
+  secure,
+}: {
+  sync: SyncPlatform;
+  server?: string;
+  /** The sign-in will be saved (with the system keyring); else for this run only. */
+  secure: boolean;
+}) {
   const [address, setAddress] = useState(known ?? '');
   const [server, setServer] = useState<SyncServerInfo | null>(null);
   const [create, setCreate] = useState(false);
@@ -336,6 +357,7 @@ function SignIn({ sync, server: known }: { sync: SyncPlatform; server?: string }
         </Field>
       )}
       <ErrorText error={error} />
+      {!secure && <KeyringNote />}
       <div className="flex items-center justify-between gap-2">
         {canCreate && !server.needsSetup ? (
           <button
@@ -608,11 +630,7 @@ function Status({ sync, info }: { sync: SyncPlatform; info: SyncInfo }) {
           </div>
         ))}
       </dl>
-      {!info.secureStorage && (
-        <p className="text-xs text-warning">
-          No system keyring was found, so the sign-in is stored without encryption on this computer.
-        </p>
-      )}
+      {!info.secureStorage && info.state !== 'unauthorized' && <KeyringNote />}
       <div className="flex justify-end gap-2 border-t border-line pt-3">
         {confirm ? (
           <>

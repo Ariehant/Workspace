@@ -105,6 +105,7 @@ export class CalDavCalendarSync implements SourceSync {
       case 'network':
         return { kind: 'offline' };
       case 'unauthorized':
+      case 'insecure':
         return { kind: 'account', message: error.message };
       case 'not_found':
       case 'forbidden':

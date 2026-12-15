@@ -11,10 +11,13 @@ import type { CalendarDraft, ConnectSession, DatabaseChoice, SchemaChoice } from
 import { DEFAULT_REMINDER, REMINDER_CHOICES, reminderLabel } from '../shared/reminders';
 import { COLOURS } from '../shared/types';
 import { api, colourVar, unwrap } from './api';
+import { KeyringNote } from './keyring-note';
 
 interface Props {
   /** Add databases to this account (it's already connected), or connect a new one. */
   accountId: string | null;
+  /** Tokens are saved with the system keyring (else for this run only). */
+  secure: boolean;
   onClose: () => void;
 }
 
@@ -23,7 +26,7 @@ type Step =
   | { kind: 'pick'; session: ConnectSession }
   | { kind: 'configure'; session: ConnectSession; picked: DatabaseChoice[] };
 
-export function ConnectDialog({ accountId, onClose }: Props) {
+export function ConnectDialog({ accountId, secure, onClose }: Props) {
   const [step, setStep] = useState<Step>({ kind: 'server' });
   const [error, setError] = useState<string | null>(null);
   const sessionId = step.kind === 'server' ? null : step.session.sessionId;
@@ -51,7 +54,10 @@ export function ConnectDialog({ accountId, onClose }: Props) {
         <div className="max-h-[78vh] overflow-y-auto px-4 pt-2 pb-4">
           {error && step.kind === 'server' && accountId && <ErrorLine message={error} />}
           {step.kind === 'server' && !accountId && (
-            <ServerStep onConnected={(session) => setStep({ kind: 'pick', session })} />
+            <ServerStep
+              secure={secure}
+              onConnected={(session) => setStep({ kind: 'pick', session })}
+            />
           )}
           {step.kind === 'server' && accountId && !error && <Loading label="Connecting…" />}
           {step.kind === 'pick' && (
@@ -109,7 +115,13 @@ function Loading({ label }: { label: string }) {
   );
 }
 
-function ServerStep({ onConnected }: { onConnected: (session: ConnectSession) => void }) {
+function ServerStep({
+  secure,
+  onConnected,
+}: {
+  secure: boolean;
+  onConnected: (session: ConnectSession) => void;
+}) {
   const [server, setServer] = useState('');
   const [token, setToken] = useState('');
   const [busy, setBusy] = useState(false);
@@ -152,7 +164,7 @@ function ServerStep({ onConnected }: { onConnected: (session: ConnectSession) =>
       </Field>
       <Field
         label="Integration token"
-        hint="It starts with ntn_. It's kept encrypted on this computer."
+        hint={`It starts with ntn_.${secure ? " It's kept encrypted on this computer." : ''}`}
       >
         <input
           className={inputClass}
@@ -165,6 +177,7 @@ function ServerStep({ onConnected }: { onConnected: (session: ConnectSession) =>
         />
       </Field>
       {error && <ErrorLine message={error} />}
+      {!secure && <KeyringNote />}
       <div className="flex justify-end">
         <Button variant="primary" type="submit" disabled={busy}>
           {busy && <Loader2 className="size-4 animate-spin" aria-hidden />}

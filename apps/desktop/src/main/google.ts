@@ -3,7 +3,9 @@
  *
  * - **Signing in** is an installed app's: the system browser asks the person, and Google sends
  *   the answer back to a server on 127.0.0.1 for that moment (authorization code with PKCE).
- *   The refresh token is kept encrypted by the OS where it can be, by the main process alone.
+ *   The refresh token is kept encrypted by the OS keyring, by the main process alone; with no
+ *   secure keyring, in memory for this run only (`secrets.ts`). Tokens go to Google's endpoints
+ *   over HTTPS only (or a test's fake on this computer), never along a redirect elsewhere.
  * - **The Picker** is Google's script, so it runs in a window of its own (no preload, its own
  *   session), on a page served from 127.0.0.1 for one pick; the page posts back the ids.
  * - The app asks only for `drive.file`: Drive lets it see the files picked, nothing else.
@@ -28,8 +30,10 @@ import {
   type GoogleState,
 } from '@workspace/core';
 import type { SqliteStore } from '@workspace/storage-local';
+import { assertCredentialUrl, fetchWithCredentials } from '@workspace/hub/client';
 import { BrowserWindow, ipcMain, net, safeStorage, shell } from 'electron';
 import { IPC, type Result } from '../shared/ipc';
+import { readSecret, sealSecret, secretPolicy, type StoredSecret } from './secrets';
 import {
   builtInGoogleClient,
   chooseGoogleClient,
@@ -52,11 +56,17 @@ const ENDPOINTS = {
 const CONNECT_TIMEOUT_MS = 5 * 60_000;
 const REQUEST_TIMEOUT_MS = 15_000;
 
-type StoredToken = { enc: 'os' | 'plain'; value: string };
 interface StoredAccount {
   email: string | null;
-  refresh: StoredToken;
+  refresh: StoredSecret;
 }
+
+/**
+ * Electron's fetch, for a request that carries a token or code: to an https:// URL (or this
+ * computer's), and never along a redirect (Google's token and Drive endpoints don't).
+ */
+const fetchGoogle = (url: string, init: RequestInit) =>
+  fetchWithCredentials(net.fetch as typeof fetch, url, { ...init, redirect: 'error' });
 
 const base64url = (bytes: Buffer) => bytes.toString('base64url');
 
@@ -112,6 +122,8 @@ class NotConnected extends Error {}
 export class GoogleDrive {
   private access: { token: string; expires: number } | null = null;
   private cancelConnect: (() => void) | null = null;
+  /** The account, held for this run only: there's no secure keyring to save it with. */
+  private session: { email: string | null; refresh: string } | null = null;
 
   constructor(private readonly store: SqliteStore) {}
 
@@ -133,22 +145,25 @@ export class GoogleDrive {
     return this.store.getSetting<StoredAccount>(ACCOUNT) ?? null;
   }
 
-  private refreshToken(): string | null {
-    const stored = this.account?.refresh;
-    if (!stored) return null;
-    if (stored.enc === 'plain') return stored.value;
-    try {
-      return safeStorage.decryptString(Buffer.from(stored.value, 'base64'));
-    } catch {
-      // The keyring changed: connect again.
-      return null;
+  /**
+   * The refresh token; null if not connected, or the keyring changed (connect again). One saved
+   * without a secure keyring (older versions) is kept for this run and taken off disk.
+   */
+  refreshToken(): string | null {
+    if (this.session) return this.session.refresh;
+    const account = this.account;
+    if (!account) return null;
+    const policy = secretPolicy(safeStorage);
+    const { secret, action } = readSecret(safeStorage, policy, account.refresh);
+    if (secret === null) return null;
+    if (action === 'reseal') {
+      const refresh = sealSecret(safeStorage, policy, secret);
+      if (refresh) this.store.setSetting(ACCOUNT, { ...account, refresh } satisfies StoredAccount);
+    } else if (action === 'delete') {
+      this.session = { email: account.email, refresh: secret };
+      this.store.setSetting(ACCOUNT, null);
     }
-  }
-
-  private secureStorage(): boolean {
-    if (!safeStorage.isEncryptionAvailable()) return false;
-    const backend = process.platform === 'linux' ? safeStorage.getSelectedStorageBackend() : 'os';
-    return backend !== 'basic_text' && backend !== 'unknown';
+    return secret;
   }
 
   state(): GoogleState {
@@ -163,8 +178,12 @@ export class GoogleDrive {
       appId: own?.appId ?? '',
       hasSecret: !!own?.clientSecret,
       hasApiKey: !!own?.apiKey,
-      email: this.account ? (this.account.email ?? '') : null,
-      secure: this.secureStorage(),
+      email: this.session
+        ? (this.session.email ?? '')
+        : this.account
+          ? (this.account.email ?? '')
+          : null,
+      secure: secretPolicy(safeStorage).persist,
     };
   }
 
@@ -198,7 +217,7 @@ export class GoogleDrive {
   // --- Signing in ------------------------------------------------------------------------
 
   private async post(url: string, form: Record<string, string>): Promise<Record<string, unknown>> {
-    const response = await net.fetch(url, {
+    const response = await fetchGoogle(url, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams(form).toString(),
@@ -276,10 +295,13 @@ export class GoogleDrive {
       const refresh = tokens.refresh_token;
       if (typeof refresh !== 'string') return { error: 'Google sent no refresh token.' };
       const email = emailFromIdToken(tokens.id_token);
-      const stored: StoredToken = safeStorage.isEncryptionAvailable()
-        ? { enc: 'os', value: safeStorage.encryptString(refresh).toString('base64') }
-        : { enc: 'plain', value: refresh };
-      this.store.setSetting(ACCOUNT, { email, refresh: stored } satisfies StoredAccount);
+      const stored = sealSecret(safeStorage, secretPolicy(safeStorage), refresh);
+      // No secure keyring: for this run only.
+      this.session = stored ? null : { email, refresh };
+      this.store.setSetting(
+        ACCOUNT,
+        stored ? ({ email, refresh: stored } satisfies StoredAccount) : null,
+      );
       this.keep(tokens);
       return { ok: { email } };
     } catch (error) {
@@ -299,6 +321,7 @@ export class GoogleDrive {
 
   private forget() {
     this.access = null;
+    this.session = null;
     this.store.setSetting(ACCOUNT, null);
   }
 
@@ -370,9 +393,18 @@ export class GoogleDrive {
     const link = this.thumbnails.get(fileId);
     if (!link) return missing();
     try {
-      const response = await net.fetch(link, {
-        headers: { authorization: `Bearer ${await this.accessToken()}` },
+      const token = await this.accessToken();
+      const response = await fetchGoogle(link, {
+        headers: { authorization: `Bearer ${token}` },
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      }).catch(async (error: unknown) => {
+        if (!(error instanceof Error && /redirect/i.test(error.message))) throw error;
+        // Google sends some pictures on to another of its hosts: asked again without the
+        // token, and taken only from Google over HTTPS.
+        const again = await net.fetch(link, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+        if (this.isGoogles(again.url) && new URL(again.url).protocol === 'https:') return again;
+        await again.body?.cancel().catch(() => {});
+        throw error;
       });
       const type = response.headers.get('content-type') ?? '';
       if (!response.ok || !type.startsWith('image/')) {
@@ -399,7 +431,7 @@ export class GoogleDrive {
       const url = new URL(`${ENDPOINTS.api}/drive/v3/files/${encodeURIComponent(fileId)}`);
       url.searchParams.set('fields', DRIVE_FIELDS);
       url.searchParams.set('supportsAllDrives', 'true');
-      response = await net.fetch(url.href, {
+      response = await fetchGoogle(url.href, {
         headers: { authorization: `Bearer ${token}` },
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
@@ -445,6 +477,12 @@ export class GoogleDrive {
       };
     }
     if (!config?.apiKey) return { error: 'Set the Picker’s API key in Settings → Connections.' };
+    // The Picker's script gets the token: it must come over HTTPS.
+    try {
+      assertCredentialUrl(ENDPOINTS.pickerJs);
+    } catch (error) {
+      return { error: (error as Error).message };
+    }
 
     const nonce = base64url(randomBytes(18));
     let settle!: (ids: string[] | { error: string }) => void;
@@ -563,6 +601,8 @@ export const driveThumbnail = (fileId: string): Promise<Response> =>
 export function registerGoogle(store: SqliteStore): GoogleDrive {
   const google = new GoogleDrive(store);
   current = google;
+  // A token saved without a secure keyring (older versions) moves off disk now.
+  google.refreshToken();
   const changed = () => {
     for (const window of BrowserWindow.getAllWindows()) {
       if (!window.isDestroyed()) window.webContents.send(IPC.googleChanged);

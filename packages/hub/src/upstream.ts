@@ -5,7 +5,8 @@
  * through `SyncHub`), sends and fetches attachments, then disconnects.
  *
  * The app gives the server's address and the person's token (`link`); the token stays in
- * memory only. `WORKSPACE_SYNC_AUTO=1` keeps the connection open instead, syncing as changes
+ * memory only, and goes only to an https:// server (or one on this computer: `secure-url.ts`).
+ * `WORKSPACE_SYNC_AUTO=1` keeps the connection open instead, syncing as changes
  * are made (as without the hub; the end-to-end tests of collaboration use it).
  */
 import { createReadStream, createWriteStream, mkdirSync, renameSync } from 'node:fs';
@@ -21,6 +22,7 @@ import {
   type SyncStatus,
 } from '@workspace/sync';
 import WebSocket from 'ws';
+import { credentialUrlProblem, fetchWithCredentials } from './secure-url';
 import type { HubStore } from './store';
 
 export interface UpstreamLink {
@@ -169,6 +171,8 @@ export class Upstream {
   private async run(workspaceId: string): Promise<SyncSummary> {
     const link = this.links.get(workspaceId);
     if (!link) throw new UpstreamError('not_linked', 'Sign in to the server first.');
+    const insecure = credentialUrlProblem(link.server);
+    if (insecure) throw new UpstreamError('failed', insecure);
     const counts = { pushed: 0, pulled: 0 };
     let oversized = 0;
     const client = this.client(workspaceId, link, counts, () => oversized++);
@@ -294,6 +298,12 @@ export class Upstream {
       },
       onError: (error) => this.log(`upstream ${workspaceId}: ${String(error)}`),
       connect: (handlers) => {
+        const insecure = credentialUrlProblem(url);
+        if (insecure) {
+          // Never sent: stop (no retries), saying why.
+          queueMicrotask(() => handlers.onClose(CloseCode.forbidden, insecure));
+          return { send: () => {}, close: () => {} };
+        }
         const ws = new WebSocket(url, {
           headers: { authorization: `Bearer ${link.token}` },
           maxPayload: 512 * 1024 * 1024,
@@ -347,13 +357,13 @@ export class Upstream {
     for (const file of this.store.filesToUpload(workspaceId)) {
       const url = this.fileUrl(link, workspaceId, file.id);
       const auth = { authorization: `Bearer ${link.token}` };
-      const head = await fetch(url, {
+      const head = await fetchWithCredentials(fetch, url, {
         method: 'HEAD',
         headers: auth,
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
       if (head.status === 404) {
-        const response = await fetch(url, {
+        const response = await fetchWithCredentials(fetch, url, {
           method: 'PUT',
           headers: {
             ...auth,
@@ -383,7 +393,7 @@ export class Upstream {
   async fetchFile(workspaceId: string, id: string): Promise<boolean> {
     const link = this.links.get(workspaceId);
     if (!link) return false;
-    const response = await fetch(this.fileUrl(link, workspaceId, id), {
+    const response = await fetchWithCredentials(fetch, this.fileUrl(link, workspaceId, id), {
       headers: { authorization: `Bearer ${link.token}` },
       signal: AbortSignal.timeout(5 * 60_000),
     });
