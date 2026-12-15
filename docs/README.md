@@ -10,6 +10,7 @@
 | [Self-hosting the server](self-hosting.md) | Docker Compose, settings, single sign-on, email, S3, backups, the admin CLI |
 | [The API](api.md)                          | Integrations, tokens, endpoints, webhooks, and differences from Notion      |
 | [AI agents](agents.md)                     | ChatGPT, Claude, Gemini, Grok and others over MCP, with your sign-in        |
+| [Security](security.md)                    | How access is checked, the limits that keep the server up, and known gaps   |
 
 ## How it's built
 

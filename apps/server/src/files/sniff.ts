@@ -65,3 +65,7 @@ export function decideMime(declared: string, head: Uint8Array): string {
   // Claims to be media, but isn't anything we recognize: just bytes.
   return SHOWN.test(claimed) ? 'application/octet-stream' : claimed;
 }
+
+/** Types a browser could run as a page or script: always downloaded, never shown inline. */
+export const ACTIVE =
+  /^(text\/html|application\/xhtml\+xml|image\/svg\+xml|text\/xml|application\/xml)/i;

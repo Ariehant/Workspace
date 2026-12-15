@@ -378,6 +378,23 @@ describe('sync endpoint', () => {
     expect(await big.closed).toBe(1009);
   });
 
+  it('bounds the sockets still being checked, and how long a check may take', async () => {
+    // Too many already: refused before the upgrade, to retry later.
+    const full = await setup({ maxPending: 0 });
+    expect(await closeOf(full.url(), { authorization: `Bearer ${full.ada.token}` })).toEqual({
+      code: 503,
+      reason: 'http',
+    });
+
+    // A check that never finishes (a stuck database) doesn't keep the socket.
+    const slow = await setup({ authTimeoutMs: 200 });
+    slow.store.accounts.sessionByToken = () => new Promise(() => {});
+    const started = Date.now();
+    const closed = await closeOf(slow.url(), { authorization: `Bearer ${slow.ada.token}` });
+    expect(closed.code).toBe(1006);
+    expect(Date.now() - started).toBeLessThan(3000);
+  });
+
   it('tells devices to come back when the server shuts down', async () => {
     const s = await setup();
     const a = s.device('a');
