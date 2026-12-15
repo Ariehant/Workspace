@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ElectronApplication, Page } from '@playwright/test';
@@ -208,6 +208,8 @@ test('back up the workspace and restore it', async ({ launch }) => {
   await window.getByRole('menuitem', { name: 'Back up workspace…' }).click();
   await exported(window);
   const files = unzip(backup);
+  // The whole workspace: readable by this user alone.
+  if (process.platform !== 'win32') expect(statSync(backup).mode & 0o777).toBe(0o600);
   expect(files.names).toContain('manifest.json');
   expect(files.names).toContain('docs/workspace.ydoc');
 

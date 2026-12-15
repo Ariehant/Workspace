@@ -3,7 +3,7 @@
  * database (its own connection; the main thread writes every update as it happens),
  * renders them and streams the files into a zip.
  */
-import { createWriteStream, readFileSync } from 'node:fs';
+import { chmodSync, createWriteStream, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parentPort, workerData } from 'node:worker_threads';
 import {
@@ -49,10 +49,15 @@ class ZipFile {
   private readonly zip: Zip;
   private readonly finished: Promise<void>;
 
-  constructor(path: string) {
-    const out = createWriteStream(path);
+  /** `ownerOnly`: readable by this user alone (a backup holds the whole workspace). */
+  constructor(path: string, ownerOnly = false) {
+    const out = createWriteStream(path, { mode: ownerOnly ? 0o600 : 0o666 });
     this.finished = new Promise((resolve, reject) => {
-      out.on('finish', resolve);
+      out.on('finish', () => {
+        // Also when it replaced a file that was there (whose mode the write kept).
+        if (ownerOnly && process.platform !== 'win32') chmodSync(path, 0o600);
+        resolve();
+      });
       out.on('error', reject);
     });
     this.zip = new Zip((error, chunk, final) => {
@@ -93,7 +98,7 @@ function askForDiagrams(sources: string[]): Promise<Map<string, string>> {
 
 async function run(): Promise<void> {
   const store = new SqliteStore(job.dbPath);
-  const zip = new ZipFile(job.outPath);
+  const zip = new ZipFile(job.outPath, job.kind === 'backup');
   try {
     if (job.kind === 'backup') {
       for (const entry of backupEntries(store, job.filesDir, (done, total) =>

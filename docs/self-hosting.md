@@ -128,15 +128,29 @@ docker compose exec server workspace-admin <command>
 
 ## Backups
 
-[`backup.sh`](../infra/backup.sh) dumps the database and copies the attachments:
+[`backup.sh`](../infra/backup.sh) dumps the database and copies the attachments into one
+archive, encrypted to a public key, that only the user running it can read (the folder `700`,
+the file `600`). It won't write an unencrypted backup. Give it a key in `infra/.env`:
+
+- **age** (recommended; `apt install age`): make a key pair where you'll restore, not on the
+  server (`age-keygen -o backup-key.txt`), and set `BACKUP_AGE_RECIPIENT` to its public key
+  (`age1...`, printed by `age-keygen -y backup-key.txt`).
+- **GnuPG:** import your public key on the server and set `BACKUP_GPG_RECIPIENT` to its id.
+
+Only the public key is on the server, so backups taken from it can't be read without the key you
+keep elsewhere (keep a copy of it safe: without it, the backups are lost too).
 
 ```sh
 cd infra
-./backup.sh /var/backups/workspace
+./backup.sh /var/backups/workspace    # workspace-<date>.tar.age
 ```
 
-It prints the commands to restore. With attachments in S3, back up the bucket with your
-provider's tools instead.
+It prints the commands to restore: decrypt and unpack where the private key is, then
+`pg_restore` the dump and copy the files back. With attachments in S3, back up the bucket with
+your provider's tools instead.
+
+`/api/ready` answers anyone, so a failed check says only which (`"database":"failed"`); the
+reason is in the server's log.
 
 ## Upgrades
 
