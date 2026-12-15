@@ -496,6 +496,10 @@ export function createMcpServer(ctx: McpContext, info: McpInfo): McpServer {
 /**
  * Answer one MCP request (Streamable HTTP, stateless: a server per request, JSON replies).
  * The host has already checked who's asking (and the Origin).
+ *
+ * There is no stream of server messages, so a GET for one is refused with 405, as the spec
+ * provides. (Answered with a stream that ended at once, the SDK's client opened it again every
+ * second for as long as it stayed connected.)
  */
 export async function handleMcpRequest(
   request: Request,
@@ -503,6 +507,16 @@ export async function handleMcpRequest(
   info: McpInfo,
   parsedBody?: unknown,
 ): Promise<Response> {
+  if (request.method === 'GET') {
+    return new Response(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        error: { code: -32000, message: 'Method not allowed: this server offers no SSE stream.' },
+        id: null,
+      }),
+      { status: 405, headers: { allow: 'POST, DELETE', 'content-type': 'application/json' } },
+    );
+  }
   const server = createMcpServer(ctx, info);
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,

@@ -85,9 +85,15 @@ async function connect(canWrite: boolean) {
     return { view, routes: w.routes, canWrite };
   };
   const client = new Client({ name: 'test-agent', version: '1' });
+  const requests: string[] = [];
   const transport = new StreamableHTTPClientTransport(new URL('http://workspace.test/mcp'), {
-    fetch: async (url, init) =>
-      handleMcpRequest(new Request(url, init), await ctx(), { name: 'workspace', version: '1' }),
+    fetch: async (url, init) => {
+      requests.push(init?.method ?? 'GET');
+      return handleMcpRequest(new Request(url, init), await ctx(), {
+        name: 'workspace',
+        version: '1',
+      });
+    },
   });
   await client.connect(transport);
   /** A `/v1` call as the person (for setting things up). */
@@ -96,7 +102,7 @@ async function connect(canWrite: boolean) {
     const found = w.routes.match(method, path)!;
     return found.handler({ api: view, params: found.params, query: {}, body });
   };
-  return { client, v1, ...w };
+  return { client, v1, requests, ctx, ...w };
 }
 
 const structured = (result: unknown) =>
@@ -127,6 +133,24 @@ describe('Workspace over MCP', () => {
     expect(tools.find((t) => t.name === 'replace_content')!.annotations?.destructiveHint).toBe(
       true,
     );
+  });
+
+  it('offers no stream of server messages, so the client doesn’t keep asking for one', async () => {
+    const { client, requests, ctx } = await connect(false);
+    const res = await handleMcpRequest(
+      new Request('http://workspace.test/mcp', {
+        method: 'GET',
+        headers: { accept: 'text/event-stream' },
+      }),
+      await ctx(),
+      { name: 'workspace', version: '1' },
+    );
+    expect(res.status).toBe(405);
+    expect(res.headers.get('allow')).toBe('POST, DELETE');
+    // The client tried once, after initializing; a stream that ended had it retry each second.
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(requests.filter((m) => m === 'GET')).toHaveLength(1);
+    expect((await client.listTools()).tools.length).toBeGreaterThan(0);
   });
 
   it('searches, writes and reads back: pages, a database and its rows', async () => {
