@@ -46,6 +46,10 @@ const until = async (done: () => boolean | Promise<boolean>, what: string, ms = 
   }
 };
 
+/** An MCP client closed, but never waited on for long (the app's close drops it anyway). */
+const closeClient = (client: Client) =>
+  Promise.race([client.close(), new Promise((r) => setTimeout(r, 2000))]);
+
 const freePort = () =>
   new Promise<number>((resolve) => {
     const s = createServer().listen(0, '127.0.0.1', () => {
@@ -82,10 +86,12 @@ async function world(metadata: Record<string, unknown> = {}) {
     },
   });
   await app.listen({ host: '127.0.0.1', port });
-  cleanups.push(
-    () => app.close(),
-    () => store.close(),
-  );
+  // The app first (its open MCP streams dropped, so closing never waits on one), then the pool.
+  cleanups.push(async () => {
+    app.server.closeAllConnections();
+    await app.close();
+    await store.close();
+  });
   const call = async (method: string, url: string, token: string, payload?: object) => {
     const res = await app.inject({
       method: method as 'GET',
@@ -225,7 +231,7 @@ async function connectAgent(
   await first.finishAuth(location.searchParams.get('code')!);
   const client = new Client({ name: 'agent', version: '1' });
   await client.connect(a.transport());
-  cleanups.push(() => client.close());
+  cleanups.push(() => closeClient(client));
   return { ...a, client };
 }
 
@@ -510,7 +516,7 @@ describe('AI agents with an integration token', () => {
         requestInit: { headers: { authorization: `Bearer ${token}` } },
       }),
     );
-    cleanups.push(() => client.close());
+    cleanups.push(() => closeClient(client));
     expect((await client.listTools()).tools.map((t) => t.name)).toContain('create_page');
     // Nothing is shared with it yet.
     const found = (await client.callTool({ name: 'search', arguments: { query: 'Robots' } }))

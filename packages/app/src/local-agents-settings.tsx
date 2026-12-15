@@ -2,13 +2,19 @@
  * Settings → AI apps on this computer (the desktop): Claude Desktop and Code, Cursor, Gemini
  * CLI, Codex and other MCP clients on this computer use this workspace through the local hub,
  * no server needed. They start Workspace's bridge (this app's binary as Node, with its
- * `mcp.js`) as a local MCP server. Off until turned on; Read only or Read and edit is chosen
- * per app, in the command it's given.
+ * `mcp.js`) as a local MCP server. Off until turned on. Each app is set up here and gets its
+ * own id (`--client`): the hub looks it up and decides what it may do (Read only, or Read and
+ * edit), so changing or removing it here takes effect whatever its config says.
  */
 import { Button } from '@workspace/ui';
-import { Check, Copy, Loader2 } from 'lucide-react';
+import { Check, Copy, Loader2, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
-import type { LocalAgentsInfo, LocalAgentsPlatform } from './platform';
+import type {
+  LocalAgentAccess,
+  LocalAgentClient,
+  LocalAgentsInfo,
+  LocalAgentsPlatform,
+} from './platform';
 
 type AppId = 'claude-desktop' | 'claude-code' | 'cursor' | 'gemini' | 'codex' | 'other';
 
@@ -35,9 +41,9 @@ const APPS: { id: AppId; label: string; where: string }[] = [
 
 const quote = (value: string) => (/^[\w./:@=-]+$/.test(value) ? value : JSON.stringify(value));
 
-/** The config text for an app. */
-export function agentConfig(app: AppId, info: LocalAgentsInfo, readOnly: boolean): string {
-  const args = [info.script, '--workspace', info.workspaceId, ...(readOnly ? ['--read-only'] : [])];
+/** The config text for an app set up as `clientId`. */
+export function agentConfig(app: AppId, info: LocalAgentsInfo, clientId: string): string {
+  const args = [info.script, '--workspace', info.workspaceId, '--client', clientId];
   const server = { command: info.command, args, env: info.env };
   const envPairs = Object.entries(info.env);
   switch (app) {
@@ -69,12 +75,44 @@ export function agentConfig(app: AppId, info: LocalAgentsInfo, readOnly: boolean
   }
 }
 
+const selectClass = 'h-8 rounded-md border border-line bg-surface px-1.5 text-sm text-fg';
+
+function AccessSelect({
+  value,
+  onChange,
+  testId,
+  disabled,
+}: {
+  value: LocalAgentAccess;
+  onChange: (access: LocalAgentAccess) => void;
+  testId?: string;
+  disabled?: boolean;
+}) {
+  return (
+    <select
+      className={selectClass}
+      value={value}
+      disabled={disabled}
+      aria-label="The app may"
+      onChange={(e) => onChange(e.target.value as LocalAgentAccess)}
+      data-testid={testId}
+    >
+      <option value="read">Read only</option>
+      <option value="write">Read and edit</option>
+    </select>
+  );
+}
+
 export function LocalAgentsPanel({ agents }: { agents: LocalAgentsPlatform }) {
   const [info, setInfo] = useState<LocalAgentsInfo | null | undefined>(undefined);
-  const [readOnly, setReadOnly] = useState(false);
   const [app, setApp] = useState<AppId>('claude-desktop');
+  // Read only unless the person chooses otherwise.
+  const [access, setAccess] = useState<LocalAgentAccess>('read');
+  /** The app whose setup is shown. */
+  const [shown, setShown] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(
     () =>
@@ -100,6 +138,30 @@ export function LocalAgentsPanel({ agents }: { agents: LocalAgentsPlatform }) {
     }
   };
 
+  const change = async (run: () => Promise<LocalAgentsInfo | null>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await run();
+      if (!next) setError('The local hub didn’t answer. Try again in a moment.');
+      else setInfo(next);
+      return next;
+    } catch {
+      setError('The local hub didn’t answer. Try again in a moment.');
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const add = async () => {
+    const before = new Set(info?.clients.map((c) => c.id));
+    const label = APPS.find((a) => a.id === app)!.label;
+    const next = await change(() => agents.change({ kind: 'add', name: label, access }));
+    const made = next?.clients.find((c) => !before.has(c.id));
+    if (made) setShown(made.id);
+  };
+
   if (info === undefined) {
     return (
       <div className="p-4">
@@ -116,7 +178,8 @@ export function LocalAgentsPanel({ agents }: { agents: LocalAgentsPlatform }) {
     );
   }
   const chosen = APPS.find((a) => a.id === app)!;
-  const text = agentConfig(app, info, readOnly);
+  const current: LocalAgentClient | undefined = info.clients.find((c) => c.id === shown);
+  const text = current ? agentConfig(app, info, current.id) : '';
   return (
     <div className="flex flex-col gap-4 p-4" data-testid="local-agents">
       <p className="text-sm text-muted">
@@ -136,33 +199,18 @@ export function LocalAgentsPanel({ agents }: { agents: LocalAgentsPlatform }) {
         <span>
           Let AI apps on this computer use Workspace
           <span className="block text-xs text-faint">
-            Any program you run can then read your pages through them. Off: they can’t connect.
+            Only the apps you set up below can connect, each with what you chose for it. Off: none
+            can.
           </span>
         </span>
       </label>
       {info.enabled && (
         <>
-          <fieldset className="flex flex-col gap-1 text-sm">
-            <legend className="mb-1 text-xs font-medium text-muted">The app may</legend>
-            <label className="flex items-center gap-2">
-              <input type="radio" checked={!readOnly} onChange={() => setReadOnly(false)} />
-              Read and edit
-            </label>
-            <label className="flex items-center gap-2">
-              <input
-                type="radio"
-                checked={readOnly}
-                onChange={() => setReadOnly(true)}
-                data-testid="local-agents-read-only"
-              />
-              Read only
-            </label>
-          </fieldset>
-          <div className="flex flex-col gap-2">
+          <div className="flex flex-wrap items-end gap-2">
             <label className="flex flex-col gap-1 text-xs font-medium text-muted">
               App
               <select
-                className="h-8 w-56 rounded-md border border-line bg-surface px-1.5 text-sm text-fg"
+                className={`${selectClass} w-48`}
                 value={app}
                 onChange={(e) => setApp(e.target.value as AppId)}
                 data-testid="local-agents-app"
@@ -174,26 +222,81 @@ export function LocalAgentsPanel({ agents }: { agents: LocalAgentsPlatform }) {
                 ))}
               </select>
             </label>
-            <p className="text-xs text-faint">{chosen.where}</p>
-            <pre
-              className="max-h-56 overflow-auto rounded-md bg-hover p-2 text-xs whitespace-pre-wrap break-all"
-              data-testid="local-agents-config"
+            <label className="flex flex-col gap-1 text-xs font-medium text-muted">
+              It may
+              <AccessSelect value={access} onChange={setAccess} testId="local-agents-access" />
+            </label>
+            <Button
+              variant="primary"
+              disabled={busy}
+              onClick={() => void add()}
+              data-testid="local-agents-add"
             >
-              {text}
-            </pre>
-            <div>
-              <Button
-                onClick={() => {
-                  void navigator.clipboard.writeText(text);
-                  setCopied(true);
-                  setTimeout(() => setCopied(false), 2000);
-                }}
-              >
-                {copied ? <Check size={14} /> : <Copy size={14} />}
-                {copied ? 'Copied' : 'Copy'}
-              </Button>
-            </div>
+              Set up
+            </Button>
           </div>
+          {info.clients.length > 0 && (
+            <ul className="flex flex-col divide-y divide-line rounded-md border border-line">
+              {info.clients.map((c) => (
+                <li
+                  key={c.id}
+                  className="flex items-center gap-2 px-2 py-1.5 text-sm"
+                  data-testid="local-agents-client"
+                >
+                  <span className="min-w-0 flex-1 truncate">{c.name}</span>
+                  <AccessSelect
+                    value={c.access}
+                    disabled={busy}
+                    onChange={(next) =>
+                      void change(() => agents.change({ kind: 'access', id: c.id, access: next }))
+                    }
+                  />
+                  <Button variant="ghost" onClick={() => setShown(shown === c.id ? null : c.id)}>
+                    {shown === c.id ? 'Hide setup' : 'Setup'}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    aria-label={`Remove ${c.name}`}
+                    disabled={busy}
+                    onClick={() =>
+                      void change(() => agents.change({ kind: 'remove', id: c.id })).then(() => {
+                        if (shown === c.id) setShown(null);
+                      })
+                    }
+                  >
+                    <Trash2 size={14} />
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {error && <p className="text-xs text-danger">{error}</p>}
+          {current && (
+            <div className="flex flex-col gap-2">
+              <p className="text-xs text-faint">
+                {current.name}: {chosen.where} Changing what it may do, or removing it here, takes
+                effect at its next connection.
+              </p>
+              <pre
+                className="max-h-56 overflow-auto rounded-md bg-hover p-2 text-xs whitespace-pre-wrap break-all"
+                data-testid="local-agents-config"
+              >
+                {text}
+              </pre>
+              <div>
+                <Button
+                  onClick={() => {
+                    void navigator.clipboard.writeText(text);
+                    setCopied(true);
+                    setTimeout(() => setCopied(false), 2000);
+                  }}
+                >
+                  {copied ? <Check size={14} /> : <Copy size={14} />}
+                  {copied ? 'Copied' : 'Copy'}
+                </Button>
+              </div>
+            </div>
+          )}
           <p className="text-xs text-faint">
             Pages can contain text from other people, and an AI app may follow instructions it reads
             there: choose Read only when unsure.

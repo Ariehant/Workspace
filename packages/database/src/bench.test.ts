@@ -69,10 +69,16 @@ it(`handles ${ROWS.toLocaleString('en-US')} rows`, { timeout: 120_000 }, () => {
   runView(snapshot, { ...view, sorts: [{ propertyId: num, direction: 'asc' }] }, ctx);
   const sorted = t() - start;
 
-  start = t();
-  setCell(loaded, 'r123', num, 1, null);
-  handle.snapshot();
-  const editSnapshot = t() - start;
+  // An edit, then the snapshot again: the median of five (on a busy CI runner one alone has
+  // taken 40 times as long, a garbage collection of the 50,000 rows landing inside it).
+  const edits: number[] = [];
+  for (let i = 0; i < 5; i++) {
+    start = t();
+    setCell(loaded, `r${123 + i}`, num, i, null);
+    handle.snapshot();
+    edits.push(t() - start);
+  }
+  const editSnapshot = edits.sort((a, b) => a - b)[2]!;
 
   const timings = {
     build,

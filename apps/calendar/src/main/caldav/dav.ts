@@ -6,6 +6,13 @@
  * and reads changes (`sync-collection`, or ETags where a server has no sync tokens). Writes are
  * plain `PUT` and `DELETE` with `If-Match` (or `If-None-Match: *` to create), sent here so their
  * status codes and ETags are ours to read.
+ *
+ * The password only goes to the account's approved origin: the scheme, host and port of the
+ * server address it was connected with (https, or http on this machine). Every request, tsdav's
+ * included, goes through `originFetch`, which refuses any other origin, follows redirects itself
+ * (refusing one to another origin, which an https to http one always is), and so covers the
+ * addresses the server hands back (`.well-known`, the principal, the calendar home, calendars'
+ * and events' hrefs).
  */
 import { createDAVClient, type DAVCalendar, type DAVObject } from 'tsdav';
 
@@ -19,9 +26,12 @@ export class CalDavError extends Error {
       | 'forbidden'
       | 'precondition_failed'
       | 'not_caldav'
+      | 'elsewhere'
       | 'server',
     message: string,
     readonly status: number | null = null,
+    /** For `elsewhere`: the address the server pointed to (nothing was sent there). */
+    readonly url: string | null = null,
   ) {
     super(message);
     this.name = 'CalDavError';
@@ -51,6 +61,8 @@ export interface RemoteObject {
   ics: string;
 }
 
+const LOOPBACK = ['localhost', '127.0.0.1', '[::1]'];
+
 /** `https://cloud.example.com` (or with a path), checked; HTTP only for this machine. */
 export function normaliseServer(input: string): string {
   let url: URL;
@@ -59,15 +71,97 @@ export function normaliseServer(input: string): string {
   } catch {
     throw new CalDavError('not_caldav', "That isn't a server address.");
   }
-  const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && local))
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && LOOPBACK.includes(url.hostname)))
     throw new CalDavError(
       'not_caldav',
       'Use an https:// address (the password is sent with every request).',
     );
+  if (url.username || url.password)
+    throw new CalDavError(
+      'not_caldav',
+      'Leave the username and password out of the server address (they have their own boxes).',
+    );
   url.hash = '';
   url.search = '';
   return url.href.replace(/\/$/, '');
+}
+
+/**
+ * The origin an account's password may be sent to: its server address's scheme, host and port
+ * (an account saved before origins were checked gets it from its saved address the same way).
+ */
+export function approvedOrigin(server: string): string {
+  const url = new URL(server);
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && LOOPBACK.includes(url.hostname)))
+    throw new CalDavError('not_caldav', 'Use an https:// address.');
+  return url.origin;
+}
+
+const MAX_REDIRECTS = 10;
+
+/**
+ * A `fetch` that sends only to `origin`. A request to anywhere else (or with a username and
+ * password in its address) is refused before anything is sent, and `refused` hears the address.
+ * Redirects are followed here, one hop at a time, each checked the same way; a caller asking
+ * for `redirect: 'manual'` (tsdav's `.well-known` lookup) gets the redirect itself, and its next
+ * request is checked when it's made.
+ */
+export function originFetch(
+  origin: string,
+  fetchImpl: typeof fetch,
+  refused: (url: string) => void = () => {},
+): typeof fetch {
+  const check = (target: URL) => {
+    if (target.origin === origin && !target.username && !target.password) return;
+    const shown = new URL(target.href);
+    shown.username = '';
+    shown.password = '';
+    if (shown.origin !== origin) refused(shown.href);
+    throw new CalDavError(
+      'elsewhere',
+      shown.origin === origin
+        ? "The server pointed to an address with a username and password in it, so it wasn't used."
+        : `The server pointed to another address (${shown.origin}), so nothing was sent there. The password is only sent to ${origin}.`,
+      null,
+      shown.href,
+    );
+  };
+  return async (input, init = {}) => {
+    if (typeof input !== 'string' && !(input instanceof URL))
+      throw new TypeError('Only a URL can be fetched here.');
+    let url = new URL(input);
+    check(url);
+    let request: RequestInit = { ...init, redirect: 'manual' };
+    for (let hops = 0; ; hops++) {
+      const res = await fetchImpl(url.href, request);
+      const location = res.status >= 300 && res.status < 400 && res.headers.get('location');
+      if (res.type === 'opaqueredirect')
+        throw new CalDavError('server', "The server's redirect couldn't be checked.");
+      if (!location || init.redirect === 'manual') return res;
+      if (init.redirect === 'error') throw new TypeError('The server redirected the request.');
+      if (hops >= MAX_REDIRECTS)
+        throw new CalDavError('server', 'The server redirected too many times.');
+      await res.body?.cancel().catch(() => {});
+      url = new URL(location, url);
+      check(url); // Another origin, or https to http, is refused here.
+      const method = (request.method ?? 'GET').toUpperCase();
+      if (
+        (res.status === 303 && method !== 'HEAD') ||
+        ((res.status === 301 || res.status === 302) && method === 'POST')
+      )
+        request = { ...request, method: 'GET', body: undefined };
+    }
+  };
+}
+
+/** Whether `href` (resolved against `base`) is on `origin`. */
+export function onOrigin(href: string, base: string, origin: string): boolean {
+  try {
+    const url = new URL(href, base);
+    return url.origin === origin && !url.username && !url.password;
+  } catch {
+    return false;
+  }
 }
 
 function errorFromStatus(status: number, what: string): CalDavError {
@@ -120,13 +214,20 @@ export class CalDavClient {
   private client: ReturnType<typeof createDAVClient> | null = null;
   private readonly auth: string;
   private readonly fetch: typeof fetch;
+  /** The only origin requests (and so the password) go to. */
+  readonly origin: string;
+  /** The first other address the server pointed to (refused), to offer when connecting. */
+  elsewhere: string | null = null;
 
   constructor(
     readonly credentials: CalDavCredentials,
     fetchImpl: typeof fetch = fetch,
   ) {
     this.auth = `Basic ${Buffer.from(`${credentials.username}:${credentials.password}`).toString('base64')}`;
-    this.fetch = fetchImpl;
+    this.origin = approvedOrigin(credentials.server);
+    this.fetch = originFetch(this.origin, fetchImpl, (url) => {
+      this.elsewhere ??= url;
+    });
   }
 
   /** tsdav's client, logged in once (it discovers the account's calendar home). */
@@ -155,6 +256,7 @@ export class CalDavClient {
     }
     return calendars
       .filter((c) => !c.components?.length || c.components.includes('VEVENT'))
+      .filter((c) => onOrigin(c.url, this.credentials.server, this.origin))
       .map((c) => ({
         url: c.url,
         name: displayName(c),
@@ -193,11 +295,13 @@ export class CalDavClient {
         updated: DAVObject[];
         deleted: DAVObject[];
       };
+      // Objects on another origin are left out: they'd never be read, changed or deleted.
+      const here = (o: DAVObject) => onOrigin(o.url, calendar.url, this.origin);
       return {
         changed: [...objects.created, ...objects.updated]
-          .filter((o) => typeof o.data === 'string')
+          .filter((o) => typeof o.data === 'string' && here(o))
           .map((o) => ({ href: o.url, etag: o.etag ?? null, ics: o.data as string })),
-        deleted: objects.deleted.map((o) => o.url),
+        deleted: objects.deleted.filter(here).map((o) => o.url),
         syncToken: result.syncToken ?? null,
       };
     } catch (error) {
@@ -211,13 +315,15 @@ export class CalDavClient {
     init: { body?: string; headers?: Record<string, string> } = {},
   ) {
     try {
-      return await this.fetch(url, {
+      // An object's address, resolved here; `originFetch` refuses it if it's on another origin.
+      return await this.fetch(new URL(url, this.credentials.server), {
         method,
         headers: { authorization: this.auth, ...init.headers },
         ...(init.body !== undefined && { body: init.body }),
         signal: AbortSignal.timeout(30_000),
       });
-    } catch {
+    } catch (error) {
+      if (error instanceof CalDavError) throw error;
       throw new CalDavError('network', "Couldn't reach the server.");
     }
   }
