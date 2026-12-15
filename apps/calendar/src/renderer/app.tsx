@@ -624,15 +624,24 @@ export function App() {
         />
       )}
       {connecting?.kind === 'workspace' && (
-        <ConnectDialog accountId={connecting.accountId} onClose={() => setConnecting(null)} />
+        <ConnectDialog
+          accountId={connecting.accountId}
+          secure={state?.secureStorage ?? true}
+          onClose={() => setConnecting(null)}
+        />
       )}
       {connecting?.kind === 'ics' && <SubscribeDialog onClose={() => setConnecting(null)} />}
       {connecting?.kind === 'caldav' && (
-        <CalDavDialog accountId={connecting.accountId} onClose={() => setConnecting(null)} />
+        <CalDavDialog
+          accountId={connecting.accountId}
+          secure={state?.secureStorage ?? true}
+          onClose={() => setConnecting(null)}
+        />
       )}
       {connecting?.kind === 'google' && state && (
         <GoogleDialog
           setup={state.google}
+          secure={state.secureStorage}
           accountId={connecting.accountId}
           onClose={() => setConnecting(null)}
         />

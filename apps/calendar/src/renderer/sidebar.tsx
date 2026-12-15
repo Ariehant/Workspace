@@ -26,6 +26,7 @@ import type { AppState } from '../shared/ipc';
 import { REMINDER_CHOICES, reminderLabel } from '../shared/reminders';
 import { COLOURS, type Calendar } from '../shared/types';
 import { api, colourVar, unwrap } from './api';
+import { KeyringNote } from './keyring-note';
 import {
   dayNumber,
   formatFullDay,
@@ -168,9 +169,7 @@ export function Sidebar({
       </div>
       <div className="mt-auto flex flex-col gap-2">
         {!state.secureStorage && state.accounts.length > 0 && (
-          <p className="rounded bg-hover p-2 text-xs text-warning">
-            This system has no keyring, so tokens are saved unencrypted on this computer.
-          </p>
+          <KeyringNote className="rounded bg-hover p-2" />
         )}
         <SyncStatus state={state} />
       </div>

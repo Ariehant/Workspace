@@ -30,6 +30,9 @@ import {
 
 type Unsubscribe = () => void;
 
+/** This run's key for linked previews, asked for the first time one is shown. */
+let previewKey: string | undefined;
+
 function on<Args extends unknown[]>(
   channel: string,
   listener: (...args: Args) => void,
@@ -119,11 +122,19 @@ const api = {
     open: (fileId: string): Promise<boolean> => ipcRenderer.invoke(IPC.driveOpen, fileId),
   },
   linkedFiles: {
-    pick: (one: boolean): Promise<LinkedFileRef[]> => ipcRenderer.invoke(IPC.linkedPick, one),
+    pick: (one: boolean, name?: string): Promise<LinkedFileRef[]> =>
+      ipcRenderer.invoke(IPC.linkedPick, one, name),
     status: (ref: LinkedFileRef): Promise<LinkedFileStatus> =>
       ipcRenderer.invoke(IPC.linkedStatus, ref),
     open: (ref: LinkedFileRef): Promise<boolean> => ipcRenderer.invoke(IPC.linkedOpen, ref),
     reveal: (ref: LinkedFileRef): Promise<boolean> => ipcRenderer.invoke(IPC.linkedReveal, ref),
+    // Served by the main process, with this run's key (which a website embedded in a page
+    // doesn't have).
+    previewUrl: (ref: LinkedFileRef): string => {
+      previewKey ??= String(ipcRenderer.sendSync(IPC.linkedPreviewKey));
+      const query = new URLSearchParams({ ref: JSON.stringify(ref), key: previewKey });
+      return `ws-file://linked/?${query.toString()}`;
+    },
     folders: (): Promise<Record<string, string>> => ipcRenderer.invoke(IPC.linkedFolders),
     chooseFolder: (name: string): Promise<string | null> =>
       ipcRenderer.invoke(IPC.linkedFolderChoose, name),

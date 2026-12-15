@@ -148,6 +148,9 @@ export async function launchApp(
       // The collaboration tests expect a server's changes live: the hub syncs as changes are
       // made. `sync-now.spec.ts` turns it off (Sync now by hand, the default).
       WORKSPACE_SYNC_AUTO: '1',
+      // No keyring here: sign-ins last a run unless the tests take the fixed-key one (they
+      // restart signed in). `keyring.spec.ts` turns it off.
+      WORKSPACE_E2E_PLAIN_KEYRING: '1',
       ...env,
     },
   });

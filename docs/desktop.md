@@ -104,8 +104,9 @@ and `files\`), Chromium's profile is in `%APPDATA%\Workspace\`, and the local hu
 `%APPDATA%\workspace-hub\`. Paste
 `%APPDATA%\workspace-app` into File Explorer's address bar to open the folder.
 
-With sync on, the database also holds the changes waiting to be sent, and the sign-in
-(encrypted with the system keyring when there is one).
+With sync on, the database also holds the changes waiting to be sent, and the sign-in,
+encrypted with the system keyring. With no secure keyring, the sign-in isn't saved (see
+[Sync](#sync)).
 
 ## Backups
 
@@ -164,9 +165,24 @@ The page keeps a pointer: the file's name, size and date, and where it is.
   so they open on any computer that links a "Projects" folder too: the same folder kept in
   sync by Dropbox, Syncthing or git, or a copy. Each computer chooses its own place for it.
 - **Other files** are kept by their full path, and open on the computer they were linked on.
-- **Safety:** pages are shared, so nothing opens by itself. A file opens when you click it;
-  a program or script (an executable, `.sh`, `.AppImage`, `.desktop`…) asks first. The page
-  can't change where a linked folder is: only Settings can.
+- **Only what you chose on this computer:** pages are shared, so a path in a page isn't
+  permission to read a file. Workspace looks at a linked file only if you picked that file on
+  this computer, or it's in a folder you linked here. Anything else says **Not linked on this
+  computer**, and nothing about it is read: **Choose this file…** opens a file dialog, and the
+  file you pick there can be used from then on. The list of what you chose stays on this
+  computer (`linked-files.json` in the data folder): it isn't synced, and it isn't in backups.
+  A file linked by its full path before this check came in needs choosing once more.
+- **Where it really is:** each time a file is shown or opened, Workspace follows symlinks and
+  checks that the real file is still inside what you chose. A symlink in a linked folder that
+  leads out of it doesn't count, and neither does a file or folder you chose that has since
+  been replaced by a symlink. On Windows, network paths (`\\server\share`) and device paths
+  in a page are refused before anything is looked at.
+- **Nothing runs from a page:** a file opens when you click it. A program or script (an
+  executable, `.sh`, `.bat`, `.lnk`, `.app`, `.AppImage`, `.desktop`…, or a file marked
+  executable) never opens from a page: Workspace offers to show it in its folder, where you can
+  open it yourself. The same goes for attachments. Previews are for images, PDFs, Word
+  documents and Excel workbooks, up to 50 MB. The page can't change where a linked folder is:
+  only Settings can.
 - **Moved or missing:** the link says so; **Locate…** points it at the new place.
 
 ## Google Drive
@@ -175,7 +191,8 @@ The page keeps a pointer: the file's name, size and date, and where it is.
 Each becomes a card with its name, kind, size and date, kept current while Drive is connected
 (renamed, changed, deleted); it opens in Drive. Workspace asks Google only for `drive.file`:
 it can see the files you pick and nothing else in your Drive. The sign-in stays on this
-computer (encrypted by the system keyring where there is one).
+computer, encrypted by the system keyring; with no secure keyring, it lasts until Workspace
+quits.
 
 **Connect it:** Settings → Connections → **Connect Google Drive…**, and allow it in the
 browser. The packages CI and releases make have Workspace's own Google client built in
@@ -246,6 +263,17 @@ it does to `workspace-hub/hub.log`.
 Open **Sync** in the sidebar (or File → Sync…) and enter your server's address. Sign in with a
 password or single sign-on, then upload this workspace or use one from the server. Setting up a
 server is covered in the [self-hosting guide](self-hosting.md).
+
+**Your sign-in is protected:**
+
+- The address must start with `https://`. Plain `http://` works only for a server on this
+  computer (`localhost`, `127.0.0.1`, `[::1]`): anywhere else it would send your password
+  unprotected, so Workspace refuses it. It also won't follow the server to another address
+  with your sign-in.
+- The sign-in is saved encrypted with the system keyring (GNOME Keyring or KWallet on Linux, the
+  Keychain on macOS, Windows' own). If there's no secure keyring, it isn't saved: you sign in
+  again after restarting Workspace, and Settings → Sync says so. A sign-in an older version
+  saved without one is used once, then removed from disk.
 
 **You choose when to sync**, like saving a file:
 

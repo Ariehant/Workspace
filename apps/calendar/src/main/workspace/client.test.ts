@@ -200,4 +200,29 @@ describe('server addresses', () => {
     expect(normaliseServer('https://example.com/workspace/')).toBe('https://example.com/workspace');
     expect(() => normaliseServer('ftp://x')).toThrow('https://');
   });
+
+  it('refuses plain HTTP to another computer, but not the local hub', () => {
+    expect(() => normaliseServer('http://notes.example.com')).toThrow(
+      "This server isn't using HTTPS, so signing in would send your password unprotected. Use its https:// address.",
+    );
+    expect(() => normaliseServer('http://192.168.0.2:3000')).toThrow(WorkspaceApiError);
+    expect(normaliseServer('http://localhost:3000')).toBe('http://localhost:3000');
+    expect(normaliseServer('http://this-computer.invalid/w/ws1')).toBe(
+      'http://this-computer.invalid/w/ws1',
+    );
+  });
+
+  it("doesn't send the token along a redirect to another origin", async () => {
+    const f = fakeFetch(
+      () => new Response(null, { status: 302, headers: { location: 'http://notes.example.com/' } }),
+    );
+    const client = new WorkspaceClient({
+      server: 'https://notes.example.com',
+      token: 'ntn_x',
+      fetch: f.fn,
+    });
+    await expect(client.request('GET', '/users/me')).rejects.toMatchObject({ code: 'insecure' });
+    expect(f.calls).toHaveLength(1);
+    expect(f.calls[0]!.init.redirect).toBe('manual');
+  });
 });

@@ -224,7 +224,9 @@ sudo systemctl enable --now workspace
   you open and works while connected. Exports are made by the server (PDFs by the browser's
   print); import and backups are desktop features.
 - **On a desktop:** open **Sync** in the sidebar and enter `https://<DOMAIN>` (see the
-  [desktop guide](desktop.md#sync)).
+  [desktop guide](desktop.md#sync)). The desktop and the calendar refuse a plain `http://`
+  address unless the server is on the same computer (`localhost`, `127.0.0.1`), so a test
+  server on another machine needs HTTPS too.
 - **Integrations:** see the [API guide](api.md).
 - **AI apps** (ChatGPT, Claude, Gemini, Grok and others): they connect at `https://<DOMAIN>/mcp`
   and sign in like you do; see [AI agents](agents.md). Cloud apps need the server on https at a
