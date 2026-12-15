@@ -114,6 +114,9 @@ export function buildServer({
   api: apiOptions,
   agents: agentOptions,
 }: ServerDeps): FastifyInstance {
+  const trusted = config.trustProxy;
+  const trustProxy =
+    typeof trusted === 'number' ? (_address: string, hop: number) => hop < trusted : trusted;
   const app = Fastify({
     logger:
       config.logLevel === 'silent'
@@ -128,7 +131,8 @@ export function buildServer({
             ],
           },
     bodyLimit: 1024 * 1024,
-    trustProxy: true,
+    // Only the configured proxies' X-Forwarded-* headers count (request.ip, protocol).
+    trustProxy,
   });
   const indexer = new Indexer(store, {
     delayMs: indexDelayMs,

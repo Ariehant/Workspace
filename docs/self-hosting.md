@@ -37,20 +37,42 @@ The first account created becomes the server admin.
 Set these in `infra/.env` ([`.env.example`](../infra/.env.example) has them all, with
 comments):
 
-| Variable                                      | What it does                                                                |
-| --------------------------------------------- | --------------------------------------------------------------------------- |
-| `DOMAIN`                                      | The address people reach the server at                                      |
-| `POSTGRES_PASSWORD`                           | The database password (use a long random value)                             |
-| `SIGNUP`                                      | Who can create accounts: `open`, `invite` (default) or `disabled`           |
-| `FORMATS_REGION`                              | Dates and numbers on published pages and forms, e.g. `GB` (default `US`)    |
-| `OIDC_*`                                      | Single sign-on providers (see [below](#single-sign-on))                     |
-| `SMTP_URL`, `SMTP_FROM`                       | Email for invites and notification digests (see [below](#email))            |
-| `S3_*`                                        | Attachments in S3 (see [below](#attachments-in-s3))                         |
-| `WEBHOOK_ALLOW_PRIVATE`, `WEBHOOK_ALLOW_HTTP` | Let webhooks reach private addresses or plain HTTP (see [below](#webhooks)) |
-| `SOURCE_URL`                                  | Where your server's source is, if you changed it (About links there; AGPL)  |
-| `UNSPLASH_ACCESS_KEY`                         | An Unsplash tab in the cover picker (searches go through the server)        |
-| `MAX_FILE_MB`                                 | The largest attachment (default 512)                                        |
-| `LOG_LEVEL`                                   | `info` (default), or `trace`, `debug`, `warn`, `error`, `fatal`, `silent`   |
+| Variable                                      | What it does                                                                                   |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `DOMAIN`                                      | The address people reach the server at                                                         |
+| `POSTGRES_PASSWORD`                           | The database password (use a long random value)                                                |
+| `SIGNUP`                                      | Who can create accounts: `open`, `invite` (default) or `disabled`                              |
+| `FORMATS_REGION`                              | Dates and numbers on published pages and forms, e.g. `GB` (default `US`)                       |
+| `OIDC_*`                                      | Single sign-on providers (see [below](#single-sign-on))                                        |
+| `SMTP_URL`, `SMTP_FROM`                       | Email for invites and notification digests (see [below](#email))                               |
+| `S3_*`                                        | Attachments in S3 (see [below](#attachments-in-s3))                                            |
+| `WEBHOOK_ALLOW_PRIVATE`, `WEBHOOK_ALLOW_HTTP` | Let webhooks reach private addresses or plain HTTP (see [below](#webhooks))                    |
+| `SOURCE_URL`                                  | Where your server's source is, if you changed it (About links there; AGPL)                     |
+| `UNSPLASH_ACCESS_KEY`                         | An Unsplash tab in the cover picker (searches go through the server)                           |
+| `TRUST_PROXY`                                 | The reverse proxies trusted to say the client's address (see [below](#behind-a-reverse-proxy)) |
+| `MAX_FILE_MB`                                 | The largest attachment (default 512)                                                           |
+| `LOG_LEVEL`                                   | `info` (default), or `trace`, `debug`, `warn`, `error`, `fatal`, `silent`                      |
+
+## Behind a reverse proxy
+
+Rate limits (sign-in, invites, share links, forms) count requests per client address. Behind a
+proxy, the server learns that address from `X-Forwarded-For`, and believes it only from the
+proxies in `TRUST_PROXY`; from anyone else the header is ignored, so a client can't make up
+addresses to get round the limits.
+
+- **Default (`loopback`):** a proxy on the same machine, such as nginx or Caddy in front of
+  `workspace.service`.
+- **The compose setup** sets `uniquelocal`: Caddy reaches the server over the compose network,
+  and the server's port isn't published. Don't publish port 3000 while that's set.
+- **Elsewhere:** list your proxy's addresses or ranges (`TRUST_PROXY=10.1.0.0/16,10.2.0.4`), or
+  give a number of hops when there's a fixed chain of proxies (a load balancer, then Caddy: `2`).
+  Make sure the outermost proxy replaces any `X-Forwarded-For` it receives from clients (Caddy
+  does by default).
+- `TRUST_PROXY=false` trusts nobody: every request counts as the proxy's address.
+
+The limits are kept in memory, per server process: a restart resets them, and with several
+servers behind a load balancer each counts on its own. Password sign-ins also lock an account
+for 15 minutes after 10 failures, whatever addresses they came from.
 
 ## Accounts and invites
 
@@ -149,6 +171,10 @@ cd infra && docker compose up -d --build
 ```
 
 Back up first: migrations only go forward.
+
+Servers before `TRUST_PROXY` believed `X-Forwarded-For` from anyone. The compose setup needs no
+change; a server you run behind your own proxy on another machine should set `TRUST_PROXY` to
+that proxy's address, or every client counts as the proxy and they share one rate limit.
 
 The desktop apps and the server speak one sync protocol version. When it changes (version 8
 adds _signal_ connections: presence, the online check and notifications, without pages), update

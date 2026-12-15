@@ -38,6 +38,9 @@ services:
       SIGNUP: ${SIGNUP:-invite}
       MAX_FILE_MB: ${MAX_FILE_MB:-512}
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      # Caddy reaches the server over the compose network (private addresses); the server
+      # isn't published, so only it can set X-Forwarded-For.
+      TRUST_PROXY: ${TRUST_PROXY:-uniquelocal}
     volumes:
       - server-files:/data/files
     depends_on:
