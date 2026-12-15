@@ -3,7 +3,10 @@ import react from '@vitejs/plugin-react';
 import { readFileSync } from 'node:fs';
 import { defineConfig, type Plugin } from 'vite';
 
-/** Strict CSP for builds (the dev server needs inline scripts for HMR). */
+/**
+ * Strict CSP for builds (the dev server needs inline scripts for HMR). The server adds what a
+ * <meta> policy can't hold (frame-ancestors) in a header of its own (apps/server/src/web.ts).
+ */
 const csp = (): Plugin => ({
   name: 'workspace-csp',
   apply: 'build',
@@ -18,8 +21,8 @@ const csp = (): Plugin => ({
           "style-src 'self' 'unsafe-inline'",
           "img-src 'self' data: blob: https: http:",
           "media-src 'self' blob: https:",
-          // PDFs (attachments, same origin), and embeds: any https page (the editor's
-          // embeds.ts), sandboxed.
+          // PDFs (attachments, same origin), and embeds: any https page, each in a frame as
+          // narrow as its kind allows (embedFrame in the editor's embeds.ts).
           "frame-src 'self' https:",
           "font-src 'self' data:",
           // The API and the sync socket, on this origin ('self' covers ws/wss in CSP3).

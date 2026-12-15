@@ -189,6 +189,51 @@ export const EMBED_PROVIDERS: readonly EmbedProvider[] = [
  */
 export const WEBSITE = 'Website';
 
+/** How a frame for an embed is set up: what it may do inside the page. */
+export interface EmbedFrame {
+  sandbox: string;
+  /** Permissions Policy features (empty: none). */
+  allow: string;
+  referrerPolicy: 'strict-origin-when-cross-origin' | 'no-referrer';
+  /** Loaded without the person's cookies for that site (`credentialless`). */
+  credentialless: boolean;
+}
+
+/** Players: scripts, their own origin (for their storage), popups to the site, fullscreen. */
+const PLAYERS = new Set(['YouTube', 'Vimeo', 'Loom', 'Spotify', 'SoundCloud']);
+
+/**
+ * The frame for each kind of embed, as narrow as it can be and still work. Players get
+ * fullscreen and picture-in-picture; tools and documents (Figma, Google Docs, Typeform...)
+ * get forms and copying to the clipboard too. Any other site gets scripts and popups only: no
+ * forms (no sign-in pages posing as part of the app), no features, no referrer, and none of
+ * the person's cookies for it. None gets top navigation, downloads or modals.
+ */
+export function embedFrame(provider: string): EmbedFrame {
+  if (provider === WEBSITE) {
+    return {
+      sandbox: 'allow-scripts allow-same-origin allow-popups',
+      allow: '',
+      referrerPolicy: 'no-referrer',
+      credentialless: true,
+    };
+  }
+  if (PLAYERS.has(provider)) {
+    return {
+      sandbox: 'allow-scripts allow-same-origin allow-popups allow-presentation',
+      allow: 'fullscreen; picture-in-picture; encrypted-media',
+      referrerPolicy: 'strict-origin-when-cross-origin',
+      credentialless: false,
+    };
+  }
+  return {
+    sandbox: 'allow-scripts allow-same-origin allow-popups allow-forms',
+    allow: 'fullscreen; clipboard-write',
+    referrerPolicy: 'strict-origin-when-cross-origin',
+    credentialless: false,
+  };
+}
+
 /** The embeddable URL for a page, or `null` if no provider supports it. */
 export function toEmbedUrl(raw: string): { provider: string; src: string } | null {
   let url: URL;

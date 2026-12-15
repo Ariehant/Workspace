@@ -10,7 +10,8 @@
     "./main": "./src/main.ts",
     "./paths": "./src/paths.ts",
     "./bridge": "./src/bridge.ts",
-    "./update-signature": "./src/update-signature.ts"
+    "./update-signature": "./src/update-signature.ts",
+    "./permissions": "./src/permissions.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",

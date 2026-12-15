@@ -43,6 +43,7 @@ describe('web app', () => {
     expect(root.statusCode).toBe(200);
     expect(root.body).toContain('<title>Workspace</title>');
     expect(root.headers['x-frame-options']).toBe('DENY');
+    expect(root.headers['content-security-policy']).toContain("frame-ancestors 'none'");
     expect(root.headers['cache-control']).toBe('no-cache');
     const route = await app.inject({ url: '/w/5d1c/anything?x=1' });
     expect(route.body).toContain('<title>Workspace</title>');

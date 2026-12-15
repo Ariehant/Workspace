@@ -278,7 +278,11 @@ test('embeds show any https site; plain http offers a bookmark instead', async (
   await editor(window).getByLabel('Embed link').press('Enter');
   const frame = editor(window).locator('.ws-embed iframe');
   await expect(frame).toHaveAttribute('src', 'https://example.com/robot-spec');
-  await expect(frame).toHaveAttribute('sandbox', /allow-scripts/);
+  // A site of anyone's: scripts and popups, no forms, no features, none of the person's cookies.
+  await expect(frame).toHaveAttribute('sandbox', 'allow-scripts allow-same-origin allow-popups');
+  await expect(frame).toHaveAttribute('allow', '');
+  await expect(frame).toHaveAttribute('credentialless', '');
+  await expect(frame).toHaveAttribute('referrerpolicy', 'no-referrer');
   await expect(editor(window).getByTestId('embed-site')).toHaveText('example.com');
   await editor(window).locator('p').last().click();
 

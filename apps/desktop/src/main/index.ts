@@ -11,7 +11,8 @@ import {
   restoreBackup,
 } from '@workspace/storage-local';
 import { unzipSync } from 'fflate';
-import { BrowserWindow, Menu, app, nativeTheme, powerMonitor, shell } from 'electron';
+import { limitPermissions } from '@workspace/hub/permissions';
+import { BrowserWindow, Menu, app, nativeTheme, powerMonitor, session, shell } from 'electron';
 import type { ThemeSource } from '../shared/ipc';
 import { createAutomations } from './automations';
 import { asideDir, registerExport } from './export';
@@ -354,6 +355,12 @@ app.on('second-instance', (_event, argv) => {
 });
 
 app.whenReady().then(() => {
+  // The clipboard and fullscreen for the app's page; embeds get no camera, location and so on.
+  limitPermissions(
+    session.defaultSession,
+    (url) =>
+      url.startsWith('file:') || (isDev && url.startsWith(process.env.ELECTRON_RENDERER_URL!)),
+  );
   registerFiles(files, store, {
     fetchMissing: (id) => sync.fetchFile(id),
     onImported: () => sync.fileAdded(),
