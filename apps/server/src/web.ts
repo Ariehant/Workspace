@@ -8,6 +8,11 @@ import { join } from 'node:path';
 import fastifyStatic from '@fastify/static';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 
+/** The web app page's header policy (the full policy is the page's own <meta>). */
+export const APP_CSP = ["frame-ancestors 'none'", "object-src 'none'", "base-uri 'none'"].join(
+  '; ',
+);
+
 export function webApp(app: FastifyInstance, webDir: string | null) {
   if (!webDir || !existsSync(join(webDir, 'index.html'))) {
     app.setNotFoundHandler((request, reply) =>
@@ -39,6 +44,9 @@ export function webApp(app: FastifyInstance, webDir: string | null) {
       .header('x-content-type-options', 'nosniff')
       // Never inside someone else's frame (clickjacking).
       .header('x-frame-options', 'DENY')
+      // On top of the app's own policy (a <meta> in index.html, apps/web/vite.config.ts), what
+      // only a header can say; browsers enforce both.
+      .header('content-security-policy', APP_CSP)
       .header('referrer-policy', 'strict-origin-when-cross-origin')
       .sendFile('index.html', { cacheControl: false });
   app.get('/', (_request, reply) => page(reply));

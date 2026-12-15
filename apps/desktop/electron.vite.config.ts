@@ -18,12 +18,15 @@ const csp = (): Plugin => ({
           "style-src 'self' 'unsafe-inline'",
           "img-src 'self' data: blob: https: http: ws-file:",
           "media-src 'self' blob: https: ws-file:",
-          // PDFs (ws-file:), and embeds: any https page (the editor's embeds.ts), sandboxed.
+          // PDFs (ws-file:), and embeds: any https page, each in a frame as narrow as its kind
+          // allows (embedFrame in the editor's embeds.ts).
           'frame-src ws-file: https:',
           "font-src 'self' data:",
           "connect-src 'self' ws-file:",
           "object-src 'none'",
           "base-uri 'none'",
+          // Forms never submit anywhere (the app's own handle submit in script).
+          "form-action 'none'",
         ].join('; '),
       },
       injectTo: 'head-prepend',

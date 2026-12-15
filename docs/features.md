@@ -56,7 +56,10 @@ planned is in [PHASE7.md](PHASE7.md).
   named above it and a link to open it, since some sites refuse frames), with links from
   YouTube, Vimeo, Loom, Figma, CodePen, Google Maps, Google Docs, Sheets, Slides, Forms and
   Drive, GitHub Gists, Miro, X, Spotify, SoundCloud, Typeform, Airtable and Excalidraw turned
-  into their players. Pasting a link offers Mention, Bookmark or Embed.
+  into their players. Pasting a link offers Mention, Bookmark or Embed. Each frame gets only
+  what its kind needs: players fullscreen, tools and documents forms and copying too, and any
+  other site scripts and links only (no forms, none of your cookies for it, no referrer). No
+  embed can use the camera, microphone or location, or move the app's page.
 - **Tabs** (`/tabs`): content in tabs, one shown at a time. Click the open tab to rename it; `+`
   adds one and `×` deletes the open one; arrow keys move between them. Which tab is open is
   your own (it isn't saved in the page), and moving the cursor into a hidden tab opens it.

@@ -9,7 +9,8 @@
     "./client": "./src/client.ts",
     "./main": "./src/main.ts",
     "./paths": "./src/paths.ts",
-    "./bridge": "./src/bridge.ts"
+    "./bridge": "./src/bridge.ts",
+    "./permissions": "./src/permissions.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
