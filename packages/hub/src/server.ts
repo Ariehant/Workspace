@@ -43,6 +43,13 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import { AGENTS_SETTING, API_PATH, MCP_PATH, localApi } from './api';
 import { HUB_API, HUB_PORT, dbPath, filesDir, hubFilePath, lockPath, type HubFile } from './paths';
 import { HubStore } from './store';
+import {
+  AgentInputError,
+  addAgentClient,
+  agentClients,
+  removeAgentClient,
+  updateAgentClient,
+} from './agents';
 import { Upstream, UpstreamError, type AccessNews } from './upstream';
 
 export interface HubOptions {
@@ -82,6 +89,7 @@ const PING_MS = 30_000;
 /** Attachments up to this size. */
 const MAX_FILE_BYTES = 1024 * 1024 * 1024;
 const SYNC_PATH = /^\/api\/sync\/([A-Za-z0-9_-]{1,128})$/;
+const AGENT_CLIENT_PATH = /^\/hub\/agents\/clients(?:\/([A-Za-z0-9_-]{16,64}))?$/;
 const HUB_WORKSPACE_PATH = /^\/hub\/(upstream|sync|status)\/([A-Za-z0-9_-]{1,128})$/;
 const FILE_PATH = /^\/api\/workspaces\/([A-Za-z0-9_-]{1,128})\/files\/([A-Za-z0-9_.-]{1,128})$/;
 /** The person on this computer, as the hub's presence names them. */
@@ -288,7 +296,33 @@ export async function startHub(options: HubOptions): Promise<RunningHub> {
         const body = await readJson(request);
         store.setSetting(AGENTS_SETTING, body.enabled === true);
       }
-      return json(res, 200, { enabled: store.setting(AGENTS_SETTING, false) });
+      return json(res, 200, {
+        enabled: store.setting(AGENTS_SETTING, false),
+        clients: agentClients(store),
+      });
+    }
+    // The AI apps set up here (see agents.ts): add, change what one may do, remove.
+    const agentPath = AGENT_CLIENT_PATH.exec(url.pathname);
+    if (agentPath) {
+      const id = agentPath[1];
+      try {
+        if (!id && method === 'POST') {
+          return json(res, 201, addAgentClient(store, await readJson(request)));
+        }
+        if (id && method === 'POST') {
+          const changed = updateAgentClient(store, id, await readJson(request));
+          return changed ? json(res, 200, changed) : fail(res, 404, 'not_found', 'No such app');
+        }
+        if (id && method === 'DELETE') {
+          return removeAgentClient(store, id)
+            ? json(res, 200, { removed: true })
+            : fail(res, 404, 'not_found', 'No such app');
+        }
+      } catch (error) {
+        if (error instanceof AgentInputError) return fail(res, 400, 'invalid', error.message);
+        throw error;
+      }
+      return fail(res, 405, 'method_not_allowed', 'Not allowed');
     }
     const v1 = API_PATH.exec(url.pathname);
     if (v1) {
