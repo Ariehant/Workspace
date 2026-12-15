@@ -78,3 +78,12 @@ export const me = async (): Promise<Me | null> => {
     throw error;
   }
 };
+
+/**
+ * Where to go after signing in, when an app (an AI agent connecting over OAuth) sent the
+ * person here: only this server's own authorization page.
+ */
+export function nextAfterSignIn(): string | null {
+  const next = new URLSearchParams(location.search).get('next');
+  return next && next.startsWith('/oauth/authorize?') && !next.includes('\\') ? next : null;
+}

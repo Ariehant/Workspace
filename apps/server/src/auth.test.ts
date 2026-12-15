@@ -81,6 +81,7 @@ describe('password accounts', () => {
       providers: [{ id: 'fake', name: 'Fake' }],
       unsplash: false,
       source: 'https://github.com/ariehant/workspace',
+      mcpUrl: expect.stringMatching(/^http:\/\/localhost:\d+\/mcp$/),
     });
     const admin = await s.signup('Ada@Lab.io');
     expect(admin.res.statusCode).toBe(201);
@@ -432,6 +433,33 @@ describe('single sign-on', () => {
 
     idp.account = { sub: 'g-4' };
     expect((await signIn(s)).body).toContain('did not share an email');
+  });
+
+  it('goes back to an app’s authorization page after signing in (an AI agent connecting)', async () => {
+    const s = await setup({ SIGNUP: 'open' });
+    idp.account = { sub: 'g-9', email: 'ada@lab.io', email_verified: true, name: 'Ada' };
+    const next = '/oauth/authorize?client_id=abc&response_type=code';
+    const start = await s.get(`/api/auth/oidc/fake/start?next=${encodeURIComponent(next)}`);
+    const kept = start.cookies.find((c) => c.name === 'ws_next');
+    expect(kept?.value).toBe(next);
+    expect(kept?.sameSite).toBe('Lax');
+    const back = await idp.authorize(start.headers.location as string);
+    const done = await s.app.inject({
+      url: back.pathname + back.search,
+      headers: { cookie: `ws_next=${encodeURIComponent(next)}` },
+    });
+    expect(done.headers.location).toBe(next);
+    // Anywhere else isn't kept, and a tampered cookie goes home.
+    const other = await s.get(
+      `/api/auth/oidc/fake/start?next=${encodeURIComponent('https://evil.example')}`,
+    );
+    expect(other.cookies.find((c) => c.name === 'ws_next')).toBeUndefined();
+    const again = await idp.authorize(other.headers.location as string);
+    const home = await s.app.inject({
+      url: again.pathname + again.search,
+      headers: { cookie: `ws_next=${encodeURIComponent('//evil.example')}` },
+    });
+    expect(home.headers.location).toBe('/');
   });
 
   it('hands the desktop app a one-time code on its loopback port', async () => {

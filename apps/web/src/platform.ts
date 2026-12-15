@@ -424,9 +424,11 @@ export function createWebPlatform(options: {
       request: (method, path, body) =>
         api(
           method,
-          path === 'me' || path.startsWith('me/')
+          path === 'me' || path.startsWith('me/') || path === 'config'
             ? `/api/auth/${path}`
-            : `/api/workspaces/${workspace.id}/${path}`,
+            : path.startsWith('agents/connections')
+              ? `/api/${path}`
+              : `/api/workspaces/${workspace.id}/${path}`,
           body,
         ),
     },

@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import {
   ApiError,
   api,
+  nextAfterSignIn,
   type InviteInfo,
   type Me,
   type RemoteWorkspace,
@@ -175,7 +176,7 @@ export function SignIn({
             {info.providers.map((p) => (
               <a
                 key={p.id}
-                href={`/api/auth/oidc/${encodeURIComponent(p.id)}/start?client=web${invite ? `&invite=${encodeURIComponent(invite)}` : ''}`}
+                href={`/api/auth/oidc/${encodeURIComponent(p.id)}/start?client=web${invite ? `&invite=${encodeURIComponent(invite)}` : ''}${nextAfterSignIn() ? `&next=${encodeURIComponent(nextAfterSignIn()!)}` : ''}`}
                 className="flex h-9 items-center justify-center gap-2 rounded-md border border-line text-sm font-medium hover:bg-hover"
               >
                 <KeyRound size={14} /> Continue with {p.name}

@@ -40,7 +40,7 @@ import {
   type SyncConnection,
 } from '@workspace/sync';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { API_PATH, localApi } from './api';
+import { AGENTS_SETTING, API_PATH, MCP_PATH, localApi } from './api';
 import { HUB_API, HUB_PORT, dbPath, filesDir, hubFilePath, lockPath, type HubFile } from './paths';
 import { HubStore } from './store';
 import { Upstream, UpstreamError, type AccessNews } from './upstream';
@@ -179,7 +179,7 @@ export async function startHub(options: HubOptions): Promise<RunningHub> {
     }
   };
   const upstream: Upstream = new Upstream(store, sync, filesDir(dir), passOn, log);
-  const api = localApi(store, sync, () => `http://127.0.0.1:${port}`);
+  const api = localApi(store, sync, () => `http://127.0.0.1:${port}`, version);
   const sockets = new Set<WebSocket>();
   let requests = 0;
   let lastUsed = Date.now();
@@ -279,6 +279,16 @@ export async function startHub(options: HubOptions): Promise<RunningHub> {
       json(res, 200, { ok: true });
       setImmediate(() => void close());
       return;
+    }
+    // AI apps on this computer (through the stdio bridge), and their switch.
+    const agent = MCP_PATH.exec(url.pathname);
+    if (agent) return api.mcp(request, res, agent[1]!);
+    if (url.pathname === '/hub/agents') {
+      if (method === 'POST') {
+        const body = await readJson(request);
+        store.setSetting(AGENTS_SETTING, body.enabled === true);
+      }
+      return json(res, 200, { enabled: store.setting(AGENTS_SETTING, false) });
     }
     const v1 = API_PATH.exec(url.pathname);
     if (v1) {

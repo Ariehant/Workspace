@@ -25,6 +25,8 @@ import { ApiError, parseVersion } from '@workspace/api-model';
 import { MEMBERS_DOC_ID, WORKSPACE_DOC_ID, isTreeDocId, pageUrl, userNames } from '@workspace/core';
 import type { AccessScope, SyncHub } from '@workspace/sync';
 import * as Y from 'yjs';
+import { callsWriteTool, handleMcpRequest } from '@workspace/mcp';
+import { READ_ONLY_HEADER } from './paths';
 import type { HubStore } from './store';
 
 /** Who the local API acts as: the apps on this computer. */
@@ -36,20 +38,25 @@ export const API_PATH = /^\/w\/([A-Za-z0-9_-]{1,128})\/v1(\/.*)$/;
 
 const MAX_BODY = 500 * 1024;
 
-const client = (workspaceId: string): ApiClient => ({
+const client = (workspaceId: string, canWrite = true): ApiClient => ({
   id: LOCAL_CLIENT_ID,
   workspaceId,
   name: 'This computer',
   icon: null,
   capabilities: {
     readContent: true,
-    updateContent: true,
-    insertContent: true,
+    updateContent: canWrite,
+    insertContent: canWrite,
     readComments: true,
-    insertComments: true,
+    insertComments: canWrite,
     userInfo: 'noEmail',
   },
 });
+
+/** The hub setting: whether AI apps on this computer may connect (off until turned on). */
+export const AGENTS_SETTING = 'agents.enabled';
+/** The MCP path: `/w/<workspace>/mcp`. */
+export const MCP_PATH = /^\/w\/([A-Za-z0-9_-]{1,128})\/mcp$/;
 
 export interface LocalApi {
   handle(
@@ -58,6 +65,8 @@ export interface LocalApi {
     workspaceId: string,
     path: string,
   ): Promise<void>;
+  /** MCP for AI apps on this computer (through the stdio bridge). */
+  mcp(request: IncomingMessage, res: ServerResponse, workspaceId: string): Promise<void>;
 }
 
 export function localApi(
@@ -65,6 +74,8 @@ export function localApi(
   sync: SyncHub,
   /** The hub's address, for links to attachments. */
   baseUrl: () => string,
+  /** The hub's version (what MCP clients are told). */
+  version = '0.0.0',
 ): LocalApi {
   const table = new RouteTable();
   userRoutes(table.router);
@@ -205,7 +216,91 @@ export function localApi(
     }
   }
 
+  /** The routes MCP tools call: the API's, and page content (loaded the first time). */
+  let mcpRoutes: Promise<RouteTable> | null = null;
+  const contentRoutes = () =>
+    (mcpRoutes ??= import('@workspace/api-core/content').then(
+      ({ markdownRoutes, commentRoutes }) => {
+        const routes = new RouteTable();
+        for (const add of [
+          userRoutes,
+          pageRoutes,
+          databaseRoutes,
+          searchRoutes,
+          markdownRoutes,
+          commentRoutes,
+        ])
+          add(routes.router);
+        return routes;
+      },
+    ));
+
+  const mcpError = (res: ServerResponse, status: number, error: string, message: string) =>
+    send(res, status, { error, error_description: message });
+
   return {
+    async mcp(request, res, workspaceId) {
+      // Only programs on this computer, never a web page (DNS rebinding, a page guessing ports).
+      if (request.headers.origin) {
+        return mcpError(res, 403, 'forbidden', 'Web pages can’t use this.');
+      }
+      if (!store.setting(AGENTS_SETTING, false)) {
+        return mcpError(
+          res,
+          403,
+          'agents_off',
+          'AI apps on this computer are turned off. Turn them on in Workspace: Settings → AI apps on this computer.',
+        );
+      }
+      if (!store.hasWorkspace(workspaceId)) {
+        return mcpError(res, 404, 'not_found', `No workspace ${workspaceId} on this computer.`);
+      }
+      let body: unknown;
+      try {
+        body = request.method === 'POST' ? await readBody(request) : undefined;
+      } catch (error) {
+        return mcpError(res, 400, 'invalid_request', (error as Error).message);
+      }
+      const canWrite = request.headers[READ_ONLY_HEADER] !== 'read';
+      if (!canWrite && callsWriteTool(body)) {
+        return mcpError(
+          res,
+          403,
+          'insufficient_scope',
+          'This connection may only read (it was set up as Read only).',
+        );
+      }
+      try {
+        const view = new ApiView(
+          host,
+          client(workspaceId, canWrite),
+          '2022-06-28',
+          await accessOf(workspaceId),
+        );
+        await view.prepare();
+        const headers = new Headers();
+        for (const [key, value] of Object.entries(request.headers)) {
+          if (typeof value === 'string') headers.set(key, value);
+        }
+        const response = await handleMcpRequest(
+          new Request(`http://hub${request.url ?? '/'}`, { method: request.method, headers }),
+          { view, routes: await contentRoutes(), canWrite },
+          { name: 'workspace', version: version },
+          body,
+        );
+        const out = Buffer.from(await response.arrayBuffer());
+        const head: Record<string, string> = {};
+        response.headers.forEach((value, key) => {
+          if (key !== 'content-length' && key !== 'transfer-encoding') head[key] = value;
+        });
+        res.writeHead(response.status, { ...head, 'content-length': out.length });
+        res.end(out);
+      } catch (error) {
+        console.error('MCP request failed', error);
+        mcpError(res, 500, 'internal', 'Unexpected error occurred.');
+      }
+    },
+
     async handle(request, res, workspaceId, path) {
       const url = new URL(path, 'http://hub');
       const method = request.method ?? 'GET';
