@@ -55,11 +55,19 @@ export class RateLimiter {
     b.tokens = Math.min(this.burst, b.tokens + ((now - b.at) / 1000) * this.perSecond);
     b.at = now;
     this.buckets.set(key, b);
+    if (this.buckets.size > 10_000) this.prune(now);
     if (b.tokens >= 1) {
       b.tokens -= 1;
       return 0;
     }
     return Math.ceil((1 - b.tokens) / this.perSecond);
+  }
+
+  /** Forget buckets that have filled up again (they'd start full anyway). */
+  private prune(now: number) {
+    for (const [key, b] of this.buckets) {
+      if (b.tokens + ((now - b.at) / 1000) * this.perSecond >= this.burst) this.buckets.delete(key);
+    }
   }
 }
 

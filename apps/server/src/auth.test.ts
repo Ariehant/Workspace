@@ -289,6 +289,32 @@ describe('password accounts', () => {
     expect(codes[20]).toBe(429);
   });
 
+  it('believes X-Forwarded-For only from the proxies it trusts', async () => {
+    const attempts = async (env: Record<string, string>, from: string) => {
+      const s = await setup(env);
+      const codes: number[] = [];
+      for (let i = 0; i < 21; i++) {
+        const res = await s.app.inject({
+          method: 'POST',
+          url: '/api/auth/login',
+          payload: { email: `u${i}@x.io`, password: 'guess' },
+          // A new made-up client address every time.
+          headers: { 'x-workspace-client': 'test', 'x-forwarded-for': `198.51.100.${i}` },
+          remoteAddress: from,
+        });
+        codes.push(res.statusCode);
+      }
+      return codes;
+    };
+    // By default only a proxy on this machine is trusted: anyone else's header is ignored,
+    // so changing it doesn't get round the per-address limit.
+    expect((await attempts({}, '203.0.113.9'))[20]).toBe(429);
+    expect((await attempts({ TRUST_PROXY: '10.0.0.0/8' }, '203.0.113.9'))[20]).toBe(429);
+    // From the trusted proxy, each forwarded address is its own client.
+    expect((await attempts({ TRUST_PROXY: '10.0.0.0/8' }, '10.0.0.5'))[20]).toBe(401);
+    expect((await attempts({}, '127.0.0.1'))[20]).toBe(401);
+  });
+
   it('shuts out disabled accounts', async () => {
     const s = await setup();
     const admin = await s.signup('ada@lab.io');

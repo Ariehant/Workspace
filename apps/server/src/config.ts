@@ -1,4 +1,6 @@
 /** Server settings, read from the environment (see infra/.env.example). */
+import { isIP } from 'node:net';
+
 /** The project's own source code. */
 export const UPSTREAM_SOURCE = 'https://github.com/ariehant/workspace';
 
@@ -52,6 +54,13 @@ export interface Config {
    * to the people using it); the apps link to it from About.
    */
   sourceUrl: string;
+  /**
+   * Which reverse proxies may say who the client is (`X-Forwarded-For`, `-Proto`, `-Host`):
+   * addresses, CIDR ranges or the names `loopback`, `linklocal` and `uniquelocal`; a number
+   * of hops; or false for none. Anyone else's forwarded headers are ignored, so they can't
+   * pose as another address to get round per-address rate limits.
+   */
+  trustProxy: false | number | string[];
 }
 
 export interface OidcProvider {
@@ -64,6 +73,36 @@ export interface OidcProvider {
 }
 
 export class ConfigError extends Error {}
+
+const PROXY_NAMES = ['loopback', 'linklocal', 'uniquelocal'];
+
+/** `TRUST_PROXY`: a problem, or the setting. */
+function parseTrustProxy(raw: string | undefined): string | Config['trustProxy'] {
+  const value = raw?.trim().toLowerCase() || 'loopback';
+  if (value === 'false' || value === 'none') return false;
+  if (/^\d+$/.test(value)) {
+    const hops = Number(value);
+    return hops >= 1 && hops <= 10 ? hops : 'TRUST_PROXY: a number of hops is from 1 to 10';
+  }
+  if (value === 'true' || value === '*') {
+    return 'TRUST_PROXY: name the proxies (addresses or ranges), not every address';
+  }
+  const entries = value
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  for (const entry of entries) {
+    if (PROXY_NAMES.includes(entry)) continue;
+    const [address, prefix, extra] = entry.split('/');
+    const family = isIP(address ?? '');
+    const bits = family === 6 ? 128 : 32;
+    const prefixOk = prefix === undefined || (/^\d{1,3}$/.test(prefix) && Number(prefix) <= bits);
+    if (!family || !prefixOk || extra !== undefined) {
+      return `TRUST_PROXY: "${entry}" is not an address, a range or one of ${PROXY_NAMES.join(', ')}`;
+    }
+  }
+  return entries;
+}
 
 const LOG_LEVELS = ['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'] as const;
 
@@ -151,6 +190,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (!/^https?:\/\//.test(unsplashUrl)) problems.push('UNSPLASH_API_URL must be an http(s) URL');
   const sourceUrl = env.SOURCE_URL?.trim() || UPSTREAM_SOURCE;
   if (!/^https?:\/\//.test(sourceUrl)) problems.push('SOURCE_URL must be an http(s) URL');
+  const trustProxy = parseTrustProxy(env.TRUST_PROXY);
+  if (typeof trustProxy === 'string') problems.push(trustProxy);
   const smtpFrom = env.SMTP_FROM?.trim() || null;
   if (smtpUrl && !smtpFrom) problems.push('SMTP_FROM is required with SMTP_URL');
   const config: Config = {
@@ -169,6 +210,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     formatsRegion,
     unsplash: unsplashKey ? { accessKey: unsplashKey, apiUrl: unsplashUrl } : null,
     sourceUrl,
+    trustProxy: typeof trustProxy === 'string' ? false : trustProxy,
     webhooks: {
       allowPrivate: env.WEBHOOK_ALLOW_PRIVATE === 'true',
       allowHttp: env.WEBHOOK_ALLOW_HTTP === 'true',

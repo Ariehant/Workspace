@@ -50,6 +50,23 @@ describe('config', () => {
     }
   });
 
+  it('trusts only the reverse proxies it is told about', () => {
+    const trust = (TRUST_PROXY?: string) =>
+      loadConfig({ DATABASE_URL: 'postgres://db/w', TRUST_PROXY }).trustProxy;
+    expect(trust()).toEqual(['loopback']);
+    expect(trust('false')).toBe(false);
+    expect(trust('none')).toBe(false);
+    expect(trust('2')).toBe(2);
+    expect(trust('uniquelocal, 203.0.113.7, 2001:db8::/32')).toEqual([
+      'uniquelocal',
+      '203.0.113.7',
+      '2001:db8::/32',
+    ]);
+    for (const bad of ['true', '*', '0', '11', 'proxy.lab.io', '10.0.0.0/33', '::1/129', '1.2.3']) {
+      expect(() => trust(bad), bad).toThrow(/TRUST_PROXY/);
+    }
+  });
+
   it('reads OIDC providers', () => {
     const config = loadConfig({
       DATABASE_URL: 'postgres://db/w',
