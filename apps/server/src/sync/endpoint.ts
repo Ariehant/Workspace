@@ -27,7 +27,22 @@ export interface SyncOptions {
   compactThreshold?: number;
   /** Most sockets one user may have open. */
   maxSocketsPerUser?: number;
+  /**
+   * Most sockets still being checked (signed in? a member?) at once; past it, upgrades get
+   * 503 and clients retry with backoff. Keeps a flood of unauthenticated sockets small.
+   */
+  maxPending?: number;
+  /** A socket not checked by then is closed. */
+  authTimeoutMs?: number;
 }
+
+/**
+ * What a socket may send before it's been checked: the hello and a first push. The socket
+ * is paused meanwhile (nothing more is read off the network), so only what arrived in the
+ * same reads waits here; more than this is refused rather than kept in memory.
+ */
+export const EARLY_MESSAGES = 16;
+export const EARLY_BYTES = 1024 * 1024;
 
 const PATH = /^\/api\/sync\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 
@@ -48,6 +63,8 @@ export function syncEndpoint(app: FastifyInstance, ctx: ServerContext, options: 
     compactEveryMs = null,
     compactThreshold = 500,
     maxSocketsPerUser = 50,
+    maxPending = 256,
+    authTimeoutMs = 10_000,
   } = options;
   const { store } = ctx;
   const publicOrigin = new URL(ctx.config.publicUrl).origin;
@@ -67,6 +84,8 @@ export function syncEndpoint(app: FastifyInstance, ctx: ServerContext, options: 
     perMessageDeflate: false,
   });
   const clients = new Map<WebSocket, Client>();
+  /** Sockets being checked: their user, once the session is known (for the per-user cap). */
+  const pending = new Map<WebSocket, string | null>();
 
   /** The session token of an upgrade request; cookies only from our own origin. */
   function tokenOf(request: IncomingMessage): string | null {
@@ -81,11 +100,38 @@ export function syncEndpoint(app: FastifyInstance, ctx: ServerContext, options: 
   }
 
   async function accept(ws: WebSocket, request: IncomingMessage, workspaceId: string) {
-    // Messages that arrive while the session is being checked wait their turn.
+    pending.set(ws, null);
+    const timeout = setTimeout(() => ws.terminate(), authTimeoutMs);
+    timeout.unref();
+    try {
+      await check(ws, request, workspaceId);
+    } finally {
+      clearTimeout(timeout);
+      pending.delete(ws);
+      // Refused: read again, so the close handshake can finish.
+      if (ws.readyState === ws.CLOSING) ws.resume();
+    }
+  }
+
+  async function check(ws: WebSocket, request: IncomingMessage, workspaceId: string) {
+    // Messages that arrive while the session is being checked wait their turn, a few at
+    // most: the socket is paused (see EARLY_BYTES).
     const early: { data: RawData; binary: boolean }[] = [];
-    const hold = (data: RawData, binary: boolean) => early.push({ data, binary });
+    let earlyBytes = 0;
+    const hold = (data: RawData, binary: boolean) => {
+      earlyBytes += Array.isArray(data)
+        ? data.reduce((n, b) => n + b.length, 0)
+        : (data as Buffer | ArrayBuffer).byteLength;
+      if (early.length >= EARLY_MESSAGES || earlyBytes > EARLY_BYTES) {
+        early.length = 0;
+        ws.close(1008, 'Too much before signing in');
+        return;
+      }
+      early.push({ data, binary });
+    };
     ws.on('message', hold);
     ws.on('error', (error) => app.log.debug({ err: error }, 'sync socket error'));
+    ws.pause();
 
     const token = tokenOf(request);
     const found = token ? await store.accounts.sessionByToken(token) : null;
@@ -93,14 +139,18 @@ export function syncEndpoint(app: FastifyInstance, ctx: ServerContext, options: 
       ws.close(CloseCode.unauthenticated, 'Sign in again');
       return;
     }
+    if (ws.readyState !== ws.OPEN) return;
+    pending.set(ws, found.user.id);
     await touch(ctx, found.session);
     const role = await store.roleOf(workspaceId, found.user.id);
     if (!role) {
       ws.close(CloseCode.forbidden, 'No access to this workspace');
       return;
     }
+    // Open sockets and ones being checked alongside this one (all at once, they'd race).
     let open = 0;
     for (const c of clients.values()) if (c.userId === found.user.id) open++;
+    for (const [other, userId] of pending) if (other !== ws && userId === found.user.id) open++;
     if (open >= maxSocketsPerUser) {
       ws.close(1013, 'Too many connections');
       return;
@@ -151,6 +201,7 @@ export function syncEndpoint(app: FastifyInstance, ctx: ServerContext, options: 
       connection.onSocketClosed();
     });
     for (const m of early) receive(m.data, m.binary);
+    ws.resume();
     app.log.debug({ userId: found.user.id, workspaceId }, 'sync connected');
   }
 
@@ -160,6 +211,12 @@ export function syncEndpoint(app: FastifyInstance, ctx: ServerContext, options: 
     socket.on('error', () => {});
     if (!match) {
       socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+      return;
+    }
+    if (pending.size >= maxPending) {
+      socket.end(
+        'HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nRetry-After: 1\r\nContent-Length: 0\r\n\r\n',
+      );
       return;
     }
     wss.handleUpgrade(request, socket, head, (ws) => {

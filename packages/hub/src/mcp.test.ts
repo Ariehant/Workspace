@@ -53,13 +53,24 @@ async function setup() {
   return { dir, hub, desktop };
 }
 
+/** Set an app up, as Settings → AI apps on this computer does (through the hub's API). */
+async function setUp(hub: RunningHub, access: 'read' | 'write', workspaceId = 'ws1') {
+  const res = await fetch(`http://127.0.0.1:${hub.port}/hub/agents/clients`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${hub.token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'Claude Desktop', workspaceId, access }),
+  });
+  expect(res.status).toBe(201);
+  return ((await res.json()) as Json).id as string;
+}
+
 /** An agent connected through the bridge (no stdio: an in-memory pair). */
-async function agent(dir: string, readOnly = false) {
+async function agent(dir: string, clientId: string) {
   const [toBridge, toAgent] = InMemoryTransport.createLinkedPair();
   void runBridge({
     dir,
     workspaceId: 'ws1',
-    readOnly,
+    clientId,
     spawnHub: () => {
       void startHub({ dir, version: 'test', port: 0 }).then((h) => hubs.push(h));
     },
@@ -74,15 +85,16 @@ async function agent(dir: string, readOnly = false) {
 describe('AI apps on this computer', () => {
   it('stay out until turned on, then work in the workspace, live', async () => {
     const { dir, hub, desktop } = await setup();
+    const id = await setUp(hub, 'write');
     // Off by default: the agent is told how to turn it on.
-    await expect(agent(dir)).rejects.toThrow(/turned off/);
+    await expect(agent(dir, id)).rejects.toThrow(/turned off/);
     await fetch(`http://127.0.0.1:${hub.port}/hub/agents`, {
       method: 'POST',
       headers: { authorization: `Bearer ${hub.token}`, 'content-type': 'application/json' },
       body: JSON.stringify({ enabled: true }),
     });
 
-    const client = await agent(dir);
+    const client = await agent(dir, id);
     const found = (await client.callTool({ name: 'search', arguments: { query: 'Rob' } }))
       .structuredContent as Json;
     expect(found.results).toEqual([
@@ -109,10 +121,11 @@ describe('AI apps on this computer', () => {
     expect(read.text).toContain('Calibrate the arm');
   });
 
-  it('read-only bridges can’t write; web pages can’t reach it', async () => {
+  it('the hub decides what each app may do, from how it was set up', async () => {
     const { dir, hub } = await setup();
     hub.store.setSetting('agents.enabled', true);
-    const client = await agent(dir, true);
+    const id = await setUp(hub, 'read');
+    const client = await agent(dir, id);
     const names = (await client.listTools()).tools.map((t) => t.name);
     expect(names).toContain('fetch');
     expect(names).not.toContain('create_page');
@@ -123,6 +136,42 @@ describe('AI apps on this computer', () => {
         arguments: { parent_id: ROBOTS, parent_type: 'page', title: 'x' },
       }),
     ).rejects.toThrow(/may only read/);
+
+    // Asking the hub directly, without saying which app: refused, whatever else it sends.
+    const post = (headers: Record<string, string>) =>
+      fetch(`http://127.0.0.1:${hub.port}/w/ws1/mcp`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${hub.token}`,
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          ...headers,
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+      });
+    expect((await post({})).status).toBe(403);
+    expect((await post({ 'x-workspace-agent': 'made-up-id-0123456789' })).status).toBe(403);
+    expect((await post({ 'x-workspace-access': 'write' })).status).toBe(403);
+    expect((await post({ 'x-workspace-agent': id })).status).toBe(200);
+
+    // Read and edit, once the person says so (a new connection gets the new tools).
+    await fetch(`http://127.0.0.1:${hub.port}/hub/agents/clients/${id}`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${hub.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ access: 'write' }),
+    });
+    const editor = await agent(dir, id);
+    expect((await editor.listTools()).tools.map((t) => t.name)).toContain('create_page');
+
+    // Removed: it can't connect any more. Set up for another workspace: not this one.
+    await fetch(`http://127.0.0.1:${hub.port}/hub/agents/clients/${id}`, {
+      method: 'DELETE',
+      headers: { authorization: `Bearer ${hub.token}` },
+    });
+    await expect(agent(dir, id)).rejects.toThrow(/isn’t set up/);
+    hub.store.ensureWorkspace('ws2', 'Other');
+    await expect(agent(dir, await setUp(hub, 'write', 'ws2'))).rejects.toThrow(/isn’t set up/);
+
     // A browser page (an Origin) is refused, even with the token.
     const page = await fetch(`http://127.0.0.1:${hub.port}/w/ws1/mcp`, {
       method: 'POST',
@@ -136,25 +185,44 @@ describe('AI apps on this computer', () => {
     expect(page.status).toBe(403);
   });
 
+  it('a workspace synced with a server shows only what the server gave', async () => {
+    const { dir, hub } = await setup();
+    hub.store.setSetting('agents.enabled', true);
+    const client = await agent(dir, await setUp(hub, 'read'));
+    const search = async () =>
+      (
+        (await client.callTool({ name: 'search', arguments: { query: 'Rob' } }))
+          .structuredContent as Json
+      ).results as Json[];
+    // Never synced with a server: all the person's own.
+    expect(await search()).toHaveLength(1);
+    // Linked, before the server has said anything (or when it gives no scopes): nothing.
+    hub.store.setUpstream('ws1', 'https://workspace.example');
+    expect(await search()).toEqual([]);
+  });
+
   it('starts the hub itself when none is running', async () => {
     const { dir, hub } = await setup();
     hub.store.setSetting('agents.enabled', true);
+    const id = await setUp(hub, 'read');
     await hub.close();
     hubs.splice(hubs.indexOf(hub), 1);
     rmSync(hubFilePath(dir), { force: true });
-    const client = await agent(dir);
+    const client = await agent(dir, id);
     const found = (await client.callTool({ name: 'search', arguments: { query: 'Robots' } }))
       .structuredContent as Json;
     expect(found.results.map((r: Json) => r.title)).toEqual(['Robots']);
   });
 
   it('reads its arguments', () => {
-    expect(bridgeArgs(['--workspace', 'ws1'])).toEqual({ workspaceId: 'ws1', readOnly: false });
-    expect(bridgeArgs(['--read-only', '--workspace', 'a-b_c'])).toEqual({
-      workspaceId: 'a-b_c',
-      readOnly: true,
+    const client = 'k7Qx2mN9pL4vR8sT1wY6zB3c';
+    expect(bridgeArgs(['--workspace', 'ws1', '--client', client])).toEqual({
+      workspaceId: 'ws1',
+      clientId: client,
     });
     expect(() => bridgeArgs([])).toThrow(/Usage/);
-    expect(() => bridgeArgs(['--workspace', '../x'])).toThrow(/Usage/);
+    // An app set up before apps had their own ids is told to set up again.
+    expect(() => bridgeArgs(['--workspace', 'ws1', '--read-only'])).toThrow(/Usage/);
+    expect(() => bridgeArgs(['--workspace', '../x', '--client', client])).toThrow(/Usage/);
   });
 });

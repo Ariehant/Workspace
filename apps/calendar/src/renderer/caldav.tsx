@@ -5,7 +5,7 @@
 import { Button, Dialog, DialogContent } from '@workspace/ui';
 import { AlertTriangle, Loader2 } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
-import type { CalDavConnect } from '../shared/ipc';
+import type { CalDavConnect, CalDavElsewhere } from '../shared/ipc';
 import { api, colourVar, unwrap } from './api';
 import { KeyringNote } from './keyring-note';
 
@@ -88,18 +88,31 @@ function ServerForm({
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
+  /** The server pointed to another address: offered, and only used if the person agrees. */
+  const [offer, setOffer] = useState<CalDavElsewhere | null>(null);
 
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
+  const connect = async (address: string) => {
     setBusy(true);
+    setOffer(null);
     onError(null);
     try {
-      onConnected(await unwrap(api.caldav.connect(server, username, password)));
+      const answer = await unwrap(api.caldav.connect(address, username, password));
+      if ('elsewhere' in answer) setOffer(answer);
+      else onConnected(answer);
     } catch (failure) {
       onError((failure as Error).message);
     } finally {
       setBusy(false);
     }
+  };
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    void connect(server);
+  };
+  const useOffered = () => {
+    if (!offer) return;
+    setServer(offer.elsewhere);
+    void connect(offer.elsewhere);
   };
 
   return (
@@ -143,6 +156,19 @@ function ServerForm({
           required
         />
       </label>
+      {offer && (
+        <div role="alert" className="flex flex-col gap-2 rounded-md bg-hover p-2 text-sm">
+          <p className="flex gap-1.5">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0 text-danger" aria-hidden />
+            {offer.message}
+          </p>
+          <div className="flex justify-end">
+            <Button type="button" disabled={busy} onClick={useOffered}>
+              Connect to {new URL(offer.elsewhere).host}
+            </Button>
+          </div>
+        </div>
+      )}
       {!secure && <KeyringNote />}
       <div className="flex justify-end">
         <Button

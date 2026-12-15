@@ -113,6 +113,8 @@ export class GoogleClient {
             ...init.headers,
           },
           body: init.body === undefined ? undefined : JSON.stringify(init.body),
+          // The API doesn't redirect; one would take the token somewhere it wasn't sent to.
+          redirect: 'error',
           signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         });
       } catch (error) {

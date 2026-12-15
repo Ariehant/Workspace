@@ -120,6 +120,8 @@ async function postForm(
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams(form).toString(),
+      // A 307 would send the form (a code, a refresh token, the client secret) on, unchecked.
+      redirect: 'error',
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
   } catch (error) {

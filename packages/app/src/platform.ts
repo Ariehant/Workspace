@@ -241,7 +241,17 @@ export interface LocalAutomationsPlatform {
   }): void;
   /** A button's "Send notification" step (shown on this device). */
   buttonNotify(request: { title: string; body: string; pageId: string | null }): void;
+  /**
+   * Allow a webhook address on this device: one typed here, or one that came with a
+   * document and was looked at. Asks first (outside the page) for plain http or an address
+   * on this computer or its network.
+   */
+  allowWebhook(url: string): Promise<WebhookAllowResult>;
+  /** Which of these webhook addresses are allowed on this device. */
+  webhooksAllowed(urls: string[]): Promise<boolean[]>;
 }
+
+export type WebhookAllowResult = { ok: true } | { ok: false; error: string };
 
 /** The server's notifications, live (the list itself is the team API's). */
 export interface NotificationsPlatform {
@@ -504,10 +514,27 @@ export interface DocVersionInfo {
 }
 
 /** AI apps on this computer (Claude Desktop and Code, Cursor, Gemini CLI, Codex, ...). */
+/** What an AI app on this computer may do (the hub enforces it, not the app). */
+export type LocalAgentAccess = 'read' | 'write';
+
+/** An AI app set up for this workspace: its bridge names `id`, and the hub looks it up. */
+export interface LocalAgentClient {
+  id: string;
+  name: string;
+  access: LocalAgentAccess;
+}
+
+export type LocalAgentChange =
+  | { kind: 'add'; name: string; access: LocalAgentAccess }
+  | { kind: 'access'; id: string; access: LocalAgentAccess }
+  | { kind: 'remove'; id: string };
+
 export interface LocalAgentsInfo {
   enabled: boolean;
   /** The workspace they use (this one, on the hub). */
   workspaceId: string;
+  /** The apps set up for it. */
+  clients: LocalAgentClient[];
   /** How they start the bridge: this app's binary as Node, with its `mcp.js`. */
   command: string;
   script: string;
@@ -518,4 +545,6 @@ export interface LocalAgentsPlatform {
   /** Null while the local hub isn't running (or is turned off). */
   status(): Promise<LocalAgentsInfo | null>;
   setEnabled(enabled: boolean): Promise<LocalAgentsInfo | null>;
+  /** Set an app up, change what it may do, or remove it. */
+  change(change: LocalAgentChange): Promise<LocalAgentsInfo | null>;
 }

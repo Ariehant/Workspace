@@ -684,6 +684,20 @@ export const MIGRATIONS: string[] = [
 
   ALTER TABLE workspaces ADD COLUMN agents_allowed boolean NOT NULL DEFAULT true;
   `,
+  // 22: which docs show which attachments (by content hash), kept by the indexer, so a
+  // file is served only to someone who may read a doc that shows it. Indexing again from
+  // the start fills it for existing workspaces.
+  `
+  CREATE TABLE doc_files (
+    workspace_id uuid NOT NULL REFERENCES workspaces ON DELETE CASCADE,
+    file_hash text NOT NULL,
+    doc_id text NOT NULL,
+    PRIMARY KEY (workspace_id, file_hash, doc_id)
+  );
+  CREATE INDEX doc_files_doc ON doc_files (workspace_id, doc_id);
+
+  DELETE FROM search_state;
+  `,
 ];
 
 /** Bring the schema up to date. Safe with several servers starting at once (a lock). */

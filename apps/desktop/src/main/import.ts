@@ -1,6 +1,7 @@
 import { basename, extname } from 'node:path';
 import type { Worker } from 'node:worker_threads';
 import { WORKSPACE_DOC_ID, isTreeDocId } from '@workspace/core';
+import { IMPORT_LIMITS, IMPORT_TOO_LONG } from '@workspace/importers/zip';
 import type { DocManager } from '@workspace/storage-local';
 import { BrowserWindow, dialog, ipcMain } from 'electron';
 import { IPC, type ImportStatus } from '../shared/ipc';
@@ -13,7 +14,8 @@ export const IMPORT_ORIGIN = 'import';
 /**
  * Imports: pick files (a Notion or Confluence export zip, Evernote .enex, Trello board JSON,
  * Asana or Jira CSV, a monday.com board's .xlsx, Markdown, HTML, CSV or text), build the pages
- * in a worker, then apply them here. One at a time, cancellable until it's applied.
+ * in a worker, then apply them here. One at a time, cancellable until it's applied, and
+ * stopped if it runs longer than `IMPORT_LIMITS.timeMs` (the worker checks the other limits).
  */
 export function registerImport(deps: {
   manager: DocManager;
@@ -21,8 +23,12 @@ export function registerImport(deps: {
   dataDir: string;
   /** Attachments were added (the worker stores them directly). */
   onFiles: () => void;
+  /** How long an import may run (`IMPORT_LIMITS.timeMs`; shorter in the E2E tests). */
+  timeLimitMs?: number;
 }): void {
   let running: Worker | null = null;
+  /** Ends the running import quietly (no status of its own): Cancel says what happened. */
+  let stopRunning: (() => void) | null = null;
 
   ipcMain.handle(IPC.importStart, async (event, tree: unknown) => {
     if (running) throw new Error('An import is already running');
@@ -75,9 +81,20 @@ export function registerImport(deps: {
     const settle = (status: ImportStatus) => {
       if (settled) return;
       settled = true;
-      running = null;
+      clearTimeout(deadline);
+      if (running === worker) running = null;
       void worker.terminate();
       send(status);
+    };
+    // Stopped, not waited for: the worker is terminated wherever it is.
+    const deadline = setTimeout(
+      () => settle({ state: 'failed', error: IMPORT_TOO_LONG }),
+      deps.timeLimitMs ?? IMPORT_LIMITS.timeMs,
+    );
+    stopRunning = () => {
+      settled = true;
+      clearTimeout(deadline);
+      void worker.terminate();
     };
     send({ state: 'running', done: 0, total: 0 });
     worker.on('message', (message: ImportWorkerMessage) => {
@@ -108,9 +125,8 @@ export function registerImport(deps: {
 
   ipcMain.on(IPC.importCancel, () => {
     if (!running) return;
-    const worker = running;
     running = null;
-    void worker.terminate();
+    stopRunning?.();
     for (const window of BrowserWindow.getAllWindows()) {
       if (!window.isDestroyed()) window.webContents.send(IPC.importStatus, { state: 'cancelled' });
     }

@@ -13,7 +13,8 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { fail, requireUser } from './auth/context';
 import type { ServerContext } from './context';
 import { FILE_ID, fileKey, type ByteRange } from './files';
-import { decideMime } from './files/sniff';
+import { hashOf } from './files/refs';
+import { ACTIVE, decideMime } from './files/sniff';
 
 const params = {
   type: 'object',
@@ -22,9 +23,6 @@ const params = {
     fileId: { type: 'string', pattern: FILE_ID.source },
   },
 } as const;
-
-/** Types a browser could run as a page or script: always downloaded, never shown inline. */
-const ACTIVE = /^(text\/html|application\/xhtml\+xml|image\/svg\+xml|text\/xml|application\/xml)/i;
 
 class TooLarge extends Error {}
 
@@ -68,6 +66,28 @@ export function fileRoutes(app: FastifyInstance, ctx: ServerContext) {
     return store.roleOf(request.params.id, request.auth!.user.id);
   }
 
+  /**
+   * May `userId` download a file? Being in the workspace isn't enough: they must be able
+   * to read a doc that shows it (as the indexer saw it), or have uploaded it themselves
+   * (it's in a page they're still writing). A file just added to a page may not be
+   * indexed yet, so on a miss the workspace is indexed first and asked again.
+   */
+  async function mayRead(workspaceId: string, userId: string, fileId: string) {
+    if ((await store.fileUploader(workspaceId, fileId)) === userId) return true;
+    const access = await ctx.access.workspace(workspaceId);
+    const roles = access.roles(userId);
+    const readable = async () =>
+      (await store.docsWithFile(workspaceId, hashOf(fileId))).some((docId) =>
+        access.canRead(roles, docId),
+      );
+    if (await readable()) return true;
+    if ((await store.search.indexedSeq(workspaceId)) >= (await store.latestSeq(workspaceId))) {
+      return false;
+    }
+    await ctx.indexer.run(workspaceId);
+    return readable();
+  }
+
   /** Stream a stored file (with ranges and caching), as the app or a signed link asks. */
   async function send(request: FastifyRequest, reply: FastifyReply, id: string, fileId: string) {
     const meta = await store.getFile(id, fileId);
@@ -77,7 +97,9 @@ export function fileRoutes(app: FastifyInstance, ctx: ServerContext) {
     reply
       .header('etag', etag)
       .header('accept-ranges', 'bytes')
-      .header('cache-control', 'private, max-age=31536000, immutable')
+      // Asked again each time (a 304 when unchanged): access is checked before that, so a
+      // browser stops showing a file once its page is no longer shared with them.
+      .header('cache-control', 'private, no-cache')
       .header('x-content-type-options', 'nosniff')
       // Served from our own origin: whatever it is, it can't run as our page.
       .header('content-security-policy', "sandbox; default-src 'none'")
@@ -111,8 +133,12 @@ export function fileRoutes(app: FastifyInstance, ctx: ServerContext) {
     '/api/workspaces/:id/files/:fileId',
     { preHandler: signedIn, schema: { params } },
     async (request, reply) => {
-      if (!(await access(request))) return fail(reply, 404, 'not_found', 'No such file.');
-      return send(request, reply, request.params.id, request.params.fileId);
+      const { id, fileId } = request.params;
+      // Not found either way: whether a file exists isn't told to who may not see it.
+      if (!(await access(request)) || !(await mayRead(id, request.auth!.user.id, fileId))) {
+        return fail(reply, 404, 'not_found', 'No such file.');
+      }
+      return send(request, reply, id, fileId);
     },
   );
 

@@ -33,5 +33,14 @@
     "typescript-eslint": "^8.71.0",
     "vitest": "^5.0.3"
   },
-  "license": "AGPL-3.0-or-later"
+  "license": "AGPL-3.0-or-later",
+  "pnpm": {
+    "overrides": {
+      "dompurify@<3.5.0": "^3.5.0",
+      "katex@<0.18.2": "0.18.10",
+      "katex@0.18.11": "0.18.10",
+      "fast-uri@>=4 <4.2.3": "^4.2.3",
+      "ip-address@<10.7.4": "^10.7.4"
+    }
+  }
 }

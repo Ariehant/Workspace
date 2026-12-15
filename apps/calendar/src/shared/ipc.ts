@@ -136,6 +136,15 @@ export interface CalDavConnect {
   calendars: { url: string; name: string; colour: string | null; added: boolean }[];
 }
 
+/**
+ * Connecting found the server pointing to another origin (nothing was sent there): `elsewhere`
+ * is offered as the address to connect to instead, if the person trusts it.
+ */
+export interface CalDavElsewhere {
+  elsewhere: string;
+  message: string;
+}
+
 /** A Google account signed in (or already added), and its calendars to choose from. */
 export interface GoogleConnect {
   sessionId: string;

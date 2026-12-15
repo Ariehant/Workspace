@@ -144,6 +144,16 @@ as plain text. A Confluence space becomes its page tree. Encrypted text in Evern
 across. A single Word document becomes the page itself, titled from its Title (or its file
 name); its pictures are stored with it. Older `.doc` files need saving as `.docx` first.
 
+An import is all or nothing: if it fails or is cancelled, no pages or attachments are kept. To
+keep a damaged or hostile archive from filling memory or disk, archives (and `.docx` and `.xlsx`
+files, which are zips) are unpacked within limits, checked while unpacking: 2 GB in all, 500 MB
+for one file, 50,000 files, zips inside zips two deep (deeper ones are imported as files), and
+no file that unpacks to over 200 times its packed size once past 10 MB (a `.docx` or `.xlsx`
+over them is left out, with a note in the report). File names that would leave the archive's
+folder (`..`, absolute paths, drive letters) are refused; nothing is written to disk by its
+name in the archive in any case. An import that runs for over 10 minutes is stopped ("This
+import took too long and was stopped"). The limits are in `packages/importers/src/zip.ts`.
+
 ## Linked files
 
 `/linked file` in a page links files on this computer without copying them into the

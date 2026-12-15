@@ -1,6 +1,6 @@
 /**
- * Keeps each workspace's search index (and the links between pages, for backlinks) up
- * to date by following its update log: it
+ * Keeps each workspace's search index (the links between pages, for backlinks, and which
+ * docs show which attachments, for downloads) up to date by following its update log: it
  * remembers how far it got (`search_state`), and on each run re-reads the docs changed
  * since then (their merged state) and indexes them with the same pure functions the
  * desktop uses. Restarts, catch-ups and compactions need nothing special.
@@ -18,6 +18,7 @@ import {
 import { isDatabaseDoc, readDatabase, rowPropertiesText } from '@workspace/database';
 import type { PgStore } from '@workspace/storage-remote';
 import * as Y from 'yjs';
+import { fileHashesIn } from '../files/refs';
 
 export interface IndexerOptions {
   /** Wait this long after a change before indexing (edits come in bursts). */
@@ -104,6 +105,8 @@ export class Indexer {
       for (const docId of ordered) {
         if (this.closed) return;
         const doc = await this.load(workspaceId, docId);
+        // The attachments it shows (any kind of doc): who may read it may fetch them.
+        await this.store.setDocFiles(workspaceId, docId, doc ? fileHashesIn(doc) : []);
         if (!doc) continue;
         try {
           if (isTreeDoc(docId)) {

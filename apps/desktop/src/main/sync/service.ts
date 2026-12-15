@@ -35,6 +35,9 @@ import {
 import { safeStorage } from 'electron';
 import WebSocket from 'ws';
 import type {
+  LocalAgentChange,
+  LocalAgentClient,
+  LocalAgentsInfo,
   Result,
   SyncEnable,
   SyncInfo,
@@ -45,6 +48,7 @@ import type {
 } from '../../shared/ipc';
 import { ApiError, ServerApi, normalizeServerUrl, type Account } from './api';
 import { credentialUrlProblem, hubRequest } from '@workspace/hub/client';
+import type { AgentClient } from '@workspace/hub';
 import { connectHub, hubEnabled, syncAuto, type HubLink } from './hub';
 import { signInWithBrowser } from './oidc';
 import { SecretSlot, secretPolicy, type StoredSecret } from '../secrets';
@@ -58,6 +62,9 @@ const TOKEN = 'sync.token';
  * of what came after the backup.
  */
 const HUB_WORKSPACE = 'sync.hub';
+
+/** The hub's side of AI apps on this computer (the app adds how to start the bridge). */
+type LocalAgents = Pick<LocalAgentsInfo, 'enabled' | 'workspaceId' | 'clients'>;
 
 interface HubWorkspace {
   workspaceId: string;
@@ -640,15 +647,44 @@ export class SyncService {
    * AI apps on this computer (through the stdio bridge): whether the hub lets them in, and
    * the workspace they use (this database's on the hub). Null without a hub.
    */
-  async localAgents(enabled?: boolean): Promise<{ enabled: boolean; workspaceId: string } | null> {
+  async localAgents(enabled?: boolean): Promise<LocalAgents | null> {
     const workspace = this.deps.store.getSetting<HubWorkspace>(HUB_WORKSPACE);
     const link = this.hubLink;
     if (!workspace || !link) return null;
+    type Answer = { enabled: boolean; clients: AgentClient[] };
     const answer =
       enabled === undefined
-        ? await hubRequest<{ enabled: boolean }>(link, 'GET', '/hub/agents')
-        : await hubRequest<{ enabled: boolean }>(link, 'POST', '/hub/agents', { enabled });
-    return { enabled: answer.enabled, workspaceId: workspace.workspaceId };
+        ? await hubRequest<Answer>(link, 'GET', '/hub/agents')
+        : await hubRequest<Answer>(link, 'POST', '/hub/agents', { enabled });
+    return {
+      enabled: answer.enabled,
+      workspaceId: workspace.workspaceId,
+      // The apps set up for this workspace; the hub decides what each may do.
+      clients: (answer.clients ?? [])
+        .filter((c) => c.workspaceId === workspace.workspaceId)
+        .map(({ id, name, access }): LocalAgentClient => ({ id, name, access })),
+    };
+  }
+
+  /** Set an AI app up for this workspace, change what it may do, or remove it. */
+  async changeLocalAgent(change: LocalAgentChange): Promise<LocalAgents | null> {
+    const workspace = this.deps.store.getSetting<HubWorkspace>(HUB_WORKSPACE);
+    const link = this.hubLink;
+    if (!workspace || !link) return null;
+    if (change.kind === 'add') {
+      await hubRequest(link, 'POST', '/hub/agents/clients', {
+        name: change.name,
+        access: change.access,
+        workspaceId: workspace.workspaceId,
+      });
+    } else if (change.kind === 'access') {
+      await hubRequest(link, 'POST', `/hub/agents/clients/${encodeURIComponent(change.id)}`, {
+        access: change.access,
+      });
+    } else {
+      await hubRequest(link, 'DELETE', `/hub/agents/clients/${encodeURIComponent(change.id)}`);
+    }
+    return this.localAgents();
   }
 
   /** The hub's workspace for this database, and the link (for the other apps and tests). */
