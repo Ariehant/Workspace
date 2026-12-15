@@ -91,6 +91,7 @@ import {
   Info,
   Keyboard,
   Languages,
+  Laptop,
   LayoutGrid,
   Palette,
   RefreshCw,
@@ -102,6 +103,7 @@ import {
 } from 'lucide-react';
 import { EmailSetting, MembersDialog, ProfileDialog } from './members-dialog';
 import { AiAppsPanel } from './ai-apps-settings';
+import { LocalAgentsPanel } from './local-agents-settings';
 import { useTeam } from './team';
 import { InboxButton, useInbox } from './inbox';
 import { requestThread } from './comments';
@@ -854,6 +856,16 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
             label: 'Connections',
             icon: <Plug size={15} />,
             content: <ConnectionsPanel google={platform.google} />,
+          },
+        ]
+      : []),
+    ...(platform.localAgents
+      ? [
+          {
+            id: 'localAgents' as const,
+            label: 'AI apps on this computer',
+            icon: <Laptop size={15} />,
+            content: <LocalAgentsPanel agents={platform.localAgents} />,
           },
         ]
       : []),

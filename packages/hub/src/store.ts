@@ -30,6 +30,10 @@ CREATE TABLE IF NOT EXISTS files (
   size INTEGER NOT NULL,
   PRIMARY KEY (workspace_id, id)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS doc_scopes (
   workspace_id TEXT NOT NULL,
   doc_id TEXT NOT NULL,
@@ -114,6 +118,21 @@ export class HubStore implements LogStore {
          ON CONFLICT (id) DO UPDATE SET name = CASE WHEN excluded.name = '' THEN name ELSE excluded.name END`,
       )
       .run(id, name, Date.now());
+  }
+
+  /** A hub setting (JSON), e.g. whether AI apps on this computer may connect. */
+  setting<T>(key: string, fallback: T): T {
+    const row = this.db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as
+      { value: string } | undefined;
+    return row ? (JSON.parse(row.value) as T) : fallback;
+  }
+
+  setSetting(key: string, value: unknown): void {
+    this.db
+      .prepare(
+        'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value',
+      )
+      .run(key, JSON.stringify(value));
   }
 
   hasWorkspace(id: string): boolean {
