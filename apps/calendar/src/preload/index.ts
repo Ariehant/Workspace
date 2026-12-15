@@ -4,6 +4,7 @@ import {
   IPC,
   type AppState,
   type CalDavConnect,
+  type CalDavElsewhere,
   type CalendarDraft,
   type CalendarPatch,
   type ConnectSession,
@@ -56,7 +57,7 @@ const api = {
   },
   caldav: {
     connect: (server: string, username: string, password: string) =>
-      call<CalDavConnect>(IPC.caldavConnect, server, username, password),
+      call<CalDavConnect | CalDavElsewhere>(IPC.caldavConnect, server, username, password),
     account: (accountId: string) => call<CalDavConnect>(IPC.caldavAccount, accountId),
     save: (sessionId: string, urls: string[]) => call<void>(IPC.caldavSave, sessionId, urls),
     cancel: (sessionId: string) => call<void>(IPC.caldavCancel, sessionId),

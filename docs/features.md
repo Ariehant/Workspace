@@ -212,9 +212,11 @@ These need the [self-hosted server](self-hosting.md).
   use one from the server, and keep working offline. Changes stay on the computer until you sync
   (**Sync now** or Ctrl+S), through its local hub, and edits made on both sides merge. Who's
   online, Ping, cursors and notifications stay live meanwhile.
-- **The web app:** the same UI in a browser, at your server's address. It keeps only the pages
-  you open, and works while connected. It exports Markdown & CSV and HTML (made by the server)
-  and PDF (through the browser's print); import and backups are desktop features.
+- **The web app:** the same UI in a browser, at your server's address. It keeps the pages you
+  open in the browser, with edits not yet sent, so it reopens and keeps working while the server
+  is away. Each account's copy is its own: someone else signing in on that browser doesn't see
+  it, and signing out deletes it, in every tab at once. It exports Markdown & CSV and HTML (made
+  by the server) and PDF (through the browser's print); import and backups are desktop features.
 - **Server search** over everything you can read, and server-side page history and backlinks,
   so the web app has them too.
 
@@ -273,6 +275,12 @@ These need the [self-hosted server](self-hosting.md).
   webhook (signed with `X-Notion-Signature`). On a server they run on the server, with the access of the person who
   made them; on a desktop that isn't synced, the app runs them (catching up on missed
   schedules).
+  - **Webhooks from a desktop** go only to addresses allowed on that computer. One typed into
+    an automation or a button there is allowed when it's saved. One that came with a document
+    (imported, or synced from someone else) is held and shown as held until someone allows
+    it: from the automation, or, for a button, in a dialog when it's pressed. Plain http, or
+    an address on the computer or its network, is asked about once per origin. The address
+    checked is the one connected to, and redirects aren't followed.
 - **Forms:** a database's form view, filled in from the app, or shared by link and filled in
   by anyone in a browser. Each response is a new row.
   - **Conditions:** a question can show only when an earlier select, status or multi-select

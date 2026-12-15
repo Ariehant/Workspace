@@ -1,16 +1,29 @@
 /**
- * Runs an import off the main thread: unpacks the files, stores attachments, and builds
- * the new pages' docs. The main thread applies the resulting updates, so open windows
+ * Runs an import off the main thread: unpacks the files, builds the new pages' docs, then
+ * stores the attachments. The main thread applies the resulting updates, so open windows
  * and the search index see them like any other edit.
+ *
+ * Archives are unpacked within `IMPORT_LIMITS` (total and per-entry size, entry count, zips in
+ * zips, compression ratio), checked while unpacking; the main thread stops the worker after
+ * `IMPORT_LIMITS.timeMs`. Nothing is kept from an import that fails: attachments are only
+ * stored once every page is built, and the docs are applied only when they all arrive.
  */
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { basename } from 'node:path';
 import { parentPort, workerData } from 'node:worker_threads';
 import { getPagesMap } from '@workspace/core';
 import { isDatabaseDoc } from '@workspace/database';
-import { importFiles, type ArchiveFile, type ImportReport } from '@workspace/importers';
-import { FileStore, SqliteStore } from '@workspace/storage-local';
-import { unzipSync } from 'fflate';
+import {
+  ArchiveLimitError,
+  formatBytes,
+  IMPORT_LIMITS,
+  importFiles,
+  newBudget,
+  unpackArchive,
+  type ArchiveFile,
+  type ImportReport,
+} from '@workspace/importers';
+import { FileStore, SqliteStore, fileIdFor } from '@workspace/storage-local';
 import * as Y from 'yjs';
 
 export interface ImportJob {
@@ -31,30 +44,34 @@ export type ImportWorkerMessage =
 const job = workerData as ImportJob;
 const post = (message: ImportWorkerMessage) => parentPort!.postMessage(message);
 
-/** Zip entries, with zips inside (Notion's `Part-1.zip`) unpacked in place. */
-function unpack(bytes: Uint8Array, prefix = '', depth = 0): ArchiveFile[] {
-  const out: ArchiveFile[] = [];
-  for (const [path, data] of Object.entries(unzipSync(bytes))) {
-    if (path.endsWith('/')) continue;
-    if (/\.zip$/i.test(path) && depth < 3) out.push(...unpack(data, prefix, depth + 1));
-    else out.push({ path: prefix + path, data });
-  }
-  return out;
+/** The chosen files: archives unpacked, all within one budget. */
+function readFiles(paths: string[]): ArchiveFile[] {
+  const limits = IMPORT_LIMITS;
+  const budget = newBudget();
+  return paths.flatMap((path): ArchiveFile[] => {
+    // Not even read if it's over the limit as it is.
+    if (budget.bytes + statSync(path).size > limits.totalBytes)
+      throw new ArchiveLimitError(
+        `The files come to more than ${formatBytes(limits.totalBytes)}, more than an import can take.`,
+      );
+    const data = readFileSync(path);
+    if (/\.zip$/i.test(path)) return unpackArchive(data, limits, budget);
+    budget.bytes += data.length;
+    return [{ path: basename(path), data }];
+  });
 }
 
 function run(): void {
   const store = new SqliteStore(job.dbPath);
   try {
-    const files = job.paths.flatMap((path): ArchiveFile[] => {
-      const data = readFileSync(path);
-      return /\.zip$/i.test(path) ? unpack(data) : [{ path: basename(path), data }];
-    });
+    const files = readFiles(job.paths);
     const workspace = new Y.Doc();
     const updates = store.getUpdates(job.tree);
     if (updates.length) Y.applyUpdate(workspace, Y.mergeUpdates(updates));
     const before = Y.encodeStateVector(workspace);
     const docs = new Map<string, Y.Doc>();
-    const fileStore = new FileStore(job.dataDir, store);
+    // Attachments wait until the pages are built: an import that fails leaves none behind.
+    const attachments: { bytes: Uint8Array; name: string; mime: string }[] = [];
     const report = importFiles(
       files,
       {
@@ -64,13 +81,18 @@ function run(): void {
           if (!doc) docs.set(id, (doc = new Y.Doc()));
           return doc;
         },
-        storeFile: (bytes, name, mime) => fileStore.import(bytes, name, mime).id,
+        storeFile: (bytes, name, mime) => {
+          attachments.push({ bytes, name, mime });
+          return fileIdFor(bytes, name);
+        },
       },
       {
         title: job.title,
         onProgress: (done, total) => post({ type: 'progress', done, total }),
       },
     );
+    const fileStore = new FileStore(job.dataDir, store);
+    for (const { bytes, name, mime } of attachments) fileStore.import(bytes, name, mime);
     const pages = getPagesMap(workspace);
     const rank = (id: string, doc: Y.Doc) => (isDatabaseDoc(doc) ? 0 : pages.has(id) ? 2 : 1);
     const ordered = [...docs].sort(([a, x], [b, y]) => rank(a, x) - rank(b, y));

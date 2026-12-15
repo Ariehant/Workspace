@@ -36,6 +36,7 @@ import { Plus, Trash2, X } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useApp } from '../context';
 import { SecretReveal } from '../database/automations-dialog';
+import { HeldWebhook, allowTyped, useWebhookAllowance } from '../webhook-allowance';
 import { useDatabase, useDisplayContext } from '../database/hooks';
 import { RuleFields } from '../database/view-controls';
 import { useEditorServices } from '../editor-services';
@@ -120,6 +121,14 @@ function ButtonDialog({
         : config.steps.filter((_, j) => j !== i),
     });
   const { team, platform } = useApp();
+  // Webhook addresses this device sends to: typed here, allowed on Done; others are held.
+  const allowance = useWebhookAllowance();
+  const [doneError, setDoneError] = useState<string | null>(null);
+  const done = async () => {
+    const error = await allowTyped(allowance, webhooksOf(request.config), webhooksOf(config));
+    setDoneError(error);
+    if (!error) onClose(config);
+  };
   // Webhooks and notifications go out through the server, or the desktop that runs them.
   const outward: ButtonStep['kind'][] = team || platform.automations ? ['webhook', 'notify'] : [];
   const kinds: ButtonStep['kind'][] =
@@ -215,9 +224,14 @@ function ButtonDialog({
             </MenuContent>
           </Menu>
         </div>
-        <div className="flex justify-end gap-2 border-t border-line px-4 py-3">
+        <div className="flex items-center justify-end gap-2 border-t border-line px-4 py-3">
+          {doneError && (
+            <span className="mr-auto text-xs text-danger" data-testid="button-done-error">
+              {doneError}
+            </span>
+          )}
           <Button onClick={() => onClose(null)}>Cancel</Button>
-          <Button variant="primary" onClick={() => onClose(config)}>
+          <Button variant="primary" onClick={() => void done()}>
             Done
           </Button>
         </div>
@@ -337,20 +351,26 @@ function StepFields({
         </Field>
       );
     case 'webhook':
-      return <WebhookFields step={step} onChange={onChange} />;
+      return <WebhookFields step={step} request={request} onChange={onChange} />;
     case 'notify':
       return <NotifyFields step={step} onChange={onChange} />;
   }
 }
 
+const webhooksOf = (config: ButtonConfig) =>
+  config.steps.flatMap((s) => (s.kind === 'webhook' ? [s.url] : []));
+
 function WebhookFields({
   step,
+  request,
   onChange,
 }: {
   step: Extract<ButtonStep, { kind: 'webhook' }>;
+  request: Pending;
   onChange(step: ButtonStep): void;
 }) {
   const { team, platform } = useApp();
+  const allowance = useWebhookAllowance();
   const secret = team
     ? async () => (await team.buttonSecret()).secret
     : platform.automations?.buttonSecret;
@@ -369,6 +389,9 @@ function WebhookFields({
         A POST of the page as JSON, signed with the workspace’s button secret (X-Notion-Signature).
       </p>
       {secret && <SecretReveal secret={secret} />}
+      {allowance && webhooksOf(request.config).includes(step.url) && (
+        <HeldWebhook url={step.url} allowance={allowance} />
+      )}
     </>
   );
 }

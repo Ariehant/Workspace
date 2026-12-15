@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url';
 import { BrowserWindow, ipcMain } from 'electron';
 import {
   IPC,
+  type LocalAgentChange,
   type SyncEnable,
   type SyncInfo,
   type SyncSignIn,
@@ -10,6 +11,15 @@ import {
 import type { SyncService } from './service';
 
 const isString = (v: unknown, max = 1000): v is string => typeof v === 'string' && v.length <= max;
+
+const isAgentChange = (v: unknown): v is LocalAgentChange => {
+  const c = v as Partial<Record<string, unknown>> | null;
+  if (!c || typeof c !== 'object') return false;
+  const access = c.access === 'read' || c.access === 'write';
+  if (c.kind === 'add') return access && isString(c.name, 100);
+  if (c.kind === 'access') return access && isString(c.id, 64);
+  return c.kind === 'remove' && isString(c.id, 64);
+};
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 /**
@@ -129,8 +139,10 @@ export function registerSyncIpc(sync: SyncService) {
   ipcMain.on(IPC.syncRetry, () => sync.retryNow());
   ipcMain.handle(IPC.syncNow, () => sync.syncNow());
   // AI apps on this computer: the hub's switch, and how they start the bridge.
-  const agents = async (enabled?: boolean) => {
-    const found = await sync.localAgents(enabled).catch(() => null);
+  const agents = async (enabled?: boolean | LocalAgentChange) => {
+    const found = await (
+      typeof enabled === 'object' ? sync.changeLocalAgent(enabled) : sync.localAgents(enabled)
+    ).catch(() => null);
     return found
       ? {
           ...found,
@@ -143,6 +155,9 @@ export function registerSyncIpc(sync: SyncService) {
   ipcMain.handle(IPC.agentsStatus, () => agents());
   ipcMain.handle(IPC.agentsSet, (_e, enabled: unknown) =>
     typeof enabled === 'boolean' ? agents(enabled) : null,
+  );
+  ipcMain.handle(IPC.agentsChange, (_e, change: unknown) =>
+    isAgentChange(change) ? agents(change) : null,
   );
   ipcMain.handle(IPC.syncTeam, (_e, request: unknown) =>
     isTeamRequest(request) ? sync.team(request) : { error: 'Invalid request' },

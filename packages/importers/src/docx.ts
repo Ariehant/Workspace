@@ -9,7 +9,6 @@
  */
 import { setPageTitle } from '@workspace/core';
 import type { JSONContent } from '@workspace/editor';
-import { unzipSync } from 'fflate';
 import { ImportBuilder } from './build';
 import type { ImportOptions, ImportReport, ImportTarget } from './import';
 import type { LinkTarget } from './markdown';
@@ -23,6 +22,7 @@ import {
   textContent,
   type XmlElement,
 } from './xml';
+import { ArchiveLimitError, IMPORT_LIMITS, unzipLimited } from './zip';
 
 /** The most a document may hold uncompressed (a zip can claim far more than it is). */
 export const MAX_DOCX_BYTES = 200 * 1024 * 1024;
@@ -132,18 +132,19 @@ const on = (el: XmlElement | undefined) =>
 
 // --- The package --------------------------------------------------------------------------
 
-/** Unzip a `.docx`'s parts (only what's read), refusing more than `MAX_DOCX_BYTES`. */
+/**
+ * Unzip a `.docx`'s parts (only what's read), within the import limits and refusing more than
+ * `MAX_DOCX_BYTES` in all (`too large`).
+ */
 function unpack(data: Uint8Array): Map<string, Uint8Array> {
-  let total = 0;
-  const parts = unzipSync(data, {
-    filter: (file) => {
-      if (!file.name.startsWith('word/') && file.name !== 'docProps/core.xml') return false;
-      total += file.originalSize;
-      if (total > MAX_DOCX_BYTES) throw new Error('too large');
-      return true;
-    },
-  });
-  return new Map(Object.entries(parts));
+  try {
+    return unzipLimited(data, {
+      limits: { ...IMPORT_LIMITS, totalBytes: MAX_DOCX_BYTES },
+      filter: (name) => name.startsWith('word/') || name === 'docProps/core.xml',
+    });
+  } catch (error) {
+    throw error instanceof ArchiveLimitError ? new Error('too large') : error;
+  }
 }
 
 const decoder = new TextDecoder();
