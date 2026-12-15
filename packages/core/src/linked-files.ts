@@ -37,7 +37,12 @@ export type LinkedFileStatus =
     }
   | { state: 'missing' }
   /** Its linked folder isn't linked on this computer. */
-  | { state: 'noFolder' };
+  | { state: 'noFolder' }
+  /**
+   * Not a file this computer was given (picked here, or in a folder linked here): a path in a
+   * page isn't permission to read it. Nothing was looked at.
+   */
+  | { state: 'notGranted' };
 
 export interface LinkedFolder {
   name: string;

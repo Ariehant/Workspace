@@ -17,8 +17,10 @@ import { FilePreviewToggle, formatBytes } from './media';
 
 /**
  * A linked file (Phase 8 N9): a pointer to a file on the computer, not a copy. It opens with
- * the default app where it's found; elsewhere it says why not (moved, or its linked folder
- * isn't linked on this computer) and how to fix that.
+ * the default app where it's found; elsewhere it says why not (moved, its linked folder isn't
+ * linked on this computer, or this computer wasn't given the file) and how to fix that. The
+ * pointer is the page's, and pages are shared, so it's only read where this computer was
+ * given the file: picked here, or in a folder linked here.
  */
 export const LINKED_FILE = 'linkedFile';
 
@@ -69,6 +71,8 @@ function LinkedFileView({ node, updateAttributes, editor, selected }: ReactNodeV
   const ref = linkedFileOf(node.attrs);
   const key = ref ? `${ref.folder ?? ''}\u0000${ref.path}` : '';
   const [status, setStatus] = useState<LinkedFileStatus | null>(null);
+  // Bumped to ask again (after choosing the file).
+  const [asked, setAsked] = useState(0);
 
   // What it is here now: on show, and whenever the window comes back (it may have moved).
   useEffect(() => {
@@ -86,7 +90,7 @@ function LinkedFileView({ node, updateAttributes, editor, selected }: ReactNodeV
     };
     // `key` is the pointer; `ref` is rebuilt each render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [linked, key]);
+  }, [linked, key, asked]);
 
   if (!ref) {
     return (
@@ -108,10 +112,21 @@ function LinkedFileView({ node, updateAttributes, editor, selected }: ReactNodeV
   else if (status?.state === 'missing') problem = 'Not found on this computer.';
   else if (status?.state === 'noFolder')
     problem = `The “${ref.folder}” folder isn’t linked on this computer.`;
+  else if (status?.state === 'notGranted') problem = 'Not linked on this computer.';
 
   const locate = async () => {
     const next = await linked?.locate();
     if (next) updateAttributes(linkedFileNode(next).attrs);
+  };
+
+  // This computer may use the file once it's picked here. Picked somewhere else, the link
+  // points there (where the page can be edited).
+  const choose = async () => {
+    const next = await linked?.choose(ref.name);
+    if (!next) return;
+    if (editable && (next.folder !== ref.folder || next.path !== ref.path)) {
+      updateAttributes(linkedFileNode(next).attrs);
+    } else setAsked((n) => n + 1);
   };
 
   return (
@@ -160,6 +175,11 @@ function LinkedFileView({ node, updateAttributes, editor, selected }: ReactNodeV
           {status?.state === 'noFolder' && linked && (
             <button type="button" onClick={linked.setUpFolders}>
               Link it…
+            </button>
+          )}
+          {status?.state === 'notGranted' && linked && (
+            <button type="button" onClick={() => void choose()}>
+              Choose this file…
             </button>
           )}
           {status?.state === 'missing' && linked && editable && (

@@ -35,8 +35,10 @@ planned is in [PHASE7.md](PHASE7.md).
   workspace macros and live errors.
 - **Linked files** (desktop): `/linked file` points at files on the computer instead of
   copying them in: CAD files, recordings, datasets. A card shows the name, where it is, its
-  size and date; it opens in its default app (a program or script only once confirmed), shows
-  in the file manager, and an image shows in the page. Settings → Linked folders names
+  size and date; it opens in its default app (a program or script never: it's shown in its
+  folder), shows in the file manager, and an image shows in the page. Only files chosen on
+  this computer (picked here, or in a folder linked here) are read; a path in a shared page
+  says "Not linked on this computer" and offers Choose this file…. Settings → Linked folders names
   folders ("Projects"), so files in them open on every computer that links a folder under that
   name (one kept in sync with Dropbox, Syncthing or git). A moved file says so and can be
   located again; on the web, a link says it's on a computer.

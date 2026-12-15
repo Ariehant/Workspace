@@ -74,11 +74,8 @@ const platform: Platform = {
     // Fetched by the main process with the account's token.
     thumbnailUrl: (fileId) => `ws-file://drive/${encodeURIComponent(fileId)}`,
   },
-  linkedFiles: {
-    ...api.linkedFiles,
-    // Served by the main process from this computer's linked folders (images only).
-    previewUrl: (ref) => `ws-file://linked/?ref=${encodeURIComponent(JSON.stringify(ref))}`,
-  },
+  // Served by the main process: files granted on this computer only.
+  linkedFiles: api.linkedFiles,
   backlinks: (id) => api.links.backlinks(id),
   upcoming: () => api.links.upcoming(),
   upcomingEvents: (from, to) => api.links.events(from, to),

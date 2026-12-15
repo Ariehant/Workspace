@@ -349,7 +349,7 @@ app.whenReady().then(() => {
     fetchMissing: (id) => sync.fetchFile(id),
     onImported: () => sync.fileAdded(),
   });
-  registerLinkedFiles(store);
+  registerLinkedFiles(store, dataDir);
   registerGoogle(store);
   sync.start();
   // Back from sleep: reconnect now rather than at the next backoff step.

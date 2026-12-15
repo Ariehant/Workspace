@@ -49,6 +49,8 @@ export const IPC = {
   linkedFolders: 'linked:folders',
   linkedFolderChoose: 'linked:folder-choose',
   linkedFolderForget: 'linked:folder-forget',
+  /** renderer -> main, sync: this run's key for linked previews. */
+  linkedPreviewKey: 'linked:preview-key',
   googleState: 'google:state',
   googleConfigure: 'google:configure',
   googleUseBuiltIn: 'google:use-built-in',

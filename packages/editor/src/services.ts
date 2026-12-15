@@ -116,6 +116,11 @@ export interface EditorServices {
     pick(): Promise<LinkedFileRef[]>;
     /** Pick where a moved file is now. */
     locate(): Promise<LinkedFileRef | null>;
+    /**
+     * Choose a file this computer wasn't given (the dialog suggests `name`); what's picked may
+     * be used here from then on.
+     */
+    choose(name: string): Promise<LinkedFileRef | null>;
     status(ref: LinkedFileRef): Promise<LinkedFileStatus>;
     open(ref: LinkedFileRef): Promise<boolean>;
     /** Show it in the file manager. */
