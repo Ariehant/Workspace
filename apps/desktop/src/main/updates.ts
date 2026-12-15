@@ -1,3 +1,4 @@
+import { publicKeyFrom, signedInstalls } from '@workspace/hub/update-signature';
 import type { SqliteStore } from '@workspace/storage-local';
 import { BrowserWindow, app, ipcMain } from 'electron';
 import electronUpdater from 'electron-updater';
@@ -15,17 +16,23 @@ const FIRST_CHECK_MS = 15_000;
 const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
 const AUTO_SETTING = 'updates.auto';
 
+/** The project's update key (UPDATE_PUBLIC_KEY at build time); none in builds without it. */
+const updateKey = () =>
+  publicKeyFrom(typeof __UPDATE_PUBLIC_KEY__ === 'string' ? __UPDATE_PUBLIC_KEY__ : '');
+
 /**
  * Updates for the AppImage and the Windows installer, from the project's GitHub releases
  * (electron-updater, through the feed in update-channel.ts): it downloads a new release in the
  * background, says so, and swaps it in on restart. The `.deb`, Snap and Flatpak update through
  * apt and their stores, so there this does nothing. `WORKSPACE_UPDATE_URL` points it at another
- * feed (tests).
+ * feed (tests). Only updates signed with the project's key are installed (update-signature.ts
+ * in the hub package); a build without the key doesn't update itself.
  */
 export function registerUpdates(store: SqliteStore): void {
   const feed = process.env.WORKSPACE_UPDATE_URL;
   const installed = process.platform === 'win32' ? app.isPackaged : Boolean(process.env.APPIMAGE);
-  const supported = installed && (app.isPackaged || Boolean(feed));
+  const key = updateKey();
+  const supported = installed && (app.isPackaged || Boolean(feed)) && key !== null;
   let state: UpdateState = {
     supported,
     current: app.getVersion(),
@@ -63,7 +70,13 @@ export function registerUpdates(store: SqliteStore): void {
     set({ auto: on });
   });
 
-  if (!supported) return;
+  if (!supported) {
+    if (process.argv.includes('--update-check')) {
+      console.error('update-check: this copy does not update itself');
+      app.exit(1);
+    }
+    return;
+  }
   autoUpdater.setFeedURL({ provider: 'generic', url: feed || UPDATE_FEED });
   // Release candidates follow `rc`, releases `latest`. Setting a channel allows downgrades;
   // never go back to an older version.
@@ -73,15 +86,24 @@ export function registerUpdates(store: SqliteStore): void {
   // Without automatic updates, a check (from About) still downloads what it finds.
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
+  const installs = signedInstalls(autoUpdater, key, 'desktop');
   autoUpdater.on('checking-for-update', () => set({ status: 'checking', error: null }));
   autoUpdater.on('update-not-available', () => set({ status: 'none' }));
-  autoUpdater.on('update-available', (info) =>
-    set({ status: 'downloading', version: info.version, progress: 0 }),
-  );
+  autoUpdater.on('update-available', (info) => {
+    installs.refuse();
+    set({ status: 'downloading', version: info.version, progress: 0 });
+  });
   autoUpdater.on('download-progress', (p) => set({ progress: Math.round(p.percent) }));
-  autoUpdater.on('update-downloaded', (info) =>
-    set({ status: 'ready', version: info.version, progress: 100 }),
-  );
+  autoUpdater.on('update-downloaded', (info) => {
+    // Not installable until its signature checks out (--update-check below waits for it too).
+    void installs
+      .check(info)
+      .then((problem) =>
+        problem
+          ? set({ status: 'error', error: `Update ${info.version} not installed: ${problem}.` })
+          : set({ status: 'ready', version: info.version, progress: 100 }),
+      );
+  });
   autoUpdater.on('error', (error) => {
     // No feed for this channel yet (before the first release of its kind): nothing to update to.
     if (noFeed(error)) set({ status: 'none', error: null });
@@ -96,8 +118,15 @@ export function registerUpdates(store: SqliteStore): void {
       app.exit(0);
     });
     autoUpdater.on('update-downloaded', (info) => {
-      console.log(`update-check: downloaded ${info.version}`);
-      autoUpdater.quitAndInstall(true, false);
+      void installs.check(info).then((problem) => {
+        if (problem) {
+          console.error(`update-check: refused ${info.version}: ${problem}`);
+          app.exit(1);
+          return;
+        }
+        console.log(`update-check: downloaded ${info.version}`);
+        autoUpdater.quitAndInstall(true, false);
+      });
     });
     autoUpdater.on('error', (error) => {
       console.error(`update-check: ${error.message}`);

@@ -89,21 +89,34 @@ Set `PERF_RESULTS=<file>` to record the results as JSON, and compare two runs wi
    calendar `calendar` and `calendar-rc`. A release candidate updates only the candidates'
    channels; a release updates both, so people on candidates move up to it.
 4. A release candidate is a GitHub pre-release only: no apt repository, no store.
-5. Secrets:
+5. **Signing** (required: without these secrets the workflow stops before building):
+   - `UPDATE_SIGNING_KEY` signs the update feed. The release builds carry its public half, and the
+     AppImages and Windows apps install an update only when its feed file is signed for that app,
+     that platform, that version and that file (`packages/hub/src/update-signature.ts`). Make the
+     key once with `node scripts/update-sign.mjs keypair`, on a computer you trust: store
+     `UPDATE_SIGNING_KEY` as the repository secret, and keep a copy offline. Apps only trust the
+     key they were built with, so a new key means people install the next version by hand.
    - `GPG_PRIVATE_KEY` (and `GPG_PASSPHRASE`) sign the checksums, the `.deb`, AppImage and `.exe`
-     files and the apt repository;
+     files and the apt repository.
+6. Other secrets:
    - `SNAPCRAFT_STORE_CREDENTIALS` uploads the snap to the stable channel;
    - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_API_KEY` and `GOOGLE_PROJECT_NUMBER` build
      in the apps' own Google client ([how to make it](docs/google-oauth.md)).
 
    Without them those steps are skipped, and the workflow log says so.
 
-6. Flathub takes a manifest pull request to its own repository, made by hand for the first
+7. Flathub takes a manifest pull request to its own repository, made by hand for the first
    release; after that, Flathub's bot proposes each update.
 
 Between releases the apps keep the version of the last one; `pnpm lint` checks that they agree.
 To try the update path locally: `bash scripts/test-appimage-update.sh desktop` (or `calendar`;
-needs `xvfb-run`), and on Windows `pwsh scripts/test-windows-update.ps1 -App desktop`.
+needs `xvfb-run`), and on Windows `pwsh scripts/test-windows-update.ps1 -App desktop`. They sign
+with a throwaway key of their own. A build without `UPDATE_PUBLIC_KEY` (`pnpm package`, CI's
+latest build) doesn't update itself.
+
+The workflows pin third-party actions to commits, with the tag in a comment. To move one to a newer
+release, look up the tag's commit (`git ls-remote --tags https://github.com/<owner>/<action>`) and
+change both.
 
 ## What a change needs
 

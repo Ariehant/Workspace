@@ -44,7 +44,11 @@ const googleClient = Object.fromEntries(
 
 export default defineConfig({
   main: {
-    define: googleClient,
+    define: {
+      ...googleClient,
+      // The key updates must be signed with (scripts/update-sign.mjs); without it, no updates.
+      __UPDATE_PUBLIC_KEY__: JSON.stringify(process.env.UPDATE_PUBLIC_KEY ?? ''),
+    },
     build: {
       rollupOptions: {
         // The local hub's process runs out/main/hub.js (see src/main/sync/hub.ts).

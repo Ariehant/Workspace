@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # An AppImage updates itself: build the current version and a newer one, serve the newer one
-# as an update feed, run the older one with --update-check, and check that it was replaced by
-# the newer one. Run from the repository root; needs xvfb-run. Used by the release workflow.
+# as an update feed, run the older one with --update-check, and check that it refuses the update
+# while the feed isn't signed, then is replaced by the newer one once it is. Both builds carry a
+# throwaway update key made here (scripts/update-sign.mjs). Run from the repository root; needs
+# xvfb-run. Used by the release workflow and CI.
 #
 #   scripts/test-appimage-update.sh [desktop | calendar]     (default: desktop)
 set -euo pipefail
@@ -38,6 +40,10 @@ newer="$(node -p "const [a, b, c] = '$current'.split('-')[0].split('.').map(Numb
 package() { (cd "$dir" && npx electron-builder --linux AppImage --publish never \
   "--config.directories.output=$1" >/dev/null); }
 
+# A key of this test's own (the release's packages are already built with the real one).
+eval "$(node scripts/update-sign.mjs keypair)"
+export UPDATE_SIGNING_KEY UPDATE_PUBLIC_KEY
+
 echo "$app: building $current and $newer…"
 pnpm --filter "$filter" exec electron-vite build >/dev/null
 package "$work/current"
@@ -64,9 +70,18 @@ sleep 1
 
 old="$(ls "$work"/install/*.AppImage)"
 chmod +x "$old"
-echo "Running $current with an update feed…"
-env APPIMAGE_EXTRACT_AND_RUN=1 "$data_var=$work/data" "$feed_var=http://127.0.0.1:$port" \
-  xvfb-run -a "$old" --no-sandbox --update-check 2>&1 | grep 'update-check' | tee "$work/log"
+before="$(sha256sum "$old")"
+check() {
+  env APPIMAGE_EXTRACT_AND_RUN=1 "$data_var=$work/data" "$feed_var=http://127.0.0.1:$port" \
+    xvfb-run -a "$old" --no-sandbox --update-check 2>&1 | grep 'update-check' | tee "$work/log" || true
+}
+echo "Running $current with an unsigned update feed…"
+check
+grep -q "update-check: refused $newer" "$work/log"
+test "$(sha256sum "$old")" = "$before"
+echo "Running $current with the signed feed…"
+node scripts/update-sign.mjs sign "$app" linux "$work/feed/$track-linux.yml"
+check
 grep -q "update-check: downloaded $newer" "$work/log"
 
 installed="$(ls "$work"/install/*.AppImage)"
