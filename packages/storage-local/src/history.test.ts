@@ -61,6 +61,8 @@ describe('backlinks', () => {
     getPageContent(page).delete(0, 1);
     manager.flush();
     expect(store.backlinks(target, kinds)).toEqual([]);
+    // The manager first: its indexing timer mustn't fire on a closed database.
+    manager.close();
     store.close();
   });
 });
@@ -91,6 +93,7 @@ describe('page history', () => {
     expect(textOf(manager.versionState(versions[0]!.id)!)).toContain('third');
     expect(manager.snapshot(id, 'restore')).toBeTypeOf('number');
     expect(manager.versions(id)[0]).toMatchObject({ reason: 'restore' });
+    manager.close();
     store.close();
   });
 
