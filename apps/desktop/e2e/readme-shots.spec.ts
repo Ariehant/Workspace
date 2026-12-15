@@ -1,11 +1,17 @@
 /**
  * The README's screenshots: a workspace made from the built-in templates and a page of
- * rich content, in the light and dark themes. Skipped unless asked for:
+ * rich content, in the light and dark themes; then the newer features in use: an AI app on
+ * this computer writing a page through the bridge, linked files (granted here or not), and a
+ * webhook that came with a page, held. Skipped unless asked for:
  *
  *   README_SHOTS=../../docs/images xvfb-run -a npx playwright test e2e/readme-shots.spec.ts
  */
-import { resolve } from 'node:path';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import type { Page } from '@playwright/test';
 import { editor, expect, test } from './helpers';
 
@@ -231,4 +237,215 @@ test('README screenshots', async ({ launch }) => {
   await window.keyboard.press('Escape');
   await open(window, 'Rover arm');
   await shot(window, 'dark');
+});
+
+/** Paste blocks as another person's page would hold them (HTML on the clipboard). */
+async function pasteHtml(window: Page, html: string) {
+  await editor(window)
+    .first()
+    .evaluate((el, html) => {
+      const data = new DataTransfer();
+      data.setData('text/plain', '');
+      data.setData('text/html', html);
+      el.dispatchEvent(
+        new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+      );
+    }, html);
+}
+
+async function newPage(window: Page, title: string) {
+  await window.getByRole('button', { name: 'New page', exact: true }).click();
+  await window.getByLabel('Page title').fill(title);
+  await window.getByLabel('Page title').press('Enter');
+  await expect(editor(window).first()).toBeFocused();
+}
+
+/** A bench sketch for the linked-files page: a two-link arm over a grid, drawn here. */
+async function sketch(window: Page): Promise<Buffer> {
+  const data = await window.evaluate(() => {
+    const c = document.createElement('canvas');
+    c.width = 720;
+    c.height = 405;
+    const g = c.getContext('2d')!;
+    g.fillStyle = '#f7f6f3';
+    g.fillRect(0, 0, c.width, c.height);
+    g.strokeStyle = '#e3e1dc';
+    for (let x = 0; x < c.width; x += 36) g.strokeRect(x, 0, 36, c.height);
+    g.lineCap = 'round';
+    g.strokeStyle = '#37352f';
+    g.lineWidth = 18;
+    g.beginPath();
+    g.moveTo(180, 330);
+    g.lineTo(330, 170);
+    g.lineTo(520, 210);
+    g.stroke();
+    g.fillStyle = '#2383e2';
+    for (const [x, y] of [
+      [180, 330],
+      [330, 170],
+      [520, 210],
+    ] as const) {
+      g.beginPath();
+      g.arc(x, y, 16, 0, Math.PI * 2);
+      g.fill();
+    }
+    g.fillStyle = '#37352f';
+    g.fillRect(120, 330, 120, 30);
+    g.font = '22px sans-serif';
+    g.fillText('Bench setup, rev. C', 24, 40);
+    return c.toDataURL('image/png').split(',')[1]!;
+  });
+  return Buffer.from(data, 'base64');
+}
+
+test('README screenshots: AI apps on this computer, linked files, held webhooks', async ({
+  launch,
+  dataDir,
+}) => {
+  test.setTimeout(180_000);
+  const { app, window } = await launch();
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900));
+  const files = realpathSync(mkdtempSync(join(tmpdir(), 'workspace-shots-')));
+  try {
+    // Settings → AI apps on this computer: allowed, Claude Desktop set up to read and edit.
+    await window.keyboard.press('Control+,');
+    await window.getByRole('tab', { name: 'AI apps on this computer' }).click();
+    const panel = window.getByTestId('local-agents');
+    await panel.getByTestId('local-agents-enabled').check();
+    await panel.getByTestId('local-agents-access').selectOption('write');
+    await panel.getByTestId('local-agents-add').click();
+    await expect(panel.getByTestId('local-agents-client')).toHaveCount(1);
+    await shot(window, 'ai-apps-local');
+
+    // The app, started from that config as Claude Desktop would, writes a page.
+    const text = (await panel.getByTestId('local-agents-config').textContent()) ?? '{}';
+    const server = (
+      JSON.parse(text) as {
+        mcpServers: { workspace: { command: string; args: string[]; env: Record<string, string> } };
+      }
+    ).mcpServers.workspace;
+    const client = new Client({ name: 'claude-desktop', version: '1' });
+    await client.connect(
+      new StdioClientTransport({
+        command: server.command,
+        args: server.args,
+        env: {
+          ...server.env,
+          WORKSPACE_HUB_DIR: join(dataDir, 'hub'),
+          PATH: process.env.PATH ?? '',
+        },
+        stderr: 'pipe',
+      }),
+    );
+    try {
+      const found = (await client.callTool({ name: 'search', arguments: { query: 'Getting' } }))
+        .structuredContent as { results: { id: string }[] };
+      const made = await client.callTool({
+        name: 'create_page',
+        arguments: {
+          parent_id: found.results[0]!.id,
+          parent_type: 'page',
+          title: 'Gripper bench results',
+          content: [
+            'Summary of this week’s grasp tests, written from the bench log.',
+            '',
+            '## Results',
+            '',
+            '| Material | Grasps | Slip force | Notes |',
+            '| --- | --- | --- | --- |',
+            '| Silicone 30A | 10 | 4.2 N | Best grip, some wear |',
+            '| TPU 95A | 10 | 2.9 N | Slips on glossy parts |',
+            '| Foam tape | 10 | 3.6 N | Peels after 6 grasps |',
+            '',
+            '## Next steps',
+            '',
+            '- [ ] Order softer silicone (20A)',
+            '- [ ] Repeat with the 2 kg payload',
+            '- [x] Calibrate the load cell',
+          ].join('\n'),
+        },
+      });
+      expect(made.isError).toBeFalsy();
+    } finally {
+      await client.close();
+    }
+    await window.keyboard.press('Escape');
+    await expect(window.getByTestId('settings-window')).toHaveCount(0);
+    // A sub-page of Getting started: quick find has it as soon as the window does.
+    await window.keyboard.press('Control+k');
+    await window.getByLabel('Search pages').fill('Gripper bench');
+    const result = window.getByTestId('quick-find-result').first();
+    await expect(result).toContainText('Gripper bench results', { timeout: 15_000 });
+    await result.click();
+    await expect(editor(window).first().locator('table')).toBeVisible();
+    await window.mouse.click(1300, 860);
+    await shot(window, 'ai-agent-local');
+
+    // Linked files: "Projects" is a folder on this computer. A shared page points at files in
+    // it, and at one elsewhere that wasn't given here.
+    const work = join(files, 'arm-v3');
+    mkdirSync(work);
+    writeFileSync(join(work, 'bench-setup.png'), await sketch(window));
+    writeFileSync(join(work, 'gripper-v3.step'), 'ISO-10303-21;');
+    writeFileSync(join(work, 'firmware-notes.pdf'), '%PDF-1.4\n%%EOF\n');
+    await app.evaluate(({ dialog }, path) => {
+      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [path] })) as never;
+    }, work);
+    await window.keyboard.press('Control+,');
+    await window
+      .getByTestId('settings-window')
+      .getByRole('tab', { name: 'Linked folders' })
+      .click();
+    const folders = window.getByTestId('linked-folders');
+    await folders.getByLabel('Folder name').fill('Projects');
+    await folders.getByRole('button', { name: 'Add and choose the folder…' }).click();
+    await expect(folders.getByTestId('linked-folder-path')).toHaveText(work);
+    await window.keyboard.press('Escape');
+
+    await newPage(window, 'Arm v3 build files');
+    await window.keyboard.type(
+      'The CAD, the bench photo and the firmware notes stay in the project folder.',
+    );
+    await window.keyboard.press('Enter');
+    const linked = (folder: string | null, path: string, name: string) =>
+      `<div data-type="linkedFile"${folder ? ` data-folder="${folder}"` : ''} data-path="${path}" data-name="${name}"></div>`;
+    await pasteHtml(
+      window,
+      [
+        linked('Projects', 'gripper-v3.step', 'gripper-v3.step'),
+        linked(null, '/home/someone/Downloads/supplier-quote.pdf', 'supplier-quote.pdf'),
+        linked('Projects', 'firmware-notes.pdf', 'firmware-notes.pdf'),
+        linked('Projects', 'bench-setup.png', 'bench-setup.png'),
+      ].join(''),
+    );
+    const cards = window.getByTestId('linked-file');
+    await expect(cards).toHaveCount(4);
+    await expect(cards.nth(0)).toHaveAttribute('data-state', 'found');
+    await expect(cards.nth(1)).toHaveAttribute('data-state', 'notGranted');
+    await expect(cards.nth(3)).toHaveAttribute('data-state', 'found');
+    await expect(window.locator('img.ws-linked-file-preview')).toHaveCount(1);
+    await window.mouse.click(1300, 860);
+    await shot(window, 'linked-files');
+
+    // A button that came with someone's page: its webhook is held on this computer.
+    await newPage(window, 'Lab requests');
+    await window.keyboard.type('Press to send the parts list to the purchasing system.');
+    await window.keyboard.press('Enter');
+    const steps = JSON.stringify([
+      { kind: 'webhook', url: 'https://hooks.example.org/purchasing/new', headers: {} },
+    ]).replace(/"/g, '&quot;');
+    await pasteHtml(
+      window,
+      `<div data-type="button" data-label="Send parts list" data-color="blue" data-steps="${steps}"></div>`,
+    );
+    const button = window.getByTestId('button-block');
+    await expect(button).toHaveCount(1);
+    await button.hover();
+    await button.getByRole('button', { name: 'Edit button' }).click();
+    await expect(window.getByTestId('webhook-held')).toBeVisible();
+    await shot(window, 'webhook-held');
+    await window.keyboard.press('Escape');
+  } finally {
+    rmSync(files, { recursive: true, force: true });
+  }
 });

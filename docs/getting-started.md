@@ -90,9 +90,24 @@ These need a Workspace server: yours, or one someone runs for you
 5. **Elsewhere:** the same workspace in a browser at the server's address, and pages published
    to the web from **Share → Publish**.
 
+## With an AI app
+
+Workspace has no AI of its own, but the AI app you use can work in it: ChatGPT, Claude, Gemini,
+Grok and others that support MCP connectors.
+
+- **With a server:** in the AI app, add a connector with the server's address and `/mcp`
+  (Settings → **AI apps** shows it). Workspace opens to sign in and asks which workspace, and
+  whether the app may only read or also edit.
+- **On this computer:** Settings → **AI apps on this computer**, turn it on, pick the app, and
+  paste the config it shows into the app.
+
+Pages can hold text written by others, so choose **Read only** when that's enough. More in
+[AI agents](agents.md).
+
 ## Where to learn more
 
 - [Everything Workspace does](features.md), area by area.
 - [The desktop app](desktop.md): installing, where your data lives, backups, sync.
 - [Running the server](self-hosting.md): Docker Compose, sign-in, email, storage, backups.
 - [The API](api.md): integrations with Notion's SDK, and webhooks.
+- [AI agents](agents.md): connecting ChatGPT, Claude, Gemini and others.

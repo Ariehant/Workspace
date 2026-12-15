@@ -6,10 +6,10 @@
 | ------------------------------------------ | --------------------------------------------------------------------------- |
 | [Getting started](getting-started.md)      | A short tour: pages, databases, finding things, importing, working together |
 | [Features](features.md)                    | Everything the app and the server do, area by area                          |
-| [The desktop app](desktop.md)              | Installing, where your data lives, backups, sync, keyboard shortcuts        |
+| [The desktop app](desktop.md)              | Installing, data and backups, linked files, the local hub, sync, shortcuts  |
 | [Self-hosting the server](self-hosting.md) | Docker Compose, settings, single sign-on, email, S3, backups, the admin CLI |
 | [The API](api.md)                          | Integrations, tokens, endpoints, webhooks, and differences from Notion      |
-| [AI agents](agents.md)                     | ChatGPT, Claude, Gemini, Grok and others over MCP, with your sign-in        |
+| [AI agents](agents.md)                     | ChatGPT, Claude, Gemini, Grok and others over MCP; apps on this computer    |
 | [Security](security.md)                    | How access is checked, the limits that keep the server up, and known gaps   |
 
 ## How it's built

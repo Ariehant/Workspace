@@ -23,12 +23,21 @@ Your server's address, followed by `/mcp`. Settings → **AI apps** shows it, wi
      comments).
 4. Choose **Allow**. You're back in the app, connected.
 
+<img src="images/ai-consent.png" alt="Workspace asking whether Research agent may connect: the workspace, Read only or Read and edit, Allow and Cancel" width="720">
+
 The app works **as you, with your access**: it sees what you can see, and can change only what
 you can change (and only if you chose Read and edit). Its changes reach everyone's Workspace at
 once, like yours, and show in page history. Owners can turn AI apps off for a workspace (Settings →
 AI apps); connected apps then stop working there.
 
 You can see and **disconnect** your apps any time: Settings → **AI apps**.
+
+<img src="images/ai-apps.png" alt="Settings, AI apps: the /mcp address with Copy, and two connected apps, one Read only and one Read and edit, each with Disconnect" width="720">
+
+What an app writes is an ordinary page: here, one an app made with `create_page` under Getting
+started, open in the web app a moment later.
+
+<img src="images/ai-agent-web.png" alt="A Soft gripper literature review page with a table and a list, written by an AI app" width="720">
 
 ## In each app
 
@@ -82,8 +91,12 @@ server, through its local hub.
 
 3. Paste it where the app keeps its MCP servers (Settings tells you where), and restart the app.
 
+<img src="images/ai-apps-local.png" alt="Settings, AI apps on this computer: the switch on, Claude Desktop set up to read and edit, and its config to paste" width="720">
+
 The app starts Workspace's small **bridge**, which talks to the local hub (starting it if Workspace
 isn't open). Changes show in Workspace at once, and go to your server with the rest when you sync.
+
+<img src="images/ai-agent-local.png" alt="A Gripper bench results page with a table and a checklist, written by Claude Desktop through the local hub" width="720">
 
 The hub decides what each app may do, from the list in Settings: the app's config only names its
 id. Changing an app to **Read only** or removing it there takes effect at its next connection,
