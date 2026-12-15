@@ -49,31 +49,47 @@ export async function startTestServer(env: Record<string, string> = {}): Promise
   const postgres = await startTestPostgres();
   const databaseUrl = await createTestDatabase(postgres.url);
   const files = mkdtempSync(join(tmpdir(), 'workspace-test-server-'));
-  const port = await freePort();
-  const base = `http://127.0.0.1:${port}`;
-  const server: ChildProcess = spawn('node', ['dist/main.js'], {
-    cwd: serverDir,
-    env: {
-      ...process.env,
-      DATABASE_URL: databaseUrl,
-      HOST: '127.0.0.1',
-      PORT: String(port),
-      PUBLIC_URL: base,
-      FILES_DIR: files,
-      SIGNUP: 'open',
-      LOG_LEVEL: 'warn',
-      ...env,
-    },
-    stdio: ['ignore', 'inherit', 'inherit'],
-  });
-  await until(
-    () =>
-      fetch(`${base}/api/ready`).then(
-        (r) => r.ok,
-        () => false,
-      ),
-    'the test server to be ready',
-  );
+  // The port is free when picked, but another test may take it before the server listens
+  // (`freePort` has to let go of it first): then the server exits, and it starts again on
+  // another port.
+  let base: string;
+  let server: ChildProcess;
+  for (let attempt = 1; ; attempt++) {
+    const port = await freePort();
+    base = `http://127.0.0.1:${port}`;
+    const child: ChildProcess = spawn('node', ['dist/main.js'], {
+      cwd: serverDir,
+      env: {
+        ...process.env,
+        DATABASE_URL: databaseUrl,
+        HOST: '127.0.0.1',
+        PORT: String(port),
+        PUBLIC_URL: base,
+        FILES_DIR: files,
+        SIGNUP: 'open',
+        LOG_LEVEL: 'warn',
+        ...env,
+      },
+      stdio: ['ignore', 'inherit', 'inherit'],
+    });
+    let exited = false;
+    child.once('exit', () => (exited = true));
+    const url = base;
+    await until(
+      () =>
+        exited ||
+        fetch(`${url}/api/ready`).then(
+          (r) => r.ok,
+          () => false,
+        ),
+      'the test server to be ready',
+    );
+    if (!exited) {
+      server = child;
+      break;
+    }
+    if (attempt === 3) throw new Error('The test server exited before it was ready');
+  }
   let stopped = false;
   return {
     base,

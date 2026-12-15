@@ -13,7 +13,7 @@ import {
 import { until } from './test-net';
 
 /** A client wired to a scripted server, with manual timers. */
-function setup() {
+function setup(mode: 'replica' | 'signal' = 'replica') {
   const sockets: { handlers: SocketHandlers; sent: ClientMessage[]; closed: boolean }[] = [];
   const timers: { fn: () => void; ms: number }[] = [];
   const state = {
@@ -27,6 +27,7 @@ function setup() {
   const oversized: number[] = [];
   const client = new SyncClient({
     deviceId: 'dev',
+    mode,
     store: {
       cursor: () => state.cursor,
       pending: (limit) => state.outbox.slice(0, limit),
@@ -86,6 +87,38 @@ function setup() {
 }
 
 describe('SyncClient', () => {
+  it('signal mode: says hello as a signal connection, never pushes or reads the store', async () => {
+    const t = setup('signal');
+    t.state.cursor = 7;
+    t.state.known = ['scope-1'];
+    t.state.outbox = [t.entry(1)];
+    const states: string[] = [];
+    t.client.onStatus((s) => states.push(s.state));
+    t.client.start();
+    t.last().handlers.onOpen();
+    await until(() => t.last().sent.length === 1);
+    expect(t.last().sent[0]).toEqual({
+      type: 'hello',
+      protocol: PROTOCOL_VERSION,
+      mode: 'signal',
+      cursor: 0,
+      deviceId: 'dev',
+      known: [],
+    });
+    t.reply({ type: 'caught-up', cursor: 42 });
+    await t.client.idle();
+    expect(states).toEqual(['connecting', 'catching-up', 'live']);
+    // Behind the hello's cursor of 0 is fine; the outbox stays unsent.
+    expect(t.behind).toEqual([]);
+    t.client.flush();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(t.last().sent).toHaveLength(1);
+    // Presence and the online check go through.
+    t.client.presence.watch('p');
+    expect(t.client.presence.ping('p', true)).toMatchObject({ nonce: expect.any(String) });
+    expect(t.last().sent.map((m) => m.type)).toEqual(['hello', 'watch', 'ping']);
+  });
+
   it('says hello with its cursor, pushes the outbox, catches up, goes live', async () => {
     const t = setup();
     t.state.cursor = 7;

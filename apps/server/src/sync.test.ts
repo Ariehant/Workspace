@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { PgStore } from '@workspace/storage-remote';
 import { createTestDatabase } from '@workspace/storage-remote/testing';
-import { CloseCode, PROTOCOL_VERSION, encodeClient } from '@workspace/sync';
+import { CloseCode, PROTOCOL_VERSION, encodeAwareness, encodeClient } from '@workspace/sync';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import WebSocket from 'ws';
@@ -69,8 +69,13 @@ async function setup(sync: SyncOptions = {}) {
   const workspace = await store.createWorkspace('Lab', ada.id);
   const url = (workspaceId = workspace.id) => `ws://127.0.0.1:${port}/api/sync/${workspaceId}`;
   const devices: TestDevice[] = [];
-  const device = (deviceId: string, token = ada.token, workspaceId = workspace.id) => {
-    const d = new TestDevice({ url: url(workspaceId), token, deviceId });
+  const device = (
+    deviceId: string,
+    token = ada.token,
+    workspaceId = workspace.id,
+    mode: 'replica' | 'signal' = 'replica',
+  ) => {
+    const d = new TestDevice({ url: url(workspaceId), token, deviceId, mode });
     devices.push(d);
     cleanups.push(() => d.client.stop());
     return d;
@@ -177,6 +182,36 @@ describe('sync endpoint', () => {
     expect(a.text('page-1')).toBe('B: Joint limits (deg)');
     const latest = await s.store.latestSeq(s.workspace.id);
     await until(() => a.cursor === latest && b.cursor === latest, 'cursors at the end');
+  });
+
+  it('a signal connection gets presence but no updates, and stays live', async () => {
+    const s = await setup();
+    const a = s.device('laptop');
+    a.client.start();
+    await until(() => a.client.state.state === 'live', 'A live');
+    a.doc('page-1').getText('t').insert(0, 'Before');
+    await until(() => a.outbox.length === 0, 'A acknowledged');
+
+    const hub = s.device('hub', s.ada.token, s.workspace.id, 'signal');
+    hub.client.start();
+    await until(() => hub.client.state.state === 'live', 'signal live');
+    a.doc('page-1').getText('t').insert(0, 'After: ');
+    await until(() => a.outbox.length === 0, 'A acknowledged again');
+
+    // Presence both ways, through the server.
+    const said = (cursor: number, clientID: number) =>
+      encodeAwareness([{ clientID, clock: 1, state: JSON.stringify({ cursor }) }]);
+    a.client.presence.watch('page-1');
+    hub.client.presence.watch('page-1');
+    a.client.presence.awareness('page-1', said(1, 7));
+    await until(() => hub.presence.length > 0, 'presence reaches the signal connection');
+    hub.client.presence.awareness('page-1', said(2, 8));
+    await until(() => a.presence.length > 0, 'presence from the signal connection');
+
+    expect(hub.updatesReceived).toBe(0);
+    expect(hub.docs.size).toBe(0);
+    expect(hub.client.state.state).toBe('live');
+    expect(hub.closes).toEqual([]);
   });
 
   it('catches up a large log in batches, and after compaction', async () => {

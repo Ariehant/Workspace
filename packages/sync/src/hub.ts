@@ -504,7 +504,7 @@ export class SyncConnection {
 
   /** New rows were appended: send them (if not already sending). */
   poke(): void {
-    if (this.mode) void this.pump();
+    if (this.mode && this.mode !== 'signal') void this.pump();
   }
 
   private send(message: ServerMessage) {
@@ -541,6 +541,14 @@ export class SyncConnection {
         }
         const latest = await this.hub.store.latest(this.workspace.id);
         this.deviceId = message.deviceId || null;
+        if (message.mode === 'signal') {
+          // Presence, pings and notifications only: no docs, so nothing to catch up on.
+          this.mode = 'signal';
+          this.sent = latest;
+          this.caughtUp = true;
+          this.send({ type: 'caught-up', cursor: latest });
+          return;
+        }
         // A replica catches up from its cursor. If the cursor is ahead of the log, the
         // server lost data (restored from an old backup): start over from 0, and the
         // client sees `caught-up` with a cursor lower than its own.
@@ -559,6 +567,7 @@ export class SyncConnection {
         return;
       }
       case 'push': {
+        if (this.mode === 'signal') throw new ProtocolError('Signal connections don’t push');
         for (const item of message.items) {
           try {
             Y.decodeUpdate(item.update);

@@ -10,6 +10,8 @@ export interface DeviceOptions {
   token?: string;
   headers?: Record<string, string>;
   deviceId: string;
+  /** `signal`: presence, pings and notifications only (a local hub's link to the server). */
+  mode?: 'replica' | 'signal';
 }
 
 export class TestDevice {
@@ -76,6 +78,7 @@ export class TestDevice {
     this.client = new SyncClient({
       store,
       deviceId: options.deviceId,
+      mode: options.mode,
       onAwareness: (docId, update) => this.presence.push({ docId, update }),
       onNotify: (payload) => this.notifications.push(payload),
       backoff: { minMs: 20, maxMs: 200 },
