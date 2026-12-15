@@ -12,7 +12,9 @@
  * - **Schedules** run while the app is open; one missed while it was closed runs once
  *   at the next start (not once per missed time).
  * - **Webhooks** go from here, signed with the automation's secret, and are tried
- *   again a few times; a failure is shown as a notification.
+ *   again a few times; a failure is shown as a notification. Only to addresses allowed
+ *   on this device (`webhook-send.ts`): one that came with a document is held, the run
+ *   marked failed, until someone here allows it.
  * - **Hand-over:** while the workspace syncs, the server runs automations, and this
  *   does nothing (`active`).
  */
@@ -40,6 +42,16 @@ import {
 import * as Y from 'yjs';
 import type { DocManager } from './doc-manager';
 import type { SqliteStore } from './sqlite-store';
+import {
+  WebhookRefused,
+  defaultLookup,
+  parseWebhookUrl,
+  resolveTarget,
+  sendPinned,
+  webhookKey,
+  type Lookup,
+  type Send,
+} from './webhook-send';
 
 /** The origin of what an automation writes (never looked at as a change). */
 export const AUTOMATION_ORIGIN = Symbol('automation');
@@ -48,6 +60,11 @@ const RUNS = 'automations.runs';
 const SCHEDULES = 'automations.schedules';
 const SECRETS = 'automations.secrets';
 const BUTTON_SECRET = 'buttons.secret';
+/** Webhook addresses allowed on this device (normalized URLs). */
+const ALLOWED = 'webhooks.allowed';
+/** Origins approved for plain http or an address on this computer / its network. */
+const APPROVED = 'webhooks.approvedOrigins';
+const KEEP_ALLOWED = 1000;
 /** Runs kept for the run log (all automations together). */
 const KEEP_RUNS = 200;
 /** Look at schedules at least this often (a changed clock, sleep and resume). */
@@ -83,7 +100,9 @@ export interface LocalAutomationsOptions {
   delayMs?: number;
   /** Waits before trying a failed webhook again (one more try per entry). */
   retryDelaysMs?: readonly number[];
-  fetch?: typeof fetch;
+  /** The request (tests); by default Node's http(s), to the address that was checked. */
+  send?: Send;
+  lookup?: Lookup;
   onError?: (error: unknown) => void;
 }
 
@@ -106,7 +125,8 @@ export class LocalAutomations {
   private readonly unsubscribe: (() => void)[] = [];
   private readonly now: () => number;
   private readonly delayMs: number;
-  private readonly fetch: typeof fetch;
+  private readonly send: Send;
+  private readonly lookup: Lookup;
   private closed = false;
 
   constructor(
@@ -116,7 +136,8 @@ export class LocalAutomations {
   ) {
     this.now = options.now ?? Date.now;
     this.delayMs = options.delayMs ?? 3000;
-    this.fetch = options.fetch ?? globalThis.fetch;
+    this.send = options.send ?? sendPinned;
+    this.lookup = options.lookup ?? defaultLookup;
     this.unsubscribe.push(
       manager.onLoad((docId, doc) => {
         if (!this.baselines.has(docId) && followed(docId) && hasPageAutomations(doc)) {
@@ -180,8 +201,48 @@ export class LocalAutomations {
     return secret;
   }
 
+  // --- Where webhooks may go ---------------------------------------------------------
+
+  /** Is this webhook address allowed on this device? */
+  webhookAllowed(url: string): boolean {
+    const key = webhookKey(url);
+    return key !== null && (this.store.getSetting<string[]>(ALLOWED) ?? []).includes(key);
+  }
+
+  /** Is this origin approved for plain http or a private address? */
+  originApproved(url: string): boolean {
+    const key = webhookKey(url);
+    if (!key) return false;
+    return (this.store.getSetting<string[]>(APPROVED) ?? []).includes(new URL(key).origin);
+  }
+
+  /**
+   * Allow a webhook address on this device (someone here typed it or allowed it), and with
+   * `approveOrigin` its origin for plain http or a private address. Throws for one that
+   * can't be a webhook address.
+   */
+  allowWebhook(url: string, approveOrigin = false): void {
+    const key = parseWebhookUrl(url).href;
+    const allowed = (this.store.getSetting<string[]>(ALLOWED) ?? []).filter((u) => u !== key);
+    allowed.push(key);
+    this.store.setSetting(ALLOWED, allowed.slice(-KEEP_ALLOWED));
+    if (approveOrigin) {
+      const origin = new URL(key).origin;
+      const approved = this.store.getSetting<string[]>(APPROVED) ?? [];
+      if (!approved.includes(origin)) this.store.setSetting(APPROVED, [...approved, origin]);
+    }
+  }
+
   /** A button's "Send webhook" step: POST the page, signed; tried again like a run's. */
   buttonWebhook(url: string, headers: Record<string, string>, body: unknown, label: string) {
+    if (!this.webhookAllowed(url)) {
+      this.options.notify({
+        title: `Button: ${label || 'Button'}`,
+        body: `Webhook to ${hostOf(url)} held: it isn't allowed on this device.`,
+        pageId: null,
+      });
+      return;
+    }
     void this.deliver(url, headers, body, this.buttonSecret(), (error) =>
       this.options.notify({
         title: `Button: ${label || 'Button'}`,
@@ -448,9 +509,29 @@ export class LocalAutomations {
     } finally {
       doc?.destroy();
     }
+    // A webhook to an address not allowed here (it came with the document) is held.
+    const held = effects.flatMap((e) =>
+      e.kind === 'webhook' && !this.webhookAllowed(e.url) ? [hostOf(e.url)] : [],
+    );
+    if (held.length) {
+      effects = effects.filter((e) => e.kind !== 'webhook' || this.webhookAllowed(e.url));
+      this.options.notify({
+        title: `Automation: ${automation.name || 'Automation'}`,
+        body: `Webhook to ${held.join(', ')} held: it isn't allowed on this device. Open the automation to allow it.`,
+        pageId: run.databaseId,
+      });
+    }
     try {
       for (const effect of effects) this.apply(run, automation, effect);
-      finish('done', { done: effects.map((e) => e.kind) });
+      if (held.length) {
+        finish(
+          'failed',
+          { done: effects.map((e) => e.kind) },
+          `Webhook to ${held.join(', ')} held: not allowed on this device`,
+        );
+      } else {
+        finish('done', { done: effects.map((e) => e.kind) });
+      }
     } catch (error) {
       finish('failed', null, error instanceof Error ? error.message : String(error));
     }
@@ -542,7 +623,10 @@ export class LocalAutomations {
 
   // --- Webhooks -----------------------------------------------------------------------
 
-  /** POST, signed; a network error, 5xx or 429 is tried again; `failed` when it gives up. */
+  /**
+   * POST, signed, to an allowed address (`webhook-send.ts`); a network error, 5xx or 429 is
+   * tried again; `failed` when it gives up.
+   */
   private async deliver(
     url: string,
     headers: Record<string, string>,
@@ -557,26 +641,29 @@ export class LocalAutomations {
       if (attempt > 0) await new Promise((r) => setTimeout(r, delays[attempt - 1]));
       if (this.closed) return;
       try {
-        if (!/^https?:\/\//i.test(url)) throw new PermanentError('Not an http(s) URL');
-        const response = await this.fetch(url, {
-          method: 'POST',
+        const target = parseWebhookUrl(url);
+        if (!this.webhookAllowed(url)) {
+          throw new WebhookRefused('Not allowed on this device');
+        }
+        const address = await resolveTarget(target, this.originApproved(url), this.lookup);
+        const status = await this.send({
+          url: target,
+          address,
           headers: {
-            ...headers,
+            ...ownHeaders(headers),
             'content-type': 'application/json',
             'user-agent': 'Workspace-Webhooks/1',
             'x-notion-signature': signature(secret, payload),
           },
           body: payload,
-          redirect: 'manual',
-          signal: AbortSignal.timeout(10_000),
+          timeoutMs: 10_000,
         });
-        void response.body?.cancel();
-        if (response.ok) return;
-        error = `HTTP ${response.status}`;
-        if (response.status < 500 && response.status !== 429) break;
+        if (status >= 200 && status < 300) return;
+        error = `HTTP ${status}`;
+        if (status < 500 && status !== 429) break;
       } catch (e) {
         error = e instanceof Error ? e.message : String(e);
-        if (e instanceof PermanentError) break;
+        if (e instanceof WebhookRefused) break;
       }
     }
     failed(error);
@@ -593,7 +680,13 @@ export class LocalAutomations {
   }
 }
 
-class PermanentError extends Error {}
+/** Headers an automation or button may add (not the ones that frame the request). */
+const FRAMING = new Set(['host', 'content-length', 'transfer-encoding', 'connection']);
+function ownHeaders(headers: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(headers).filter(([name]) => !FRAMING.has(name.toLowerCase())),
+  );
+}
 
 /** Docs that can be databases (not page trees, comments or the members list). */
 const followed = (docId: string) =>

@@ -196,6 +196,17 @@ It has two hosts:
 
 **Buttons** gain the same "Send webhook" and "Send notification" steps. A button runs in the app, so in a synced workspace these steps call the server (`POST /api/workspaces/:id/buttons/webhook`, which checks that the person can edit the page). On a local-only desktop, the main process sends them.
 
+### Webhooks from a desktop
+
+A desktop that isn't synced sends automation and button webhooks itself (`packages/storage-local/src/webhook-send.ts`). It doesn't trust what a document asks for:
+
+- **Allowed on this computer first.** A webhook goes only to an address allowed on this device, kept in the workspace's local settings. An address typed into an automation or a button is allowed when it's saved there. One that arrived with a document is held: imported, or synced from someone else while the workspace was on a server. Opening someone's document never starts sending its pages out.
+  - A held automation webhook is skipped, while the rest of the run goes ahead. The run is marked failed and a notification says why. The automation's editor shows the address as held, with an **Allow** button.
+  - A button whose address came with its page asks when it's pressed. The question is the app's own dialog, which shows the full address; no is the default.
+- **HTTPS, public addresses.** Plain http needs its origin approved explicitly in that dialog, once. So do addresses on this computer or its network: loopback, private, link-local, CGNAT, reserved, and cloud metadata. The ranges are the server's.
+- **The address checked is the one used,** as on the server: the request connects to the resolved address that was checked. There are no redirects and a 10 s timeout. Headers that frame the request (`Host`, `Content-Length`) can't be set.
+- **Upgrading:** an address saved before this check is held the first time it would be sent. Opening the automation and pressing **Allow** sends it as before; for a button, allow it when it's pressed.
+
 ### Webhooks leave the server safely
 
 Webhook actions, button webhooks and integration webhooks (M7) all go out through one `deliver` job:
