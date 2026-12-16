@@ -22,6 +22,7 @@ test('settings: one window, its sections by keyboard, and the old menu items ope
     'Emoji',
     'Linked folders',
     'Connections',
+    'This computer',
     'AI apps on this computer',
     'Sync',
     'Keyboard shortcuts',

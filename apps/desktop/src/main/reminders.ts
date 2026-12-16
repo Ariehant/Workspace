@@ -55,15 +55,33 @@ export class ReminderScheduler {
   }
 }
 
-/** Bring a window forward (the focused one, else the first) and show the page in it. */
+/**
+ * The app's own windows (not quick capture or a print window), and how to open one when
+ * none is (the app is in the tray). Set by index.ts.
+ */
+export const appWindows = {
+  list: (): BrowserWindow[] => BrowserWindow.getAllWindows(),
+  create: (_pageId: string): void => {},
+};
+
+/**
+ * Bring a window forward (the focused one, else the first) and show the page in it; with no
+ * window open, open one on the page.
+ */
 export function openPage(
   pageId: string,
   blockId: string | null = null,
   target?: BrowserWindow,
 ): void {
-  const window = target ?? BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
-  if (!window) return;
+  const windows = appWindows.list();
+  const focused = BrowserWindow.getFocusedWindow();
+  const window = target ?? (focused && windows.includes(focused) ? focused : windows[0]);
+  if (!window) {
+    appWindows.create(pageId);
+    return;
+  }
   if (window.isMinimized()) window.restore();
+  window.show();
   window.focus();
   window.webContents.send(IPC.navigate, pageId, blockId);
 }

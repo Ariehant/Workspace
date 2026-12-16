@@ -93,6 +93,7 @@ import {
   Keyboard,
   Languages,
   Laptop,
+  Monitor,
   LayoutGrid,
   Palette,
   RefreshCw,
@@ -115,6 +116,8 @@ import { TemplatesGallery } from './templates/gallery';
 import { saveAsTemplate } from './templates/store';
 import { ExportDialog, ExportProgress, useDiagramProvider } from './export-dialog';
 import { PrintView, printFromLocation } from './print-view';
+import { QuickCapture, isCaptureWindow } from './quick-capture';
+import { DesktopSettingsPanel } from './desktop-settings';
 import { ImportProgress } from './import-dialog';
 import { RegionDialog } from './region-dialog';
 import { AboutDialog, useUpdates } from './about-dialog';
@@ -214,6 +217,8 @@ export function App({ platform }: { platform: Platform }) {
   const [user, setUser] = useState<User | null>(null);
   // A window that only renders a page for printing (PDF export), always in light colors.
   const [print] = useState(printFromLocation);
+  // The desktop's quick-capture window (`#capture`): only the capture form.
+  const [capture] = useState(() => Boolean(platform.desktop) && isCaptureWindow());
   useEffect(() => {
     if (print) document.documentElement.dataset.theme = 'light';
   }, [print]);
@@ -275,6 +280,13 @@ export function App({ platform }: { platform: Platform }) {
     [base, members, presence, team],
   );
   if (!workspace || !settings || !context) return null;
+  if (capture) {
+    return (
+      <AppContext.Provider value={context}>
+        <QuickCapture />
+      </AppContext.Provider>
+    );
+  }
   if (print) {
     return (
       <AppContext.Provider value={context}>
@@ -867,6 +879,16 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
             label: 'Connections',
             icon: <Plug size={15} />,
             content: <ConnectionsPanel google={platform.google} />,
+          },
+        ]
+      : []),
+    ...(platform.desktop
+      ? [
+          {
+            id: 'desktop' as const,
+            label: 'This computer',
+            icon: <Monitor size={15} />,
+            content: <DesktopSettingsPanel desktop={platform.desktop} />,
           },
         ]
       : []),

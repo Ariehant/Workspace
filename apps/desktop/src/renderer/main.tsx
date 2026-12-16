@@ -99,6 +99,7 @@ const platform: Platform = {
   onImportStatus: (listener) => api.imports.onStatus(listener),
   sync: api.sync,
   localAgents: api.agents,
+  desktop: api.desktop,
   // The scopes come with the sync status (from the server's last `access`).
   scopes: {
     get: async () => (await api.sync.status()).scopes,

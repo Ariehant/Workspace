@@ -8,7 +8,7 @@ import { getPage, type NotificationData, type NotificationKind } from '@workspac
 import type { DocManager, SqliteStore } from '@workspace/storage-local';
 import { BrowserWindow, Notification } from 'electron';
 import { IPC } from '../shared/ipc';
-import type { ReminderScheduler } from './reminders';
+import { appWindows, type ReminderScheduler } from './reminders';
 import type { SyncService } from './sync/service';
 
 /** Which kinds show as system notifications (a missing kind: yes). */
@@ -101,8 +101,12 @@ export function registerNotifications(
     const notification = new Notification({ title, body });
     live.add(notification);
     notification.on('click', () => {
-      const window = BrowserWindow.getAllWindows()[0];
-      if (!window) return;
+      const window = appWindows.list()[0];
+      if (!window) {
+        // The app is in the tray: open it on the page.
+        if (n.pageId) appWindows.create(n.pageId);
+        return;
+      }
       if (window.isMinimized()) window.restore();
       window.focus();
       window.webContents.send(IPC.notificationOpen, n);

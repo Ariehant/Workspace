@@ -44,6 +44,14 @@ linux:
 
 deb:
   packageName: workspace-app
+  # "Quick capture" on the launcher's right-click menu (the .deb's path; an AppImage's moves).
+  desktop:
+    entry:
+      Actions: capture;
+    desktopActions:
+      capture:
+        Name: Quick capture
+        Exec: /opt/Workspace/workspace-app --capture
   packageCategory: editors
   artifactName: workspace-app_${version}_${arch}.${ext}
   # Ubuntu 24.04 renamed several libraries with a t64 suffix; accept either name.

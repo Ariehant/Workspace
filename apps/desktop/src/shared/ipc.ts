@@ -96,6 +96,11 @@ export const IPC = {
   syncDisable: 'sync:disable',
   syncRetry: 'sync:retry',
   syncNow: 'sync:now',
+  /** The "This computer" settings: the tray, start at login, the morning summary, capture. */
+  desktopGet: 'desktop:get',
+  desktopSet: 'desktop:set',
+  /** Open the quick-capture window. */
+  captureOpen: 'capture:open',
   agentsStatus: 'agents:status',
   agentsSet: 'agents:set',
   agentsChange: 'agents:change',
@@ -296,3 +301,37 @@ export interface LocalAgentsInfo {
   script: string;
   env: Record<string, string>;
 }
+
+/** How a quick-capture shortcut stands on this computer. */
+export type ShortcutState =
+  /** Registered: it works from any app. */
+  | 'works'
+  /** Another app has it. */
+  | 'taken'
+  /** Not one Electron understands. */
+  | 'invalid'
+  /** None set. */
+  | 'off'
+  /** A Wayland session: apps can't always listen for keys everywhere; bind the command. */
+  | 'wayland';
+
+/** The "This computer" settings tab (desktop only). */
+export interface DesktopInfo {
+  keepInTray: boolean;
+  openAtLogin: boolean;
+  /** Null when this build can't start itself at login (Snap, Flatpak), with why. */
+  loginUnsupported: string | null;
+  /** `HH:MM`, or null for off. */
+  morningSummary: string | null;
+  /** An Electron accelerator, e.g. `CommandOrControl+Alt+N`; null for none. */
+  captureShortcut: string | null;
+  shortcutState: ShortcutState;
+  /** A command that opens quick capture, for a shortcut set in the system's settings. */
+  captureCommand: string;
+}
+
+export type DesktopChange =
+  | { kind: 'keepInTray'; value: boolean }
+  | { kind: 'openAtLogin'; value: boolean }
+  | { kind: 'morningSummary'; value: string | null }
+  | { kind: 'captureShortcut'; value: string | null };

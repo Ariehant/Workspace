@@ -1,0 +1,116 @@
+/**
+ * The app in the tray (the notification area on Windows, the AppIndicator area on Ubuntu):
+ * today's events and reminders, Open Workspace, Quick capture, Sync now and Quit. The desktop
+ * service rebuilds it once a minute and when reminders change.
+ */
+import { Menu, Tray, nativeImage, type MenuItemConstructorOptions } from 'electron';
+import iconPath from '../../build/icon.png?asset';
+import { todayLine, type TodayItem } from './today';
+
+/** How many of today's items the menu lists. */
+const MENU_ITEMS = 8;
+
+export interface TrayActions {
+  showApp(): void;
+  openPage(pageId: string): void;
+  quickCapture(): void;
+  /** Whether this workspace syncs (Sync Now is shown then). */
+  syncing(): boolean;
+  syncNow(): void;
+  quit(): void;
+  /** The quick-capture shortcut, shown next to its item (null: none works). */
+  captureAccelerator(): string | null;
+}
+
+/** What end-to-end tests read of the tray (Electron's menus can't be read back). */
+interface TrayProbe {
+  tooltip: string;
+  items: { label: string; enabled: boolean; click?: () => void }[];
+}
+
+export class TrayService {
+  private tray: Tray | null = null;
+  private last: { items: readonly TodayItem[]; now: Date } = { items: [], now: new Date() };
+
+  constructor(private readonly actions: TrayActions) {}
+
+  get active(): boolean {
+    return this.tray !== null;
+  }
+
+  start(): void {
+    if (this.tray) return;
+    const icon = nativeImage.createFromPath(iconPath).resize({ width: 32, height: 32 });
+    this.tray = new Tray(icon);
+    // Windows: a click on the icon opens the app (its menu is on a right-click). Ubuntu's
+    // AppIndicator shows the menu on any click.
+    this.tray.on('click', () => this.actions.showApp());
+    this.render(this.last.items, this.last.now);
+  }
+
+  stop(): void {
+    this.tray?.destroy();
+    this.tray = null;
+  }
+
+  /** Rebuild the menu and tooltip from today's items. */
+  render(items: readonly TodayItem[], now: Date): void {
+    this.last = { items, now };
+    if (!this.tray) return;
+    const line = todayLine(items, now);
+    type Entry = Pick<MenuItemConstructorOptions, 'label' | 'enabled' | 'accelerator'> & {
+      click?: () => void;
+    };
+    const entries: (Entry | 'separator')[] = [
+      { label: line, enabled: false },
+      ...items.slice(0, MENU_ITEMS).map((item) => ({
+        label: `${item.time ?? 'All day'}  ${item.kind === 'reminder' ? '⏰ ' : ''}${item.title}`,
+        click: () => this.actions.openPage(item.pageId),
+      })),
+      ...(items.length > MENU_ITEMS
+        ? [{ label: `${items.length - MENU_ITEMS} more…`, click: () => this.actions.showApp() }]
+        : []),
+      'separator',
+      { label: 'Open Workspace', click: () => this.actions.showApp() },
+      {
+        label: 'Quick Capture…',
+        accelerator: this.actions.captureAccelerator() ?? undefined,
+        click: () => this.actions.quickCapture(),
+      },
+      ...(this.actions.syncing()
+        ? [{ label: 'Sync Now', click: () => this.actions.syncNow() }]
+        : []),
+      'separator',
+      { label: 'Quit Workspace', click: () => this.actions.quit() },
+    ];
+    const tooltip = `Workspace: ${line}`;
+    this.tray.setToolTip(tooltip);
+    this.tray.setContextMenu(
+      Menu.buildFromTemplate(
+        entries.map((entry) =>
+          entry === 'separator'
+            ? { type: 'separator' }
+            : {
+                ...entry,
+                // `&` marks a mnemonic in Windows menus.
+                label: entry.label?.replace(/&/g, '&&'),
+                registerAccelerator: false,
+                click: entry.click && (() => entry.click!()),
+              },
+        ),
+      ),
+    );
+    if (process.env.WORKSPACE_E2E) {
+      (globalThis as { __tray?: TrayProbe }).__tray = {
+        tooltip,
+        items: entries
+          .filter((entry): entry is Entry => entry !== 'separator')
+          .map((entry) => ({
+            label: entry.label ?? '',
+            enabled: entry.enabled !== false,
+            click: entry.click,
+          })),
+      };
+    }
+  }
+}

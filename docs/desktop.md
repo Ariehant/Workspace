@@ -305,10 +305,58 @@ A shared page's header then shows who of the people with access is online, for e
 
 - After you share, or when you open the page, the app asks every 20 seconds for 5 minutes.
 - The other people's apps answer by themselves while they run and are connected to the server,
-  even with the page closed, and even minimized to the tray.
+  even with the page closed, and even with every window closed while Workspace stays in the
+  tray.
 - **Ping** asks again whenever you like (once per 10 seconds). The people asked see who's
   checking, on which page, with **Open**.
 - While this computer is offline, it can't ask and says so.
+
+## In the tray and at login
+
+Workspace can keep running when you close its windows, start when you sign in, and tell you
+what's on today. These settings are in **Settings → This computer**.
+
+- **Keep running in the tray when its windows are closed** (on by default). Reminders, sync and
+  automations go on in the background. The tray icon (the notification area on Windows, the
+  top bar on Ubuntu) lists today's events (database rows dated today) and reminders, soonest
+  first, with the next one in its tooltip: "3 today · next: Stand-up 10:00". Click an item to
+  open its page. The menu also has **Open Workspace**, **Quick Capture…**, **Sync Now** (on a
+  synced workspace) and **Quit Workspace**. File → Quit quits too. The first time you close the
+  last window, a notification says the app is still running.
+- **Start Workspace when you sign in to this computer** (off by default). It starts in the
+  tray, without a window. On Windows it's a login item. On Linux it's
+  `~/.config/autostart/workspace-app.desktop`, which points at the AppImage when you use one.
+  The Snap and the Flatpak can't add themselves: add Workspace in your system's Startup
+  Applications instead.
+- **A summary of the day** (at 09:00 by default, or off): one notification a day with how many
+  events and reminders are on today and the first three. If the app starts later that day (up
+  to six hours late), it shows then.
+
+On Ubuntu, the tray icon needs the AppIndicator extension, which Ubuntu turns on by default. On
+a GNOME without it (Fedora, for example), the icon doesn't show: start Workspace again from the
+launcher to get its window back, or turn **Keep running in the tray** off.
+
+## Quick capture
+
+A small window over your other apps for a thought you don't want to lose. Type a title, add a
+note if you like, choose **Add to** (a new page, or one of your databases, the ones used
+lately first), and press `Enter` (`Ctrl+Enter` from the note). `Esc` closes it. A new page goes
+to your private pages on a synced workspace. A database row gets the title and the note; fill
+in its other properties later. It remembers where the last one went.
+
+Open it with:
+
+- the shortcut **`Ctrl+Alt+N`**, from any app. Change it or turn it off in Settings → This
+  computer, which also says when another app already has it;
+- **Quick Capture…** in the tray, or in the File menu;
+- the command `workspace-app --capture` (Settings shows the exact one for your install, with
+  **Copy**);
+- **Quick capture** on the launcher's right-click menu (the `.deb`).
+
+**On Ubuntu's Wayland session,** GNOME doesn't let apps listen for keys in other apps, so the
+shortcut may do nothing. Add it in **Settings → Keyboard → Keyboard Shortcuts → Custom
+Shortcuts** instead: name it "Quick capture", use the command from Settings → This computer, and
+choose your keys.
 
 ## Keyboard shortcuts
 
@@ -321,6 +369,7 @@ A shared page's header then shows who of the people with access is online, for e
 | `Ctrl+T` / `Ctrl+W`                    | New tab / close tab                                       |
 | `Ctrl+Tab`                             | Next tab                                                  |
 | `Ctrl+Shift+N`                         | New window                                                |
+| `Ctrl+Alt+N`                           | Quick capture, from any app (see above)                   |
 | `Alt+←` / `Alt+→`, `Ctrl+[` / `Ctrl+]` | Back / forward                                            |
 | `Ctrl+Shift+U`                         | Go to the parent page                                     |
 | `Ctrl+\`                               | Show or hide the sidebar                                  |
