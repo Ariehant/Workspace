@@ -407,8 +407,8 @@ function AddPlugin({
       )}
       {draft.auth === 'oauth' && redirectUrl && (
         <p className="text-xs text-muted">
-          Signing in opens the app in a new tab. If it asks you to register Workspace first, its
-          redirect address is <code className="select-all">{redirectUrl}</code>.
+          Signing in opens the app in a new tab. Workspace registers itself there, with the redirect
+          address <code className="select-all">{redirectUrl}</code>.
         </p>
       )}
       <label className="flex items-center justify-between gap-2 text-sm">

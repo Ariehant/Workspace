@@ -283,8 +283,8 @@ These need the [self-hosted server](self-hosting.md).
 
 - **Automations** on a database: when a page is added, a property changes, a button property
   is pressed, or on a schedule, set properties (fixed values, or a formula over the page), edit
-  the pages linked in a relation (in the related database), add pages, notify people or call a
-  webhook (signed with `X-Notion-Signature`). On a server they run on the server, with the access of the person who
+  the pages linked in a relation (in the related database), add pages, notify people, call a
+  webhook (signed with `X-Notion-Signature`) or call a plugin (below). On a server they run on the server, with the access of the person who
   made them; on a desktop that isn't synced, the app runs them (catching up on missed
   schedules).
   - **Webhooks from a desktop** go only to addresses allowed on that computer. One typed into
@@ -325,7 +325,7 @@ The [API guide](api.md) has the details.
 - **Tools:** search, fetch (pages and rows as Markdown, databases with their rows), query
   databases, list people; with Read and edit, create pages and rows, update properties, add or
   replace content, and comment.
-- **Settings → AI apps:** the address with a copy button, every connected app with its workspace,
+- **Settings → Plugins:** the address with a copy button, every connected app with its workspace,
   access and last use, and Disconnect. Owners can turn AI apps off for a workspace.
 - **On a desktop, without a server:** Settings → **AI apps on this computer** sets up Claude
   Desktop, Claude Code, Cursor, Gemini CLI, Codex or another MCP app, each Read only or Read and
@@ -333,6 +333,20 @@ The [API guide](api.md) has the details.
 
 No AI is built in: nothing is sent to an AI service unless you connect one. The
 [AI agents guide](agents.md) has the details.
+
+## Plugins
+
+- **Other apps' MCP servers,** the other way round: GitHub, Slack, an issue tracker, an AI app or
+  another Workspace. Owners and admins add one in Settings → **Plugins** with its address and
+  its own sign-in (OAuth, in a new tab or the desktop's browser), an API key, or nothing. Its
+  tools are listed, each can be turned off, and it's for owners and admins or members too.
+- **Call a plugin**, a step in buttons and automations: a tool, with each argument from text, the
+  page's title, content (Markdown) or link, or a property of the row; its answer is dropped,
+  added to the page, or put in a property. It runs on the server, as the person who pressed the
+  button or made the automation. Desktop-only workspaces skip it.
+- **Status** for each plugin (connected, needs signing in, can't reach it), refreshed on demand.
+
+The [plugins guide](plugins.md) has the details.
 
 ## Packaging
 

@@ -5,11 +5,14 @@ in it: search, read pages and databases, create and change pages and rows, comme
 address for all of them, and they connect with **your sign-in** (password or your single sign-on),
 not with a token you copy around.
 
+This is one side of Settings → **Plugins**. The other side, Workspace calling other apps' MCP
+servers from buttons and automations, is in the [plugins guide](plugins.md).
+
 ```
 https://notes.example.com/mcp
 ```
 
-Your server's address, followed by `/mcp`. Settings → **AI apps** shows it, with a copy button.
+Your server's address, followed by `/mcp`. Settings → **Plugins** shows it, with a copy button.
 
 ## How connecting works
 
@@ -28,11 +31,11 @@ Your server's address, followed by `/mcp`. Settings → **AI apps** shows it, wi
 The app works **as you, with your access**: it sees what you can see, and can change only what
 you can change (and only if you chose Read and edit). Its changes reach everyone's Workspace at
 once, like yours, and show in page history. Owners can turn AI apps off for a workspace (Settings →
-AI apps); connected apps then stop working there.
+Plugins); connected apps then stop working there.
 
-You can see and **disconnect** your apps any time: Settings → **AI apps**.
+You can see and **disconnect** your apps any time: Settings → **Plugins**.
 
-<img src="images/ai-apps.png" alt="Settings, AI apps: the /mcp address with Copy, and two connected apps, one Read only and one Read and edit, each with Disconnect" width="720">
+<img src="images/ai-apps.png" alt="Settings, Plugins: the /mcp address with Copy, and two connected apps, one Read only and one Read and edit, each with Disconnect" width="720">
 
 What an app writes is an ordinary page: here, one an app made with `create_page` under Getting
 started, open in the web app a moment later.
