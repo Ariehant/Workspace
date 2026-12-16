@@ -33,8 +33,10 @@ with no AI built in: connect the AI app you already use, if you want one.**
 - **Your server, when you want one.** Add the self-hosted server (Docker Compose behind Caddy) to
   sync devices, work with others in real time, publish pages and use the web app. Edits made
   offline merge cleanly when you reconnect, because every page is a CRDT (Yjs).
-- **Notion-compatible.** Import a Notion export, and point existing Notion integrations at your
-  server: the official `@notionhq/client` SDK works against it unchanged.
+- **Notion-compatible.** Move a whole Notion workspace across through Notion's API (databases
+  keep their formulas, relations, status groups and views of each other), or import an export;
+  and point existing Notion integrations at your server: the official `@notionhq/client` SDK
+  works against it unchanged.
 - **Bring everything in.** Word and Google Docs files, Evernote, Trello, Asana, Jira,
   monday.com and Confluence exports, Markdown, HTML and CSV come in with their structure.
 - **Your AI, or none.** Workspace has no AI of its own. ChatGPT, Claude, Gemini, Grok and other
@@ -98,7 +100,7 @@ with no AI built in: connect the AI app you already use, if you want one.**
 - Quick find (`Ctrl+K`) with filters: titles only, section, last edited, created by
 - Tabs, several windows, back and forward, `workspace://` links
 - Backlinks, page history with restore, a templates gallery
-- Import from Notion, Word, Google Docs, Evernote, Trello, Asana, Jira, monday.com and
+- Import a Notion workspace through its API, or import from Notion, Word, Google Docs, Evernote, Trello, Asana, Jira, monday.com and
   Confluence, and Markdown, HTML and CSV
 - One Settings window (`Ctrl+,`); custom emoji for the whole workspace
 - Export Markdown & CSV, HTML, PDF (a page, or the whole workspace with contents); full backups
@@ -247,8 +249,9 @@ brief:
 2. **Organise.** Nest pages in the sidebar, star favorites, and start a database from an empty
    page (**Get started with → Database**) or with `/database`. Add views: board, calendar,
    timeline and more.
-3. **Bring your documents.** **Import** in the sidebar takes a Notion export, Word and Google
-   Docs files, and more. Nothing is lost silently: a report lists anything that didn't come
+3. **Bring your documents.** **Import from Notion** moves a Notion workspace across, databases
+   and all; **Import** in the sidebar takes a Notion export, Word and Google Docs files, and
+   more. Nothing is lost silently: a report lists anything that didn't come
    across.
 4. **Find anything.** `Ctrl+K` searches every title and paragraph, with filters.
 5. **Work together.** Connect to your server (the sync line in the sidebar), invite people from

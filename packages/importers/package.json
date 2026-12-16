@@ -7,7 +7,9 @@
     ".": "./src/index.ts",
     "./docx": "./src/docx.ts",
     "./xlsx": "./src/xlsx.ts",
-    "./zip": "./src/zip.ts"
+    "./zip": "./src/zip.ts",
+    "./notion-api": "./src/notion-api/index.ts",
+    "./notion-api/fixture": "./src/notion-api/fixture.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",

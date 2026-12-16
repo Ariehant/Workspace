@@ -20,6 +20,7 @@ import {
   type ExportRequest,
   type ExportStatus,
   type ImportStatus,
+  type NotionCheck,
   type FileRef,
   type LocalAgentChange,
   type LocalAgentsInfo,
@@ -220,6 +221,10 @@ const api = {
   imports: {
     start: (tree?: string): Promise<boolean> => ipcRenderer.invoke(IPC.importStart, tree),
     cancel: (): void => ipcRenderer.send(IPC.importCancel),
+    notionCheck: (token: string): Promise<NotionCheck> =>
+      ipcRenderer.invoke(IPC.importNotionCheck, token),
+    notionStart: (token: string, tree?: string): Promise<boolean> =>
+      ipcRenderer.invoke(IPC.importNotionStart, token, tree),
     onStatus: (listener: (status: ImportStatus) => void): Unsubscribe =>
       on(IPC.importStatus, listener),
   },

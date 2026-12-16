@@ -82,6 +82,10 @@ export const IPC = {
   backupRestore: 'backup:restore',
   importStart: 'import:start',
   importCancel: 'import:cancel',
+  /** What a Notion integration's token can see (`NotionCheck`). */
+  importNotionCheck: 'import:notion-check',
+  /** Move a Notion workspace across with that token. */
+  importNotionStart: 'import:notion-start',
   /** main -> renderer: how an import is going, and its report. */
   importStatus: 'import:status',
   /** print window -> main: the page is rendered, print it. */
@@ -275,6 +279,11 @@ export interface ImportReportInfo {
   files: number;
   warnings: string[];
 }
+
+/** What a Notion token can see, before importing (or why it can't be used). */
+export type NotionCheck =
+  | { ok: true; workspace: string | null; pages: number; databases: number }
+  | { ok: false; error: string };
 
 export type ImportStatus =
   | { state: 'running'; done: number; total: number }

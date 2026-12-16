@@ -134,6 +134,48 @@ encrypted with the system keyring. With no secure keyring, the sign-in isn't sav
 
 ## Import from other apps
 
+### From Notion, connected
+
+**Import from Notion** in the sidebar moves a Notion workspace across through Notion's own API,
+so what an export leaves behind comes too: a database keeps its property types, select and
+status colours, status groups (To-do, In progress, Complete), formulas, relations both ways and
+rollups, and a dashboard keeps its columns and its views of other databases.
+
+1. In Notion, open [Integrations](https://www.notion.so/profile/integrations) and make a new
+   internal integration. Under Capabilities give it **Read content**, **Read comments** and
+   **Read user information** (without the last, people don't come across).
+2. Share your pages with it: on each top page, **•••** → **Connections** → the integration.
+   The pages under them come too.
+3. Paste its **Internal integration secret** (`ntn_…`) in the dialog and choose **Check**: it
+   says how many pages and databases the integration can see. Then **Import**.
+
+What comes across:
+
+- **Pages** in their tree, with icons (emoji or images), covers and content: headings, lists,
+  to-dos, toggles and toggle headings, quotes, callouts, code, equations, tables, columns,
+  dividers, bookmarks, embeds, links between pages and mentions of pages, dates and people.
+- **Files** Notion keeps (images, PDFs, video, audio, attachments, covers) are downloaded and
+  stored with the pages; files linked from elsewhere stay links.
+- **Databases** with their properties, and **rows** with their values, icons, covers, content
+  and who made them. A database on a page stays there, inline; a view of another database on
+  a page becomes a linked view of it.
+- **Formulas** whose Notion functions work here come across as formulas (Notion's references
+  to other properties become `prop("Name")`); the others come across as text holding their
+  results, and the report names them.
+- **People** in the workspace, with person properties and mentions pointing at them.
+
+What can't come across: Notion doesn't share what a **button** does, so a button block becomes
+a note saying where it was (make it again with `/button`), and a button property keeps its name
+without actions. A relation to a database that wasn't shared with the integration comes across
+as text. Views (filters, sorts, galleries with covers), templates, synced blocks and comments
+come next.
+
+The secret is used for that import only and isn't saved. Notion lets an integration make about
+three requests a second, so a big workspace takes a while; an import from Notion may run for
+four hours.
+
+### From an export
+
 **Import** in the sidebar takes the files each app exports. Everything lands under a new page
 named after the file (**Import**, for several files), and a report lists what came across and what didn't.
 
