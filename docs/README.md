@@ -10,6 +10,7 @@
 | [Self-hosting the server](self-hosting.md) | Docker Compose, settings, single sign-on, email, S3, backups, the admin CLI |
 | [The API](api.md)                          | Integrations, tokens, endpoints, webhooks, and differences from Notion      |
 | [AI agents](agents.md)                     | ChatGPT, Claude, Gemini, Grok and others over MCP; apps on this computer    |
+| [Plugins](plugins.md)                      | Other apps' MCP servers in buttons and automations, both ways on one page   |
 | [Security](security.md)                    | How access is checked, the limits that keep the server up, and known gaps   |
 
 ## How it's built
@@ -25,6 +26,7 @@
 | [Phase 6](PHASE6.md)                            | Forms, automations, the Notion-compatible API, webhooks, email digests      |
 | [Phase 7](PHASE7.md)                            | Polish and release: performance, accessibility, languages, packaging, v1.0  |
 | [Phase 8](PHASE8.md)                            | What Notion has that Workspace didn't: the gap list, and adding it          |
+| [Phase 9](PHASE9.md)                            | Plugins: other apps' MCP servers in buttons and automations, both ways      |
 | [Ideas](ideas/desktop-integration.md)           | Parked: the desktop app as a native productivity app                        |
 | [Calendar app guide](calendar-app/README.md)    | Workspace Calendar: install, connect, use, notifications, troubleshooting   |
 | [Calendar app handoff](calendar-app/HANDOFF.md) | A build plan for Workspace Calendar, which uses the API                     |

@@ -47,12 +47,15 @@ interface SchemaProperty {
 function argumentsOf(schema: Record<string, unknown> | undefined) {
   const props = (schema?.properties ?? {}) as Record<string, SchemaProperty>;
   const required = new Set(Array.isArray(schema?.required) ? (schema.required as string[]) : []);
-  return Object.entries(props).map(([name, p]) => ({
-    name,
-    type: Array.isArray(p?.type) ? p.type[0] : (p?.type ?? 'string'),
-    description: p?.description ?? p?.title ?? '',
-    required: required.has(name),
-  }));
+  // Required ones first (the order the tool gave isn't kept when it's stored).
+  return Object.entries(props)
+    .map(([name, p]) => ({
+      name,
+      type: Array.isArray(p?.type) ? p.type[0] : (p?.type ?? 'string'),
+      description: p?.description ?? p?.title ?? '',
+      required: required.has(name),
+    }))
+    .sort((a, b) => Number(b.required) - Number(a.required) || a.name.localeCompare(b.name));
 }
 
 /** A typed value as the argument's type. */
