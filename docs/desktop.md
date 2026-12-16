@@ -160,6 +160,8 @@ import took too long and was stopped"). The limits are in `packages/importers/sr
 workspace, for files too big or too often changed to import (CAD models, rosbags, datasets).
 The page keeps a pointer: the file's name, size and date, and where it is.
 
+<img src="images/linked-files.png" alt="A page of linked files: a STEP model and a PDF from the Projects folder, an image with its preview, and a file not linked on this computer" width="720">
+
 - **Linked folders** (Settings → Linked folders): give a folder a name, such as "Projects", and
   choose where it is on this computer. Files linked from inside it are kept as "Projects/…",
   so they open on any computer that links a "Projects" folder too: the same folder kept in
@@ -251,7 +253,8 @@ the calendar is in Workspace at once.
 
 **AI apps on this computer** (Claude Desktop and Code, Cursor, Gemini CLI, Codex, ...) can use
 your workspace through the hub too, once you turn them on in Settings → **AI apps on this
-computer**: see [AI agents](agents.md#ai-apps-on-this-computer-no-server).
+computer**: see [AI agents](agents.md#ai-apps-on-this-computer-no-server). Each app gets its own
+entry there, Read only or Read and edit, and the hub checks it on every connection.
 
 A workspace on a server goes through the hub too: the hub, not the app, syncs it with the server,
 when you ask (see [Sync](#sync)). To run Workspace without the hub, start it with

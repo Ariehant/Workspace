@@ -54,6 +54,27 @@ membership.
 
 The local hub on a desktop listens on `127.0.0.1` only and checks its token before upgrading.
 
+## AI apps (MCP)
+
+- **On the server,** `/mcp` follows the MCP authorization spec: OAuth 2.1 with PKCE, tokens bound
+  to `/mcp`, refresh tokens rotated (one used twice ends the connection). The person picks the
+  workspace and Read only or Read and edit on a consent page, and the app then goes through the
+  same access checks as that person. Owners can turn AI apps off for a workspace; every
+  connection is listed in Settings → AI apps and can be disconnected.
+- **On a desktop,** AI apps reach the local hub through a stdio bridge. Off until turned on;
+  the hub, not the app's config, decides each app's access, from the list in Settings.
+- **Known limit:** prompt injection. An app reading a page may follow instructions someone wrote
+  in it. The consent page says so; Read only limits what such instructions can do.
+
+## The desktop: linked files and webhooks
+
+- **Linked files** are read only if they were chosen on this computer (picked, or inside a
+  linked folder), after following symlinks; a path in a shared page isn't permission. Programs
+  and scripts never open from a page. Details in [the desktop guide](desktop.md#linked-files).
+- **Webhooks** from automations and buttons go only to addresses allowed on that computer; one
+  that came with a document is held until someone allows it
+  ([features](features.md#automations-and-forms)).
+
 ## Dependencies
 
 `pnpm audit` is kept clean for what the server runs. Where a package we use brings in an older

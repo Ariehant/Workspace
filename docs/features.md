@@ -296,6 +296,8 @@ These need the [self-hosted server](self-hosting.md).
     stored as the workspace's attachments and shown in the row's files property. A new form
     doesn't ask for files until a file question is added.
 
+<img src="images/webhook-held.png" alt="Editing a button whose webhook to hooks.example.org came with the page: it's held until someone allows the address" width="640">
+
 ## API and integrations
 
 - **A REST API in Notion's shape** at `/v1`: pages, blocks, databases, data sources, comments,
@@ -306,6 +308,24 @@ These need the [self-hosted server](self-hosting.md).
 - **Webhooks** for page, database and comment events, verified and signed as Notion's are.
 
 The [API guide](api.md) has the details.
+
+## AI apps
+
+- **Over MCP, at `/mcp` on the server:** ChatGPT, Claude, Gemini, Grok and other MCP apps
+  connect with the person's own sign-in (OAuth 2.1, password or single sign-on). Workspace asks
+  which workspace and **Read only** or **Read and edit**, and the app then works as that person,
+  with their access. Apps that take a fixed token use an integration's token instead.
+- **Tools:** search, fetch (pages and rows as Markdown, databases with their rows), query
+  databases, list people; with Read and edit, create pages and rows, update properties, add or
+  replace content, and comment.
+- **Settings → AI apps:** the address with a copy button, every connected app with its workspace,
+  access and last use, and Disconnect. Owners can turn AI apps off for a workspace.
+- **On a desktop, without a server:** Settings → **AI apps on this computer** sets up Claude
+  Desktop, Claude Code, Cursor, Gemini CLI, Codex or another MCP app, each Read only or Read and
+  edit, through the local hub. Off until turned on.
+
+No AI is built in: nothing is sent to an AI service unless you connect one. The
+[AI agents guide](agents.md) has the details.
 
 ## Packaging
 

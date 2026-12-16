@@ -6,7 +6,7 @@
 
 **A complete Notion-style workspace (pages, databases and teamwork) that lives on your
 computer, syncs through your own server, and speaks Notion's API. Everything in Notion's core,
-without the AI.**
+with no AI built in: connect the AI app you already use, if you want one.**
 
 [![CI](https://github.com/Ariehant/Workspace/actions/workflows/ci.yml/badge.svg)](https://github.com/Ariehant/Workspace/actions/workflows/ci.yml)
 ![Ubuntu 24.04+](https://img.shields.io/badge/Ubuntu-24.04%2B-E95420?logo=ubuntu&logoColor=white)
@@ -35,7 +35,11 @@ without the AI.**
   server: the official `@notionhq/client` SDK works against it unchanged.
 - **Bring everything in.** Word and Google Docs files, Evernote, Trello, Asana, Jira,
   monday.com and Confluence exports, Markdown, HTML and CSV come in with their structure.
-- **No AI, no lock-in.** Export everything as Markdown, CSV, HTML or PDF, or back up the whole
+- **Your AI, or none.** Workspace has no AI of its own. ChatGPT, Claude, Gemini, Grok and other
+  MCP apps can connect when you allow them: with your sign-in, to the workspace you pick, and
+  read only or read and edit. Apps on your computer connect through the desktop app, without a
+  server.
+- **No lock-in.** Export everything as Markdown, CSV, HTML or PDF, or back up the whole
   workspace to a `.zip`.
 
 ## Features
@@ -107,20 +111,51 @@ without the AI.**
 
 </td>
 </tr>
+<tr>
+<td valign="top">
+
+**AI apps, if you want them**
+
+- One address (`/mcp`) for ChatGPT, Claude, Gemini, Grok and other MCP apps
+- They sign in as you (password or single sign-on); you pick the workspace and Read only or
+  Read and edit
+- Search, read pages and databases; create pages and rows, edit content, comment
+- Every connected app listed in Settings → AI apps, with Disconnect; owners can turn them off
+- Without a server: Claude Desktop, Claude Code, Cursor, Gemini CLI and Codex through the
+  desktop app's local hub
+
+</td>
+<td valign="top">
+
+**On your computer**
+
+- A local hub shares your workspaces between Workspace and Workspace Calendar, live, with no
+  server
+- Linked files: CAD models, rosbags and datasets linked from a folder, not copied; previews
+  for images, PDFs, Word and Excel
+- Linked folders by name ("Projects"), so the same links open on every computer
+- A page can't read a file you didn't choose on this computer, and nothing runs from a page
+- Webhooks that came with a document are held until you allow them
+
+</td>
+</tr>
 </table>
 
 The full inventory, block by block, is in [docs/features.md](docs/features.md).
 
 ## Screenshots
 
-|                                                                                                                                                                                                  |                                                                                                                                                                                |
-| :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------: | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------: |
-|                                     <img src="docs/images/board.png" alt="A board view grouped by status" width="440"><br>**Board view**, grouped by status                                      |                    <img src="docs/images/timeline.png" alt="A timeline of projects above a table of tasks" width="440"><br>**Timeline** and a related table                    |
-|                                   <img src="docs/images/calendar.png" alt="A calendar view of a habit tracker" width="440"><br>**Calendar** of database pages                                    |                     <img src="docs/images/slash-menu.png" alt="The slash menu open under a code block" width="440"><br>**Slash menu** for every block type                     |
-|                                <img src="docs/images/comments.png" alt="A comment thread on highlighted text" width="440"><br>**Comments** on text, with mentions                                |            <img src="docs/images/automations.png" alt="An automation that sets a date, notifies and calls a webhook" width="440"><br>**Automations** with webhooks             |
-|              <img src="docs/images/quick-find.png" alt="Quick find with filters for when a page was edited and how results are sorted" width="440"><br>**Quick find** with filters               |           <img src="docs/images/bulk-edit.png" alt="Three tasks selected in a table, with the bar to edit them together" width="440"><br>**Bulk edit** selected rows           |
-| <img src="docs/images/row-layout.png" alt="A project page with its properties pinned under the title and its tasks listed as a section" width="440"><br>**Row page layouts**, with related pages | <img src="docs/images/word-import.png" alt="A Word document imported as a page, with headings, lists, a table and a picture" width="440"><br>**Word and Google Docs** imported |
-|                  <img src="docs/images/api.png" alt="Blocks and a comment added through the API, shown in the app" width="440"><br>Content and comments **from the API**, live                   |                                      <img src="docs/images/dark.png" alt="The same page in the dark theme" width="440"><br>**Dark theme**                                      |
+|                                                                                                                                                                                                                  |                                                                                                                                                                                                           |
+| :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------: | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------: |
+|                                             <img src="docs/images/board.png" alt="A board view grouped by status" width="440"><br>**Board view**, grouped by status                                              |                                 <img src="docs/images/timeline.png" alt="A timeline of projects above a table of tasks" width="440"><br>**Timeline** and a related table                                  |
+|                                           <img src="docs/images/calendar.png" alt="A calendar view of a habit tracker" width="440"><br>**Calendar** of database pages                                            |                                  <img src="docs/images/slash-menu.png" alt="The slash menu open under a code block" width="440"><br>**Slash menu** for every block type                                   |
+|                                        <img src="docs/images/comments.png" alt="A comment thread on highlighted text" width="440"><br>**Comments** on text, with mentions                                        |                          <img src="docs/images/automations.png" alt="An automation that sets a date, notifies and calls a webhook" width="440"><br>**Automations** with webhooks                          |
+|                      <img src="docs/images/quick-find.png" alt="Quick find with filters for when a page was edited and how results are sorted" width="440"><br>**Quick find** with filters                       |                        <img src="docs/images/bulk-edit.png" alt="Three tasks selected in a table, with the bar to edit them together" width="440"><br>**Bulk edit** selected rows                         |
+|         <img src="docs/images/row-layout.png" alt="A project page with its properties pinned under the title and its tasks listed as a section" width="440"><br>**Row page layouts**, with related pages         |              <img src="docs/images/word-import.png" alt="A Word document imported as a page, with headings, lists, a table and a picture" width="440"><br>**Word and Google Docs** imported               |
+|                          <img src="docs/images/api.png" alt="Blocks and a comment added through the API, shown in the app" width="440"><br>Content and comments **from the API**, live                           |                                                   <img src="docs/images/dark.png" alt="The same page in the dark theme" width="440"><br>**Dark theme**                                                    |
+|      <img src="docs/images/ai-consent.png" alt="Workspace asking whether Research agent may connect, with Read only or Read and edit" width="440"><br>An AI app **asks to connect**: you choose the access       |            <img src="docs/images/ai-agent-web.png" alt="A literature review page with a table, written by an AI app over MCP" width="440"><br>A page **an AI app wrote**, live in the web app             |
+|                          <img src="docs/images/ai-apps.png" alt="Settings, AI apps: the MCP address and two connected apps" width="440"><br>**Connected AI apps**, each with Disconnect                          | <img src="docs/images/ai-apps-local.png" alt="Settings, AI apps on this computer: Claude Desktop set up to read and edit, with its config" width="440"><br>**AI apps on this computer**, no server needed |
+| <img src="docs/images/linked-files.png" alt="A page of linked files: a STEP model, a PDF, an image preview, and one not linked on this computer" width="440"><br>**Linked files** from a folder on this computer |                  <img src="docs/images/webhook-held.png" alt="A button's webhook held until someone allows its address" width="440"><br>Webhooks from a document **held until allowed**                   |
 
 ## Install
 
@@ -224,6 +259,13 @@ const { results } = await notion.search({ query: 'Roadmap' });
 
 Endpoints, versions, webhooks and the differences from Notion are in the [API guide](docs/api.md).
 
+### Connect an AI app
+
+In ChatGPT, Claude, Gemini or another MCP app, add a connector with your server's address and
+`/mcp` (Settings → **AI apps** shows it), sign in, and choose the workspace and **Read only** or
+**Read and edit**. On a desktop without a server: Settings → **AI apps on this computer**, pick
+the app, and paste the config it shows. Both are in the [AI agents guide](docs/agents.md).
+
 ## Development
 
 You need Node.js 22.13 or later (24 LTS recommended) and pnpm 10 (`corepack enable`).
@@ -259,14 +301,17 @@ flowchart LR
   subgraph desktop["Desktop app (Electron)"]
     ui["React UI · TipTap editor"] <--> main["Main process<br/>Yjs docs · SQLite · files"]
   end
+  main <--> hub["Local hub<br/>127.0.0.1 · /v1 · /mcp"]
+  local["Workspace Calendar<br/>AI apps on this computer"] --> hub
   subgraph server["Self-hosted server (Docker Compose)"]
     caddy["Caddy (HTTPS)"] --> api["Fastify<br/>sync · REST · /v1 API · jobs"]
     api --> pg[("Postgres")]
     api --> files[("Files or S3")]
   end
-  main <-- "WebSocket sync" --> caddy
+  hub <-- "WebSocket sync" --> caddy
   browser["Web app"] <--> caddy
   integrations["Integrations<br/>(Notion SDK)"] --> caddy
+  ai["AI apps over MCP<br/>(your sign-in)"] --> caddy
 ```
 
 - **Every page and database is a Yjs document.** Concurrent and offline edits always merge, so
@@ -276,6 +321,11 @@ flowchart LR
   a typed preload API.
 - **The server checks every write.** Sync messages are authorized per document and per role, and
   the API, forms and automations edit documents through the same checks.
+- **One hub per computer.** The desktop apps share a small local process that keeps a copy of
+  each workspace, syncs it with the server, and serves the API and MCP to local apps.
+- **AI apps work as a person.** `/mcp` takes OAuth sign-in (or an integration token) and goes
+  through the same access checks as the API, so an app sees and changes only what its person
+  may.
 - **One UI, two hosts.** `packages/app` reaches its host only through a `Platform` interface, so
   the desktop and the web app share every screen.
 
@@ -292,6 +342,9 @@ flowchart LR
 | `packages/storage-local`  | SQLite persistence and search for the desktop                       |
 | `packages/storage-remote` | Postgres store for the server: migrations, the update log, accounts |
 | `packages/sync`           | The sync protocol: messages, the server hub and clients             |
+| `packages/hub`            | The local hub: one process per computer for the desktop apps        |
+| `packages/api-core`       | The API's operations, shared by the server and the hub              |
+| `packages/mcp`            | The MCP tools for AI apps, over the API's operations                |
 | `packages/api-model`      | Notion's API objects, both ways                                     |
 | `packages/importers`      | Notion, Word, Evernote, Trello, Asana, Jira, Confluence, Markdown   |
 | `packages/exporters`      | Markdown, CSV, HTML, PDF and backups                                |
@@ -313,7 +366,8 @@ The design decisions and their reasons are in [docs/PLAN.md](docs/PLAN.md#1-arch
 | 7. Polish and release (v1.0) | 🚧 Release check | [PHASE7.md](docs/PHASE7.md)               |
 | 8. Notion's newer features   | ✅ Done          | [PHASE8.md](docs/PHASE8.md)               |
 
-Out of scope: Notion AI, Notion Mail, Notion Calendar as a separate app, and the marketplace.
+Out of scope: Notion AI (no AI is built in; connect your own over MCP), Notion Mail, Notion
+Calendar as a separate app, and the marketplace.
 
 ## License
 
