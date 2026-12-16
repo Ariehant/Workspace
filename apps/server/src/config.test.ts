@@ -14,6 +14,26 @@ describe('config', () => {
     });
   });
 
+  it('plugins: public https only by default; a SECRETS_KEY long enough to seal with', () => {
+    expect(loadConfig({ DATABASE_URL: 'postgres://db/w' }).plugins).toEqual({
+      allowPrivate: false,
+      allowHttp: false,
+      secretsKey: null,
+    });
+    const key = 'k'.repeat(44);
+    expect(
+      loadConfig({
+        DATABASE_URL: 'postgres://db/w',
+        PLUGIN_ALLOW_PRIVATE: 'true',
+        PLUGIN_ALLOW_HTTP: 'true',
+        SECRETS_KEY: key,
+      }).plugins,
+    ).toEqual({ allowPrivate: true, allowHttp: true, secretsKey: key });
+    expect(() => loadConfig({ DATABASE_URL: 'postgres://db/w', SECRETS_KEY: 'short' })).toThrow(
+      /SECRETS_KEY/,
+    );
+  });
+
   it('reads S3 settings', () => {
     const config = loadConfig({
       DATABASE_URL: 'postgres://db/w',

@@ -40,6 +40,7 @@ import { HeldWebhook, allowTyped, useWebhookAllowance } from '../webhook-allowan
 import { useDatabase, useDisplayContext } from '../database/hooks';
 import { RuleFields } from '../database/view-controls';
 import { useEditorServices } from '../editor-services';
+import { PluginCallEditor, newPluginCall } from '../plugins/plugin-call-editor';
 import { useDoc } from '../hooks';
 
 export interface ButtonEditRequest {
@@ -91,6 +92,7 @@ const STEP_LABELS: Record<ButtonStep['kind'], string> = {
   confirm: 'Show confirmation',
   webhook: 'Send webhook',
   notify: 'Send notification',
+  plugin: 'Call a plugin',
 };
 
 const inputClass =
@@ -131,6 +133,8 @@ function ButtonDialog({
   };
   // Webhooks and notifications go out through the server, or the desktop that runs them.
   const outward: ButtonStep['kind'][] = team || platform.automations ? ['webhook', 'notify'] : [];
+  // Plugins are called from the server.
+  if (team) outward.push('plugin');
   const kinds: ButtonStep['kind'][] =
     request.mode === 'block'
       ? ['insertBlocks', 'addPage', 'editPages', 'openPage', ...outward, 'confirm']
@@ -153,6 +157,8 @@ function ButtonDialog({
         return { kind, url: '', headers: {} };
       case 'notify':
         return { kind, people: [], message: '' };
+      case 'plugin':
+        return { kind, ...newPluginCall() };
     }
   };
   return (
@@ -354,7 +360,31 @@ function StepFields({
       return <WebhookFields step={step} request={request} onChange={onChange} />;
     case 'notify':
       return <NotifyFields step={step} onChange={onChange} />;
+    case 'plugin':
+      return <PluginStepFields step={step} request={request} onChange={onChange} />;
   }
+}
+
+function PluginStepFields({
+  step,
+  request,
+  onChange,
+}: {
+  step: Extract<ButtonStep, { kind: 'plugin' }>;
+  request: Pending;
+  onChange(step: ButtonStep): void;
+}) {
+  const database = useDatabase(request.databaseId ?? '');
+  const { kind, ...call } = step;
+  return (
+    <PluginCallEditor
+      call={call}
+      properties={request.databaseId ? (database?.snapshot.properties ?? []) : null}
+      page
+      runsAs="presser"
+      onChange={(next) => onChange({ kind, ...next })}
+    />
+  );
 }
 
 const webhooksOf = (config: ButtonConfig) =>

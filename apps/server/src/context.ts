@@ -13,6 +13,7 @@ import type { Notifier } from './notify/notifier';
 import type { Sharing } from './scopes/sharing';
 import type { Indexer } from './search/indexer';
 import type { WebhookEvents } from './webhooks/integration-events';
+import type { PluginClients } from './plugins/client';
 
 /** The live sync connections, as routes need them. */
 export interface Realtime {
@@ -49,6 +50,8 @@ export interface ServerContext {
   automations: Automations;
   /** Integrations' webhook events: follows the log, delivers them (set with automations). */
   webhooks: WebhookEvents;
+  /** Plugins: connecting to other apps' MCP servers, and calling their tools. */
+  plugins: PluginClients;
   /** Who may read and write which docs (scopes, roles, placements). */
   access: AccessService;
   /** Sharing pages and granting access (scope routes, access requests). */

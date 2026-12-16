@@ -143,6 +143,20 @@ export async function runButton(config: ButtonConfig, env: ButtonEnv): Promise<v
         await Promise.resolve(send).catch((e: unknown) => console.error('Button notification', e));
         break;
       }
+      case 'plugin': {
+        // Plugins are called from the server (a local workspace has none).
+        const where = place(env);
+        if (!where || !step.pluginId || !step.tool) break;
+        if (!app.team) {
+          console.warn('Button: plugin steps need a server workspace');
+          break;
+        }
+        const { kind: _kind, ...call } = step;
+        await app.team
+          .buttonPlugin({ ...call, ...where, label: config.label })
+          .catch((e: unknown) => console.error('Button plugin', e));
+        break;
+      }
       case 'addPage':
       case 'editPages':
       case 'editThisRow': {

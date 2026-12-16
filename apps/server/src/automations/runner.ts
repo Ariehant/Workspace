@@ -45,6 +45,8 @@ import type { ServerContext } from '../context';
 import { EditRefused } from '../docs-edit';
 import { PermanentJobError } from '../jobs/runner';
 import { deliver } from '../webhooks/deliver';
+import { PluginError } from '../plugins/client';
+import { runPluginCall } from '../plugins/run';
 
 export const AUTOMATIONS_FOLLOWER = 'automations';
 const BATCH = 500;
@@ -103,7 +105,7 @@ export const BUTTON_SECRET = { databaseId: '*', automationId: 'buttons' } as con
 
 type Ctx = Pick<
   ServerContext,
-  'store' | 'access' | 'docs' | 'jobs' | 'notifier' | 'members' | 'config'
+  'store' | 'access' | 'docs' | 'jobs' | 'notifier' | 'members' | 'config' | 'plugins'
 >;
 
 export class Automations {
@@ -443,7 +445,30 @@ export class Automations {
           { workspaceId, kind: 'webhook.deliver', payload, maxAttempts: 5 },
         ]);
         void this.ctx.jobs.poke();
+        return;
       }
+      case 'plugin':
+        // As its maker (if they may use the plugin), its edits by the bot.
+        try {
+          await runPluginCall(
+            this.ctx,
+            workspaceId,
+            effect.call,
+            effect.rowId,
+            { userId: a.createdBy, botId: bot },
+            effect.rowId ? databaseId : null,
+          );
+        } catch (error) {
+          if (!(error instanceof PluginError)) throw error;
+          await this.ctx.notifier.automationNotice(workspaceId, {
+            userId: a.createdBy,
+            databaseId,
+            pageId: effect.rowId,
+            title: a.name,
+            text: `Plugin step failed: ${error.message}`,
+          });
+          throw new PermanentJobError(error.message);
+        }
     }
   }
 

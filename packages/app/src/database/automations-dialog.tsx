@@ -30,6 +30,7 @@ import type { AutomationRun, Platform } from '../platform';
 import type { TeamApi } from '../team';
 import { HeldWebhook, allowTyped, useWebhookAllowance } from '../webhook-allowance';
 import { useDatabase, useDisplayContext } from './hooks';
+import { PluginCallEditor, newPluginCall } from '../plugins/plugin-call-editor';
 
 const field =
   'rounded-md border border-line bg-surface px-2 py-1 text-sm outline-none focus:border-accent';
@@ -228,6 +229,8 @@ function AutomationEditor({
 }) {
   const [a, setA] = useState<Automation>(initial);
   const set = (changes: Partial<Automation>) => setA((x) => ({ ...x, ...changes }));
+  // Plugins are called from a server.
+  const { team } = useApp();
   // Webhook addresses this device sends to: typed here, allowed on save; others are held.
   const allowance = useWebhookAllowance();
   const hooks = (x: Automation) => x.actions.flatMap((y) => (y.kind === 'webhook' ? [y.url] : []));
@@ -272,7 +275,9 @@ function AutomationEditor({
             ? { kind, relationId: relations[0]?.id ?? '', values: {} }
             : kind === 'notify'
               ? { kind, people: [], peopleProperty: null, message: '' }
-              : { kind, url: 'https://', headers: {} };
+              : kind === 'plugin'
+                ? { kind, ...newPluginCall() }
+                : { kind, url: 'https://', headers: {} };
     set({ actions: [...a.actions, action] });
   };
 
@@ -378,6 +383,7 @@ function AutomationEditor({
           <option value="addPage">Add a page</option>
           <option value="notify">Send notification</option>
           <option value="webhook">Send webhook</option>
+          {team && <option value="plugin">Call a plugin</option>}
         </select>
       </section>
 
@@ -664,6 +670,21 @@ function ActionEditor({
           <SecretReveal secret={secret} />
         </div>
       );
+    case 'plugin': {
+      const { kind, ...call } = action;
+      return (
+        <div className="flex flex-col gap-1.5">
+          <span className="font-medium">Call a plugin</span>
+          <PluginCallEditor
+            call={call}
+            properties={source}
+            page={!scheduled}
+            runsAs="maker"
+            onChange={(next) => onChange({ kind, ...next })}
+          />
+        </div>
+      );
+    }
   }
 }
 

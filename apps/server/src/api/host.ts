@@ -7,7 +7,7 @@ import type { ServerContext } from '../context';
 import { EditRefused } from '../docs-edit';
 import { FILE_SECRET, signedFileUrl } from '../files-routes';
 
-export function serverApiHost(ctx: ServerContext): ApiHost {
+export function serverApiHost(ctx: Pick<ServerContext, 'store' | 'docs' | 'config'>): ApiHost {
   const { store } = ctx;
   return {
     docState: (workspaceId, docId) => store.docState(workspaceId, docId),
