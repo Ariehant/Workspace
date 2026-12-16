@@ -25,3 +25,4 @@ export * from './region';
 export * from './slug';
 export * from './image-view';
 export * from './search';
+export * from './tags';

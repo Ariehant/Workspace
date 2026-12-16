@@ -60,6 +60,8 @@ export interface PageMeta {
   locked: boolean;
   /** Someone vouched for the page (a wiki's "verified"), until a time or for good; or `null`. */
   verified: PageVerification | null;
+  /** The workspace's tags on the page (ids, see `listTags`); missing when it has none. */
+  tags?: string[];
   /** In a forest (see `Forest`): the tree doc the page lives in. */
   tree?: string;
   /** In a forest: the tree it shows in (where its stub is, or its own). */
@@ -130,6 +132,8 @@ export const PageField = {
   font: 'font',
   locked: 'locked',
   verified: 'verified',
+  /** The ids of the page's tags (a plain array; missing when none). */
+  tags: 'tags',
   /**
    * Only on a *stub*: the page lives in another scope (this id), and this tree keeps just
    * its place (id, parent, position). Readers of both see it here.

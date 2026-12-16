@@ -2,15 +2,17 @@ import {
   Forest,
   buildPageTree,
   createPage,
+  createTag,
   listPages,
   localTree,
   moveSubtree,
+  setPageTags,
   type Tree,
   type TreeInfo,
 } from '@workspace/core';
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
-import { buildSections } from './sections';
+import { buildSections, filterSections, parseSidebarFilter } from './sections';
 
 const tree = (id: string, kind: TreeInfo['kind'], role: TreeInfo['role'], name = id): Tree => ({
   info: { id: `tree:${id}`, scope: id, kind, name, role, parent: null },
@@ -50,5 +52,56 @@ describe('sidebar sections', () => {
       { title: 'Shared', pages: ['Spec'], addTo: null },
       { title: 'Private', pages: ['Diary'], addTo: 'tree:mine' },
     ]);
+  });
+
+  it('filters to Private, to Shared, or to the pages with a tag from every section', () => {
+    const workspace: Tree = {
+      info: {
+        id: 'workspace',
+        scope: 'workspace',
+        kind: 'teamspace',
+        name: 'Lab',
+        role: 'edit',
+        parent: null,
+      },
+      doc: new Y.Doc(),
+    };
+    const mine = tree('mine', 'private', 'full');
+    const forest = new Forest([workspace, mine]);
+    const research = createTag(forest, 'Research');
+    const plan = createPage(forest, { title: 'Plan', tree: 'workspace' });
+    const notes = createPage(forest, { title: 'Notes', tree: 'workspace', parentId: plan });
+    const deeper = createPage(forest, { title: 'Deeper', tree: 'workspace', parentId: notes });
+    const diary = createPage(forest, { title: 'Diary' });
+    setPageTags(forest, notes, [research]);
+    setPageTags(forest, deeper, [research]);
+    setPageTags(forest, diary, [research]);
+    const sections = buildSections(forest, buildPageTree(listPages(forest)));
+    const view = (filter: Parameters<typeof filterSections>[1]) =>
+      filterSections(sections, filter, 'Research').map((s) => ({
+        kind: s.kind,
+        title: s.title,
+        pages: s.nodes.map((n) => n.page.title),
+        addTo: s.addTo,
+      }));
+
+    expect(view('all').map((s) => s.title)).toEqual(['Lab', 'Private']);
+    expect(view('private')).toEqual([
+      { kind: 'private', title: 'Private', pages: ['Diary'], addTo: 'tree:mine' },
+    ]);
+    expect(view('shared')).toEqual([]);
+    // Notes (with Deeper inside it, not repeated) and Diary.
+    expect(view(`tag:${research}`)).toEqual([
+      { kind: 'tag', title: 'Research', pages: ['Notes', 'Diary'], addTo: null },
+    ]);
+  });
+
+  it('reads a stored filter, and falls back to all pages', () => {
+    expect(parseSidebarFilter('private', [])).toBe('private');
+    expect(parseSidebarFilter('shared', [])).toBe('shared');
+    expect(parseSidebarFilter('tag:a', ['a'])).toBe('tag:a');
+    expect(parseSidebarFilter('tag:gone', ['a'])).toBe('all');
+    expect(parseSidebarFilter(undefined, [])).toBe('all');
+    expect(parseSidebarFilter(42, [])).toBe('all');
   });
 });

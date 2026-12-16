@@ -1,14 +1,23 @@
 import {
+  canEditTags,
   formatZoom,
   resolveDrop,
+  togglePageTag,
   stepZoom,
   type DropZone,
   type PageId,
   type PageTreeNode,
+  type PageTag,
   type PageTree,
 } from '@workspace/core';
 import type { Peer } from './presence';
-import type { SidebarSection } from './sections';
+import {
+  filterSections,
+  parseSidebarFilter,
+  type SidebarFilter,
+  type SidebarSection,
+} from './sections';
+import { TagDot, TagsDialog, useTags } from './tags';
 import { PageIcon } from '@workspace/editor';
 import {
   IconButton,
@@ -18,6 +27,9 @@ import {
   MenuRadioGroup,
   MenuRadioItem,
   MenuSeparator,
+  MenuSub,
+  MenuSubContent,
+  MenuSubTrigger,
   MenuTrigger,
   cn,
   type ThemePreference,
@@ -26,6 +38,8 @@ import {
   Archive,
   ArchiveRestore,
   ArrowLeftRight,
+  Check,
+  ChevronDown,
   LogOut,
   ChevronRight,
   CalendarDays,
@@ -52,6 +66,8 @@ import {
   Search,
   SquarePen,
   Star,
+  Tag,
+  Tags,
   Table2,
   StarOff,
   Trash2,
@@ -86,6 +102,9 @@ export interface SidebarProps {
   /** Teamspaces, Shared and Private (or just "Pages", for a workspace not on a server). */
   sections: SidebarSection[];
   favorites: readonly PageId[];
+  /** What the pages part shows: all of it, Private, Shared, or the pages with a tag. */
+  filter?: string;
+  onFilterChange?(filter: SidebarFilter): void;
   width: number;
   currentPageId: PageId | null;
   expanded: ReadonlySet<PageId>;
@@ -184,7 +203,25 @@ export function Sidebar(props: SidebarProps) {
     .map((id) => nodes.get(id))
     .filter((node): node is PageTreeNode => node !== undefined);
 
-  const itemProps = { ...props, drag, setDrag };
+  const tags = useTags(workspace);
+  const tagsEditable = canEditTags(workspace);
+  // The tags dialog: open (`applyTo`: a page to tag with a tag made there), or closed.
+  const [tagsDialog, setTagsDialog] = useState<{ applyTo: PageId | null } | null>(null);
+  const filter = parseSidebarFilter(
+    props.filter,
+    tags.map((t) => t.id),
+  );
+  const filterTag = filter.startsWith('tag:') ? tags.find((t) => `tag:${t.id}` === filter) : null;
+  const shown = filterSections(sections, filter, filterTag?.name);
+  const local = sections.some((s) => s.kind === 'local');
+
+  const itemProps = {
+    ...props,
+    drag,
+    setDrag,
+    tags,
+    onNewTag: tagsEditable ? (id: PageId) => setTagsDialog({ applyTo: id }) : undefined,
+  };
   const navButton =
     'mx-1 flex h-7 items-center gap-2 rounded-md px-2 text-sm text-muted hover:bg-hover';
   return (
@@ -362,7 +399,16 @@ export function Sidebar(props: SidebarProps) {
             </PageTreeList>
           </section>
         )}
+        <SidebarFilterMenu
+          filter={filter}
+          tags={tags}
+          local={local}
+          filterTag={filterTag ?? null}
+          onChange={(f) => props.onFilterChange?.(f)}
+          onEditTags={tagsEditable ? () => setTagsDialog({ applyTo: null }) : undefined}
+        />
         {props.teamspaces &&
+          filter === 'all' &&
           sections.some((s) => s.kind === 'teamspace' || s.kind === 'private') && (
             <div className="group flex h-7 items-center px-2 text-xs font-medium text-muted">
               <span className="flex-1">Teamspaces</span>
@@ -384,15 +430,27 @@ export function Sidebar(props: SidebarProps) {
               </IconButton>
             </div>
           )}
-        {sections.map((section, i) => (
+        {shown.map((section, i) => (
           <Section
             key={section.id}
             section={section}
-            last={i === sections.length - 1}
+            last={i === shown.length - 1}
             {...itemProps}
           />
         ))}
+        {shown.length === 0 && (
+          <p data-testid="sidebar-filter-empty" className="px-2 text-sm text-faint">
+            {filter === 'shared' ? 'No pages are shared with you.' : 'No pages here.'}
+          </p>
+        )}
       </div>
+      {tagsDialog && (
+        <TagsDialog
+          workspace={workspace}
+          applyTo={tagsDialog.applyTo}
+          onClose={() => setTagsDialog(null)}
+        />
+      )}
 
       <div className="border-t border-line p-1">
         {props.updateReady && (
@@ -546,6 +604,10 @@ interface SectionProps extends SidebarProps {
   last: boolean;
   drag: DragState | null;
   setDrag(drag: DragState | null): void;
+  /** The workspace's tags (a page's Tags menu). */
+  tags: PageTag[];
+  /** Make a tag and put it on this page; missing for someone who can't make tags. */
+  onNewTag?(id: PageId): void;
 }
 
 /** One sidebar section: its header (add a page, a teamspace's menu) and its pages. */
@@ -620,7 +682,7 @@ function Section(props: SectionProps) {
             key={node.page.id}
             node={node}
             depth={0}
-            draggableRows
+            draggableRows={section.kind !== 'tag'}
             {...props}
             drag={drag}
             setDrag={setDrag}
@@ -629,7 +691,11 @@ function Section(props: SectionProps) {
       </PageTreeList>
       {section.nodes.length === 0 && (
         <p className="px-2 py-1 text-sm text-faint">
-          {section.kind === 'local' ? 'No pages yet' : 'No pages inside'}
+          {section.kind === 'local'
+            ? 'No pages yet'
+            : section.kind === 'tag'
+              ? 'No pages with this tag'
+              : 'No pages inside'}
         </p>
       )}
       {/* Dropping below a section's pages moves a page to the end of its top level. */}
@@ -698,6 +764,10 @@ interface TreeItemProps extends SidebarProps {
   draggableRows: boolean;
   drag: DragState | null;
   setDrag(drag: DragState | null): void;
+  /** The workspace's tags (a page's Tags menu). */
+  tags: PageTag[];
+  /** Make a tag and put it on this page; missing for someone who can't make tags. */
+  onNewTag?(id: PageId): void;
 }
 
 const AUTO_EXPAND_MS = 600;
@@ -897,6 +967,43 @@ function TreeItem(props: TreeItemProps) {
               >
                 {isFavorite ? 'Remove from Favorites' : 'Add to Favorites'}
               </MenuItem>
+              {editable && (props.tags.length > 0 || props.onNewTag) && (
+                <MenuSub>
+                  <MenuSubTrigger icon={<Tag size={14} />}>Tags</MenuSubTrigger>
+                  <MenuSubContent data-testid="page-tags-menu" onClick={(e) => e.stopPropagation()}>
+                    {props.tags.map((tag) => {
+                      const on = page.tags?.includes(tag.id) ?? false;
+                      return (
+                        <MenuItem
+                          key={tag.id}
+                          role="menuitemcheckbox"
+                          aria-checked={on}
+                          icon={<TagDot color={tag.color} />}
+                          // Stays open, to put on (or take off) several.
+                          onSelect={(event) => {
+                            event.preventDefault();
+                            togglePageTag(workspace, page.id, tag.id, page.tags ?? []);
+                          }}
+                        >
+                          <span className="flex-1 truncate">{tag.name}</span>
+                          {on && <Check size={14} className="text-muted" />}
+                        </MenuItem>
+                      );
+                    })}
+                    {props.onNewTag && (
+                      <>
+                        {props.tags.length > 0 && <MenuSeparator />}
+                        <MenuItem
+                          icon={<Plus size={14} />}
+                          onSelect={() => props.onNewTag!(page.id)}
+                        >
+                          New tag…
+                        </MenuItem>
+                      </>
+                    )}
+                  </MenuSubContent>
+                </MenuSub>
+              )}
               {editable && (
                 <>
                   <MenuSeparator />
@@ -944,5 +1051,78 @@ function TreeItem(props: TreeItemProps) {
         </ul>
       )}
     </li>
+  );
+}
+
+/**
+ * The filter above the pages: all of them, only Private, only Shared (on a server), or the pages
+ * with one tag; and, for people who may, making and editing tags.
+ */
+function SidebarFilterMenu(props: {
+  filter: SidebarFilter;
+  tags: PageTag[];
+  /** A workspace not on a server (no Private or Shared). */
+  local: boolean;
+  filterTag: PageTag | null;
+  onChange(filter: SidebarFilter): void;
+  onEditTags?(): void;
+}) {
+  const { filter, tags, local, filterTag } = props;
+  // Nothing to choose: a workspace on this computer, with no tags, for someone who can't add one.
+  if (local && tags.length === 0 && !props.onEditTags) return null;
+  const label =
+    filter === 'private'
+      ? 'Private'
+      : filter === 'shared'
+        ? 'Shared'
+        : filterTag
+          ? filterTag.name
+          : 'All pages';
+  return (
+    <div className="flex h-7 items-center px-1">
+      <Menu>
+        <MenuTrigger asChild>
+          <button
+            type="button"
+            data-testid="sidebar-filter"
+            className="flex min-w-0 items-center gap-1.5 rounded-md px-1 py-0.5 text-xs font-medium text-muted hover:bg-hover"
+          >
+            {filterTag ? <TagDot color={filterTag.color} /> : <Tags size={13} />}
+            <span className="truncate">{label}</span>
+            <span className="sr-only">, show pages</span>
+            <ChevronDown size={12} />
+          </button>
+        </MenuTrigger>
+        <MenuContent align="start" className="w-56" data-testid="sidebar-filter-menu">
+          <MenuRadioGroup
+            value={filter}
+            onValueChange={(value) => props.onChange(value as SidebarFilter)}
+          >
+            <MenuRadioItem value="all">All pages</MenuRadioItem>
+            {!local && (
+              <>
+                <MenuRadioItem value="private">Private</MenuRadioItem>
+                <MenuRadioItem value="shared">Shared</MenuRadioItem>
+              </>
+            )}
+            {tags.length > 0 && <MenuSeparator />}
+            {tags.map((tag) => (
+              <MenuRadioItem key={tag.id} value={`tag:${tag.id}`}>
+                <TagDot color={tag.color} />
+                <span className="truncate">{tag.name}</span>
+              </MenuRadioItem>
+            ))}
+          </MenuRadioGroup>
+          {props.onEditTags && (
+            <>
+              <MenuSeparator />
+              <MenuItem icon={<Tags size={14} />} onSelect={props.onEditTags}>
+                {tags.length > 0 ? 'Edit tags…' : 'New tag…'}
+              </MenuItem>
+            </>
+          )}
+        </MenuContent>
+      </Menu>
+    </div>
   );
 }
