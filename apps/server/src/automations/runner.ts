@@ -465,7 +465,7 @@ export class Automations {
             databaseId,
             pageId: effect.rowId,
             title: a.name,
-            text: `Plugin step failed: ${error.message}`,
+            text: `Integration step failed: ${error.message}`,
           });
           throw new PermanentJobError(error.message);
         }

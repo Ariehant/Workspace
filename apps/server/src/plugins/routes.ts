@@ -1,63 +1,104 @@
 /**
- * Plugins: other apps' MCP servers a workspace connects to, whose tools its buttons and
- * automations call (the other way round from `/mcp`, where AI apps connect to Workspace).
+ * Integrations (plugins inside): other apps' MCP servers a workspace turns on, from the
+ * directory (`INTEGRATION_CATALOG`) or by address, and each person's own connection to them
+ * (the other way round from `/mcp`, where AI apps connect to Workspace).
  *
- * - `GET /api/workspaces/:id/plugins`: members see the plugins and their tools (to pick in
- *   buttons and automations) and which they may use; owners and admins also see where they
- *   are, how they sign in, and what went wrong.
- * - `POST`, `PATCH /:pluginId`, `DELETE /:pluginId`: owners and admins add, change (name,
- *   who may use it, tools turned off, a new header value) and remove them.
- * - `POST /:pluginId/connect`: list its tools again; for OAuth, start signing in (an address
- *   to open). The sign-in comes back to `GET /api/plugins/oauth/callback`, in the browser
- *   that started it (a cookie says so, so a link sent to someone else can't connect their
- *   account to this workspace).
+ * - `GET /api/workspaces/:id/plugins`: members see the integrations, their tools, which they
+ *   may use and their own connection to each; owners and admins also see where they are and
+ *   their OAuth client's ID.
+ * - `POST`, `PATCH /:pluginId`, `DELETE /:pluginId`: owners and admins turn them on (a
+ *   directory app, or an address and how it signs in), change them (name, address, who may
+ *   use them, tools turned off, the OAuth client they registered) and remove them.
+ * - `POST /:pluginId/connect`: connect one's own account: a token, or (OAuth) an address to
+ *   sign in at; or list its tools again. The sign-in comes back to
+ *   `GET /api/plugins/oauth/callback`, in the browser that started it (a cookie says so, so a
+ *   link sent to someone else can't connect their account to this workspace).
+ * - `DELETE /:pluginId/connection`: disconnect one's own account.
  */
-import type { MemberRole, Plugin } from '@workspace/storage-remote';
+import { catalogApp, storedAuth, tokenHeaderValue } from '@workspace/core';
+import type { MemberRole, Plugin, PluginConnection } from '@workspace/storage-remote';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { authenticate, fail, requireUser } from '../auth/context';
 import type { ServerContext } from '../context';
-import { CALLBACK_PATH, PluginError, headerNameProblem } from './client';
+import { CALLBACK_PATH, PluginError, headerNameProblem, type PluginOauthClient } from './client';
 import { pluginUrlProblem } from './net';
 import { mayUse } from './run';
 
 const uuid = { type: 'string', format: 'uuid' } as const;
 const name = { type: 'string', minLength: 1, maxLength: 100 } as const;
 const usableBy = { type: 'string', enum: ['admins', 'members'] } as const;
-const headerValue = { type: 'string', minLength: 1, maxLength: 4096 } as const;
+const address = { type: 'string', maxLength: 2048 } as const;
+const oauthClient = {
+  type: ['object', 'null'],
+  additionalProperties: false,
+  required: ['clientId'],
+  properties: {
+    clientId: { type: 'string', minLength: 1, maxLength: 512 },
+    clientSecret: { type: 'string', maxLength: 1024 },
+  },
+} as const;
 const STATE_COOKIE = 'ws_plugin_signin';
 const START_PATH = '/api/plugins/oauth/start';
 const MAX_PLUGINS = 50;
 
 type Params = { id: string };
 type PluginParams = { id: string; pluginId: string };
+type ClientBody = { clientId: string; clientSecret?: string } | null;
 
 const manages = (role: MemberRole | null) => role === 'owner' || role === 'admin';
 const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const digest = (s: string) => createHash('sha256').update(s).digest();
 
-/** What someone sees of a plugin. */
-function view(plugin: Plugin, manager: boolean, usable: boolean, publicUrl = '') {
+const suppliedClient = (body: NonNullable<ClientBody>): PluginOauthClient => ({
+  client: {
+    client_id: body.clientId.trim(),
+    ...(body.clientSecret && { client_secret: body.clientSecret }),
+  },
+  supplied: true,
+});
+
+/** What someone sees of an integration (with their own connection to it). */
+function view(
+  plugin: Plugin,
+  opts: {
+    manager: boolean;
+    usable: boolean;
+    connection: PluginConnection | null;
+    client?: PluginOauthClient | null;
+    publicUrl: string;
+  },
+) {
+  const { manager, usable, connection: c } = opts;
+  const open = plugin.auth === 'none';
   return {
     id: plugin.id,
+    catalogKey: plugin.catalogKey,
     name: plugin.name,
+    auth: plugin.auth,
+    headerName: plugin.headerName,
     usableBy: plugin.usableBy,
     canUse: usable,
-    status: plugin.status,
+    // Its reachability (no sign-in), else this person's connection.
+    status: open ? plugin.status : (c?.status ?? 'new'),
+    connected: open ? plugin.status === 'connected' : c?.status === 'connected',
+    lastError: open ? plugin.lastError : (c?.lastError ?? null),
+    connectedAt: c?.createdAt ?? null,
     tools: plugin.tools.filter((t) => manager || !plugin.disabledTools.includes(t.name)),
     disabledTools: plugin.disabledTools,
-    lastUsedAt: plugin.lastUsedAt,
+    lastUsedAt: c?.lastUsedAt ?? null,
+    // Where to open the sign-in (in a browser signed in to Workspace).
+    ...(plugin.auth === 'oauth' &&
+      usable &&
+      opts.publicUrl && {
+        signInUrl: `${opts.publicUrl}${START_PATH}?workspace=${plugin.workspaceId}&plugin=${plugin.id}`,
+      }),
     ...(manager && {
       url: plugin.url,
-      auth: plugin.auth,
-      headerName: plugin.headerName,
-      lastError: plugin.lastError,
       createdAt: plugin.createdAt,
-      // Where to open the sign-in (in a browser signed in to Workspace).
-      ...(plugin.auth === 'oauth' &&
-        publicUrl && {
-          signInUrl: `${publicUrl}${START_PATH}?workspace=${plugin.workspaceId}&plugin=${plugin.id}`,
-        }),
+      oauthClient: opts.client
+        ? { clientId: opts.client.client.client_id, supplied: opts.client.supplied }
+        : null,
     }),
   };
 }
@@ -79,7 +120,7 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
       return null;
     }
     if (manage && !manages(role)) {
-      void fail(reply, 403, 'forbidden', 'Only owners and admins manage plugins.');
+      void fail(reply, 403, 'forbidden', 'Only owners and admins manage integrations.');
       return null;
     }
     return role;
@@ -91,6 +132,33 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
     return fail(reply, status, error.code, error.message);
   };
 
+  /** The workspace's integrations as this person sees them. */
+  async function shown(workspaceId: string, userId: string, manager: boolean) {
+    const plugins = await store.plugins.list(workspaceId);
+    const mine = new Map(
+      (await store.plugins.connectionsFor(workspaceId, userId)).map((c) => [c.pluginId, c]),
+    );
+    const out = [];
+    for (const p of plugins) {
+      out.push(
+        view(p, {
+          manager,
+          usable: await mayUse(ctx, p, userId),
+          connection: mine.get(p.id) ?? null,
+          client: manager ? await ctx.plugins.oauthClient(workspaceId, p.id) : null,
+          publicUrl: config.publicUrl,
+        }),
+      );
+    }
+    return out;
+  }
+
+  /** One integration as this person sees it. */
+  async function one(workspaceId: string, pluginId: string, userId: string) {
+    const list = await shown(workspaceId, userId, manages(await store.roleOf(workspaceId, userId)));
+    return list.find((p) => p.id === pluginId) ?? null;
+  }
+
   app.get<{ Params: Params }>(
     '/api/workspaces/:id/plugins',
     { preHandler: signedIn, schema: { params: { type: 'object', properties: { id: uuid } } } },
@@ -98,24 +166,24 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
       const userId = request.auth!.user.id;
       const role = await roleIn(request.params.id, userId, reply, false);
       if (!role) return reply;
-      const manager = manages(role);
-      const plugins = await store.plugins.list(request.params.id);
-      const shown = [];
-      for (const p of plugins)
-        shown.push(view(p, manager, await mayUse(ctx, p, userId), config.publicUrl));
-      return { plugins: shown, canManage: manager, redirectUrl: ctx.plugins.redirectUrl };
+      return {
+        plugins: await shown(request.params.id, userId, manages(role)),
+        canManage: manages(role),
+        redirectUrl: ctx.plugins.redirectUrl,
+      };
     },
   );
 
   app.post<{
     Params: Params;
     Body: {
-      name: string;
-      url: string;
-      auth: 'none' | 'header' | 'oauth';
+      catalogKey?: string;
+      name?: string;
+      url?: string;
+      auth?: 'none' | 'header' | 'oauth';
       headerName?: string;
-      headerValue?: string;
       usableBy?: 'admins' | 'members';
+      oauthClient?: ClientBody;
     };
   }>(
     '/api/workspaces/:id/plugins',
@@ -125,15 +193,15 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
         params: { type: 'object', properties: { id: uuid } },
         body: {
           type: 'object',
-          required: ['name', 'url', 'auth'],
           additionalProperties: false,
           properties: {
+            catalogKey: { type: 'string', maxLength: 64 },
             name,
-            url: { type: 'string', maxLength: 2048 },
+            url: address,
             auth: { type: 'string', enum: ['none', 'header', 'oauth'] },
             headerName: { type: 'string', maxLength: 64 },
-            headerValue,
             usableBy,
+            oauthClient,
           },
         },
       },
@@ -143,34 +211,67 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
       const userId = request.auth!.user.id;
       if (!(await roleIn(workspaceId, userId, reply, true))) return reply;
       const b = request.body;
-      const problem = pluginUrlProblem(b.url, config.plugins);
+      const existing = await store.plugins.list(workspaceId);
+      if (existing.length >= MAX_PLUGINS) {
+        return fail(reply, 400, 'too_many', `A workspace has at most ${MAX_PLUGINS} integrations.`);
+      }
+      let input: { name: string; url: string; auth: Plugin['auth']; headerName: string | null };
+      const app = b.catalogKey ? catalogApp(b.catalogKey) : null;
+      if (b.catalogKey) {
+        if (!app) return fail(reply, 400, 'invalid_app', 'No such app in the directory.');
+        // Another Workspace may be on more than once (other servers); the others once.
+        if (app.url && existing.some((p) => p.catalogKey === app.key)) {
+          return fail(reply, 400, 'exists', `${app.name} is on already.`);
+        }
+        if (app.signIn === 'oauth-client' && !b.oauthClient) {
+          return fail(
+            reply,
+            400,
+            'invalid_client',
+            `${app.name} needs the client ID and secret you registered with it.`,
+          );
+        }
+        if (!app.url && !b.url?.trim()) {
+          return fail(reply, 400, 'invalid_url', `Give ${app.name}’s MCP address.`);
+        }
+        input = {
+          name: b.name?.trim() || app.name,
+          url: b.url?.trim() || app.url || '',
+          auth: storedAuth(app),
+          headerName: app.token?.header ?? null,
+        };
+      } else {
+        if (!b.name?.trim() || !b.url || !b.auth) {
+          return fail(reply, 400, 'invalid', 'Give its name, address and how it signs in.');
+        }
+        if (b.auth === 'header') {
+          const headerProblem = headerNameProblem(b.headerName ?? '');
+          if (headerProblem) return fail(reply, 400, 'invalid_header', headerProblem);
+        }
+        input = {
+          name: b.name.trim(),
+          url: b.url.trim(),
+          auth: b.auth,
+          headerName: b.auth === 'header' ? b.headerName! : null,
+        };
+      }
+      const problem = pluginUrlProblem(input.url, config.plugins);
       if (problem) return fail(reply, 400, 'invalid_url', problem);
-      if (b.auth === 'header') {
-        const headerProblem = headerNameProblem(b.headerName ?? '');
-        if (headerProblem) return fail(reply, 400, 'invalid_header', headerProblem);
-        if (!b.headerValue) return fail(reply, 400, 'invalid_header', 'Give the header’s value.');
-      }
-      if ((await store.plugins.list(workspaceId)).length >= MAX_PLUGINS) {
-        return fail(reply, 400, 'too_many', `A workspace has at most ${MAX_PLUGINS} plugins.`);
-      }
       const plugin = await store.plugins.create({
         workspaceId,
-        name: b.name.trim(),
-        url: b.url,
-        auth: b.auth,
-        headerName: b.auth === 'header' ? b.headerName! : null,
-        usableBy: b.usableBy ?? 'admins',
+        catalogKey: app?.key ?? null,
+        ...input,
+        usableBy: b.usableBy ?? 'members',
         createdBy: userId,
       });
-      if (b.auth === 'header') {
-        await ctx.plugins.saveSecret(workspaceId, plugin.id, { header: b.headerValue! });
+      if (b.oauthClient && plugin.auth === 'oauth') {
+        await ctx.plugins.saveOauthClient(workspaceId, plugin.id, suppliedClient(b.oauthClient));
       }
-      // Without a sign-in to do, see what it offers now (a failure is shown, not refused).
-      if (b.auth !== 'oauth') {
-        await ctx.plugins.refresh(workspaceId, plugin.id).catch(() => {});
+      // Without a sign-in, see what it offers now (a failure is shown, not refused).
+      if (plugin.auth === 'none') {
+        await ctx.plugins.refresh(workspaceId, plugin.id, userId).catch(() => {});
       }
-      const saved = (await store.plugins.get(workspaceId, plugin.id))!;
-      return reply.code(201).send(view(saved, true, true, config.publicUrl));
+      return reply.code(201).send(await one(workspaceId, plugin.id, userId));
     },
   );
 
@@ -178,9 +279,10 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
     Params: PluginParams;
     Body: {
       name?: string;
+      url?: string;
       usableBy?: 'admins' | 'members';
       disabledTools?: string[];
-      headerValue?: string;
+      oauthClient?: ClientBody;
     };
   }>(
     '/api/workspaces/:id/plugins/:pluginId',
@@ -193,35 +295,45 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
           additionalProperties: false,
           properties: {
             name,
+            url: address,
             usableBy,
             disabledTools: {
               type: 'array',
               maxItems: 200,
               items: { type: 'string', maxLength: 200 },
             },
-            headerValue,
+            oauthClient,
           },
         },
       },
     },
     async (request, reply) => {
       const { id: workspaceId, pluginId } = request.params;
-      if (!(await roleIn(workspaceId, request.auth!.user.id, reply, true))) return reply;
+      const userId = request.auth!.user.id;
+      if (!(await roleIn(workspaceId, userId, reply, true))) return reply;
       const b = request.body;
+      if (b.url !== undefined) {
+        const problem = pluginUrlProblem(b.url.trim(), config.plugins);
+        if (problem) return fail(reply, 400, 'invalid_url', problem);
+      }
       const plugin = await store.plugins.update(workspaceId, pluginId, {
         name: b.name?.trim(),
+        url: b.url?.trim(),
         usableBy: b.usableBy,
         disabledTools: b.disabledTools && [...new Set(b.disabledTools)],
       });
-      if (!plugin) return fail(reply, 404, 'not_found', 'No such plugin.');
-      if (b.headerValue !== undefined) {
-        if (plugin.auth !== 'header') {
-          return fail(reply, 400, 'invalid_header', 'This plugin doesn’t sign in with a header.');
+      if (!plugin) return fail(reply, 404, 'not_found', 'No such integration.');
+      if (b.oauthClient !== undefined) {
+        if (plugin.auth !== 'oauth') {
+          return fail(reply, 400, 'invalid_client', 'This integration doesn’t sign in with OAuth.');
         }
-        await ctx.plugins.saveSecret(workspaceId, pluginId, { header: b.headerValue });
-        await ctx.plugins.refresh(workspaceId, pluginId).catch(() => {});
+        await ctx.plugins.saveOauthClient(
+          workspaceId,
+          pluginId,
+          b.oauthClient && suppliedClient(b.oauthClient),
+        );
       }
-      return view((await store.plugins.get(workspaceId, pluginId))!, true, true);
+      return one(workspaceId, pluginId, userId);
     },
   );
 
@@ -235,7 +347,7 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
       const { id: workspaceId, pluginId } = request.params;
       if (!(await roleIn(workspaceId, request.auth!.user.id, reply, true))) return reply;
       if (!(await store.plugins.delete(workspaceId, pluginId))) {
-        return fail(reply, 404, 'not_found', 'No such plugin.');
+        return fail(reply, 404, 'not_found', 'No such integration.');
       }
       return { ok: true };
     },
@@ -272,8 +384,57 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
       maxAge: 10 * 60,
     });
 
-  app.post<{ Params: PluginParams }>(
+  app.post<{ Params: PluginParams; Body: { token?: string } | undefined }>(
     '/api/workspaces/:id/plugins/:pluginId/connect',
+    {
+      preHandler: signedIn,
+      schema: {
+        params: { type: 'object', properties: { id: uuid, pluginId: uuid } },
+        body: {
+          type: ['object', 'null'],
+          additionalProperties: false,
+          properties: { token: { type: 'string', minLength: 1, maxLength: 4096 } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const { id: workspaceId, pluginId } = request.params;
+      const userId = request.auth!.user.id;
+      if (!(await roleIn(workspaceId, userId, reply, false))) return reply;
+      const plugin = await store.plugins.get(workspaceId, pluginId);
+      if (!plugin) return fail(reply, 404, 'not_found', 'No such integration.');
+      if (!(await mayUse(ctx, plugin, userId))) {
+        return fail(reply, 403, 'forbidden', `Only owners and admins use ${plugin.name}.`);
+      }
+      try {
+        if (plugin.auth === 'header') {
+          const token = request.body?.token;
+          if (!token) {
+            const known = await store.plugins.connection(pluginId, userId);
+            if (!known?.secret) {
+              return fail(reply, 400, 'invalid_token', `Paste your ${plugin.name} token.`);
+            }
+            await ctx.plugins.refresh(workspaceId, pluginId, userId);
+          } else {
+            const value = tokenHeaderValue(catalogApp(plugin.catalogKey), token);
+            await ctx.plugins.saveToken(workspaceId, pluginId, userId, value);
+          }
+        } else {
+          const started = await ctx.plugins.startSignIn(workspaceId, pluginId, userId);
+          if ('authorizationUrl' in started) {
+            bindState(reply, started.authorizationUrl);
+            return { authorizationUrl: started.authorizationUrl };
+          }
+        }
+        return await one(workspaceId, pluginId, userId);
+      } catch (error) {
+        return pluginError(reply, error);
+      }
+    },
+  );
+
+  app.delete<{ Params: PluginParams }>(
+    '/api/workspaces/:id/plugins/:pluginId/connection',
     {
       preHandler: signedIn,
       schema: { params: { type: 'object', properties: { id: uuid, pluginId: uuid } } },
@@ -281,24 +442,20 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
     async (request, reply) => {
       const { id: workspaceId, pluginId } = request.params;
       const userId = request.auth!.user.id;
-      if (!(await roleIn(workspaceId, userId, reply, true))) return reply;
-      try {
-        const started = await ctx.plugins.startSignIn(workspaceId, pluginId, userId);
-        if ('authorizationUrl' in started) {
-          bindState(reply, started.authorizationUrl);
-          return { authorizationUrl: started.authorizationUrl };
-        }
-        return view((await store.plugins.get(workspaceId, pluginId))!, true, true);
-      } catch (error) {
-        return pluginError(reply, error);
+      if (!(await roleIn(workspaceId, userId, reply, false))) return reply;
+      if (!(await store.plugins.get(workspaceId, pluginId))) {
+        return fail(reply, 404, 'not_found', 'No such integration.');
       }
+      await store.plugins.deleteConnection(pluginId, userId);
+      return { ok: true };
     },
   );
 
   /**
    * Start an OAuth sign-in from a link opened in a browser (the apps open it there, the
-   * desktop app in the default browser): signed in to Workspace in that browser, as an owner
-   * or admin, it goes on to the other app's sign-in, and comes back to this browser.
+   * desktop app in the default browser): signed in to Workspace in that browser, as someone
+   * who may use the integration, it goes on to the other app's sign-in (their own account),
+   * and comes back to this browser.
    */
   app.get<{ Querystring: { workspace?: string; plugin?: string } }>(
     START_PATH,
@@ -315,16 +472,16 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
         );
       }
       const ids = /^[0-9a-f-]{36}$/;
-      const role =
+      const found =
         workspace && plugin && ids.test(workspace) && ids.test(plugin)
-          ? await store.roleOf(workspace, auth.user.id)
+          ? await store.plugins.get(workspace, plugin)
           : null;
-      if (!manages(role)) {
+      if (!found || !(await mayUse(ctx, found, auth.user.id))) {
         return donePage(
           reply,
           403,
           'Sign-in not started',
-          'Only the workspace’s owners and admins sign plugins in.',
+          'You may not use this integration in that workspace.',
         );
       }
       try {
@@ -357,15 +514,15 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
           reply,
           400,
           'Sign-in not finished',
-          'This sign-in wasn’t started in this browser, or it expired. Start it again from Settings → Plugins.',
+          'This sign-in wasn’t started in this browser, or it expired. Start it again from Settings → Integrations.',
         );
       }
       if (error || typeof code !== 'string' || !code) {
         const pending = await store.plugins.finishSignIn(state);
         if (pending) {
-          await store.plugins.setStatus(
-            pending.plugin.workspaceId,
+          await store.plugins.setConnectionStatus(
             pending.plugin.id,
+            pending.userId,
             'needs_auth',
             `Sign-in refused: ${String(error ?? 'no code').slice(0, 200)}`,
           );
@@ -373,7 +530,7 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
         return donePage(reply, 400, 'Sign-in not finished', 'The app didn’t allow the sign-in.');
       }
       try {
-        const plugin = await ctx.plugins.finishSignIn(state, code);
+        const { plugin } = await ctx.plugins.finishSignIn(state, code);
         return donePage(
           reply,
           200,

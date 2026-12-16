@@ -103,10 +103,10 @@ test('Ada makes an integration and copies its token', async () => {
   await addRow(A, 'Spur gear');
   await synced(A);
 
-  await A.getByRole('button', { name: 'Members', exact: true }).click();
-  const members = A.getByTestId('members-dialog');
-  await members.getByRole('tab', { name: 'Integrations' }).click();
-  const panel = members.getByTestId('integrations-panel');
+  // Settings → Integrations, for developers.
+  await A.keyboard.press('Control+,');
+  await A.getByRole('tab', { name: 'Integrations' }).click();
+  const panel = A.getByTestId('integrations-panel');
   await panel.getByLabel('Integration name').fill('Lab bot');
   await panel.getByRole('button', { name: 'Create' }).click();
   token = (await panel.getByTestId('integration-token-value').textContent()) ?? '';
@@ -240,10 +240,9 @@ test('on a connected page, the API reads the blocks, adds its own, and comments'
 
 test('a webhook: verified with the token sent to it, then events for connected pages', async () => {
   const A = ada.window;
-  await A.getByRole('button', { name: 'Members', exact: true }).click();
-  const members = A.getByTestId('members-dialog');
-  await members.getByRole('tab', { name: 'Integrations' }).click();
-  const hook = members.getByTestId('webhook-settings');
+  await A.keyboard.press('Control+,');
+  await A.getByRole('tab', { name: 'Integrations' }).click();
+  const hook = A.getByTestId('webhook-settings');
   await expect(hook.getByTestId('webhook-status')).toHaveText('Off');
   await hook.getByRole('button', { name: 'Set up' }).click();
   await hook.getByLabel('Webhook URL').fill(hookUrl);

@@ -229,7 +229,7 @@ function AutomationEditor({
 }) {
   const [a, setA] = useState<Automation>(initial);
   const set = (changes: Partial<Automation>) => setA((x) => ({ ...x, ...changes }));
-  // Plugins are called from a server.
+  // Integrations are called from a server.
   const { team } = useApp();
   // Webhook addresses this device sends to: typed here, allowed on save; others are held.
   const allowance = useWebhookAllowance();
@@ -383,7 +383,7 @@ function AutomationEditor({
           <option value="addPage">Add a page</option>
           <option value="notify">Send notification</option>
           <option value="webhook">Send webhook</option>
-          {team && <option value="plugin">Call a plugin</option>}
+          {team && <option value="plugin">Call an integration</option>}
         </select>
       </section>
 
@@ -674,7 +674,7 @@ function ActionEditor({
       const { kind, ...call } = action;
       return (
         <div className="flex flex-col gap-1.5">
-          <span className="font-medium">Call a plugin</span>
+          <span className="font-medium">Call an integration</span>
           <PluginCallEditor
             call={call}
             properties={source}

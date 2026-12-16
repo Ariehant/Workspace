@@ -145,7 +145,7 @@ test('an AI app is allowed by its person, works as her, and is disconnected', as
 
   // Settings → AI apps: the address, the app; Disconnect.
   await ada.keyboard.press('Control+,');
-  await ada.getByRole('tab', { name: 'Plugins' }).click();
+  await ada.getByRole('tab', { name: 'Integrations' }).click();
   const panel = ada.getByTestId('ai-apps');
   await expect(panel.getByTestId('ai-apps-url')).toHaveText(`${server.base}/mcp`);
   const row = panel.getByTestId('ai-app');

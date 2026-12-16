@@ -725,6 +725,32 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX plugins_workspace ON plugins (workspace_id);
   `,
+  // 24: integrations: each person connects their own account. A plugin gains the directory
+  // app it's from and an OAuth client (one its admins registered, or one it registered itself,
+  // shared by its people); each person's sign-in or token, and a sign-in in progress, moves to
+  // a connection (an existing plugin's to whoever added it).
+  `
+  ALTER TABLE plugins ADD COLUMN catalog_key text, ADD COLUMN oauth_client text;
+  CREATE TABLE plugin_connections (
+    plugin_id uuid NOT NULL REFERENCES plugins ON DELETE CASCADE,
+    user_id uuid NOT NULL REFERENCES users ON DELETE CASCADE,
+    secret text,
+    status text NOT NULL DEFAULT 'new'
+      CHECK (status IN ('new', 'connected', 'needs_auth', 'failing')),
+    last_error text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    last_used_at timestamptz,
+    pending_state bytea UNIQUE,
+    pending_expires_at timestamptz,
+    PRIMARY KEY (plugin_id, user_id)
+  );
+  CREATE INDEX plugin_connections_user ON plugin_connections (user_id);
+  INSERT INTO plugin_connections (plugin_id, user_id, secret, status, last_error, created_at, last_used_at)
+    SELECT id, created_by, secret, status, last_error, created_at, last_used_at FROM plugins
+    WHERE created_by IS NOT NULL AND secret IS NOT NULL AND auth <> 'none';
+  ALTER TABLE plugins DROP COLUMN secret, DROP COLUMN pending_state,
+    DROP COLUMN pending_user_id, DROP COLUMN pending_expires_at;
+  `,
 ];
 
 /** Bring the schema up to date. Safe with several servers starting at once (a lock). */

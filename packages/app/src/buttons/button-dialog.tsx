@@ -92,7 +92,7 @@ const STEP_LABELS: Record<ButtonStep['kind'], string> = {
   confirm: 'Show confirmation',
   webhook: 'Send webhook',
   notify: 'Send notification',
-  plugin: 'Call a plugin',
+  plugin: 'Call an integration',
 };
 
 const inputClass =
@@ -133,7 +133,7 @@ function ButtonDialog({
   };
   // Webhooks and notifications go out through the server, or the desktop that runs them.
   const outward: ButtonStep['kind'][] = team || platform.automations ? ['webhook', 'notify'] : [];
-  // Plugins are called from the server.
+  // Integrations are called from the server.
   if (team) outward.push('plugin');
   const kinds: ButtonStep['kind'][] =
     request.mode === 'block'

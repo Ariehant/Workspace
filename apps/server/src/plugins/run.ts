@@ -1,9 +1,10 @@
 /**
- * Running a plugin call from a button or an automation: as a person (who pressed it, or who
- * made the automation), with their access. They must be allowed the plugin (its "usable by")
- * and the tool must be on; the page's title, properties and content are read as them, and
- * the answer is written back as them (an automation's edits are its bot's, on its maker's
- * access, as its other edits are).
+ * Running an integration (plugin) call from a button or an automation: as a person (who
+ * pressed it, or who made the automation), with their access and their own connected
+ * account. They must be allowed the integration (its "usable by") and the tool must be on;
+ * the page's title, properties and content are read as them, and the answer is written back
+ * as them (an automation's edits are its bot's, on its maker's access, as its other edits
+ * are).
  */
 import {
   ApiEditRefused,
@@ -52,7 +53,7 @@ export async function callProblem(
   userId: string,
 ): Promise<string | null> {
   const plugin = await ctx.store.plugins.get(workspaceId, call.pluginId);
-  if (!plugin) return 'This plugin was removed';
+  if (!plugin) return 'This integration was removed';
   if (!(await mayUse(ctx, plugin, userId))) {
     return `Only ${plugin.usableBy === 'admins' ? 'owners and admins' : 'members'} may use ${plugin.name}`;
   }
@@ -191,7 +192,7 @@ export async function runPluginCall(
     if (value !== null && value !== undefined && value !== '') args[name] = value;
   }
 
-  const answer = await ctx.plugins.call(workspaceId, call.pluginId, call.tool, args);
+  const answer = await ctx.plugins.call(workspaceId, call.pluginId, actor.userId, call.tool, args);
   if (answer.isError) {
     throw new PluginError(`${call.tool} failed: ${answer.text.slice(0, 300)}`, 'failing');
   }
