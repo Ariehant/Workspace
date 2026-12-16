@@ -2,7 +2,8 @@
  * Integrations, in the browser: Ada turns on "Another Workspace" from the directory (here the
  * server's own `/mcp`, which signs in with OAuth as Linear or Notion would), connects her
  * own account from the tab it opens, sees its tools and turns one off; one-click apps turn on
- * and off; then a button on a page calls a tool and adds its answer to the page.
+ * and off; then a button on a page calls a tool and adds its answer to the page, `/` From an
+ * integration inserts a search's answer, and Quick find shows what the app finds.
  */
 import { expect, test } from '@playwright/test';
 import { startServer, type TestServer } from './server';
@@ -117,4 +118,38 @@ test('an integration is turned on, connected, and called from a button', async (
 
   await ada.getByTestId('button-block').getByRole('button', { name: 'Find pages' }).click();
   await expect(editor).toContainText('"title":"Getting started"', { timeout: 15_000 });
+
+  // `/` From an integration: run a tool that reads, and insert its answer as blocks.
+  await editor.click();
+  await ada.keyboard.press('Control+End');
+  await ada.keyboard.press('Enter');
+  await ada.keyboard.type('/integration');
+  await ada
+    .getByTestId('slash-menu')
+    .getByRole('option', { name: /From an integration/ })
+    .click();
+  const insert = ada.getByTestId('integration-insert');
+  await expect(insert.getByLabel('App')).toHaveValue(/.+/);
+  await insert.getByLabel('Tool').selectOption('search');
+  // Tools that change things aren't offered here.
+  await expect(
+    insert.getByLabel('Tool').locator('option', { hasText: 'Add to a page' }),
+  ).toHaveCount(0);
+  await insert.getByLabel('query', { exact: true }).fill('Getting');
+  await insert.getByRole('button', { name: 'Run' }).click();
+  await expect(insert.getByTestId('integration-answer')).toContainText('[Getting started](', {
+    timeout: 15_000,
+  });
+  await insert.getByRole('button', { name: 'Insert' }).click();
+  await expect(insert).toHaveCount(0);
+  await expect(editor.getByRole('link', { name: 'Getting started' }).last()).toBeVisible();
+
+  // Quick find: pages, then what the connected apps find.
+  await ada.keyboard.press('Control+k');
+  await ada.getByLabel('Search pages').fill('Getting');
+  const appHit = ada.getByTestId('quick-find-app-result').first();
+  await expect(appHit).toContainText('Getting started', { timeout: 15_000 });
+  await expect(appHit).toContainText('Another Workspace');
+  await expect(appHit).toHaveAttribute('href', /^https?:\/\//);
+  await ada.keyboard.press('Escape');
 });

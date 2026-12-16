@@ -1,5 +1,6 @@
 import type { ChainedCommands, Editor } from '@tiptap/core';
 import {
+  Blocks,
   Bookmark,
   ChevronRight,
   FileText,
@@ -610,10 +611,12 @@ export function slashBlocks(editor: Editor, query = ''): BlockDefinition[] {
   const services = editor.storage.uiBridge.ref.current.services;
   const linked = services?.linkedFiles ? [LINKED_FILE] : [];
   const drive = services?.drive ? [DRIVE_FILE] : [];
+  const integrations = services?.integrations ? [FROM_INTEGRATION] : [];
   return [
     ...BLOCKS,
     ...linked,
     ...drive,
+    ...integrations,
     ...propertyBlocks(editor),
     ...actionBlocks(editor, query, CONVERTIBLE_BLOCKS),
   ];
@@ -632,6 +635,36 @@ const DRIVE_FILE: BlockDefinition = {
     return refs?.length ? { refs } : null;
   },
   apply: (chain, { refs }) => chain.command(replaceWithDriveFiles(refs as DriveFileRef[])),
+  ...insertOnly,
+};
+
+/**
+ * An app's answer (Phase 9): a tool that reads, from one of the person's connected apps
+ * (GitHub issues, a Linear project, a Notion page…), inserted as blocks.
+ */
+const FROM_INTEGRATION: BlockDefinition = {
+  id: 'fromIntegration',
+  title: 'From an integration',
+  description: 'Insert from GitHub, Linear, Notion… your connected apps.',
+  keywords: [
+    'integration',
+    'app',
+    'mcp',
+    'connector',
+    'github',
+    'linear',
+    'notion',
+    'jira',
+    'slack',
+  ],
+  icon: Blocks,
+  group: 'media',
+  prepare: async (editor) => {
+    const markdown = await editor.storage.uiBridge.ref.current.services?.integrations?.insert();
+    return markdown ? { markdown } : null;
+  },
+  apply: (chain, { markdown }) =>
+    chain.insertContent(markdown as string, { contentType: 'markdown' }),
   ...insertOnly,
 };
 

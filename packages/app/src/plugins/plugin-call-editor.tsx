@@ -44,7 +44,7 @@ interface SchemaProperty {
 }
 
 /** A tool's arguments, from its input schema: name, type, description, required. */
-function argumentsOf(schema: Record<string, unknown> | undefined) {
+export function argumentsOf(schema: Record<string, unknown> | undefined) {
   const props = (schema?.properties ?? {}) as Record<string, SchemaProperty>;
   const required = new Set(Array.isArray(schema?.required) ? (schema.required as string[]) : []);
   // Required ones first (the order the tool gave isn't kept when it's stored).
@@ -59,7 +59,7 @@ function argumentsOf(schema: Record<string, unknown> | undefined) {
 }
 
 /** A typed value as the argument's type. */
-function typed(type: string | undefined, text: string): unknown {
+export function typed(type: string | undefined, text: string): unknown {
   if (type === 'number' || type === 'integer') {
     const n = Number(text);
     return text.trim() && Number.isFinite(n) ? n : text;

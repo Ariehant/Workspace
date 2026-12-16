@@ -22,12 +22,13 @@ import {
   MenuTrigger,
   cn,
 } from '@workspace/ui';
-import { ChevronDown, CornerDownLeft, Search } from 'lucide-react';
+import { ChevronDown, CornerDownLeft, ExternalLink, Loader2, Search } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { timeAgo } from './comments';
 import { useApp } from './context';
 import { useDisplayContext, useRegistryVersion } from './database/hooks';
 import type { Platform, SearchHit } from './platform';
+import type { IntegrationHit, TeamApi } from './team';
 import type { SidebarSection } from './sections';
 
 export interface QuickFindProps {
@@ -99,6 +100,8 @@ function treesOf(section: SidebarSection): string[] {
 }
 
 const MAX_RESULTS = 20;
+/** Other apps are asked once typing pauses (each search reaches them). */
+const APPS_DELAY_MS = 400;
 const SEARCH_DELAY_MS = 80;
 /** When the same query is asked again (the index catches up with edits within a second). */
 const RESEARCH_AFTER_MS = [1000, 2500, 5000];
@@ -133,7 +136,7 @@ export function QuickFind({
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
   const [found, setFound] = useState<{ key: string; hits: SearchHit[] } | null>(null);
   const q = query.trim();
-  const { pages, databases } = useApp();
+  const { pages, databases, team } = useApp();
   const registryVersion = useRegistryVersion();
 
   const options = useMemo((): SearchOptions => {
@@ -147,6 +150,7 @@ export function QuickFind({
     };
   }, [filters, sections]);
   const filtering = hasSearchFilters(options);
+  const apps = useAppHits(team, filtering ? '' : q);
   const key = JSON.stringify([q, options]);
   const pick = (change: Partial<Filters>) => {
     setFilters((f) => ({ ...f, ...change }));
@@ -348,6 +352,19 @@ export function QuickFind({
             </button>
           ))}
         </div>
+        {apps && (apps.loading || apps.hits.length > 0) && (
+          <div className="max-h-[30vh] overflow-y-auto border-t border-line p-1">
+            <p className="flex items-center gap-1.5 px-3 pt-2 pb-1 text-xs font-medium text-muted">
+              In your apps
+              {apps.loading && (
+                <Loader2 size={12} className="animate-spin" aria-label="Searching" />
+              )}
+            </p>
+            {apps.hits.map((h, i) => (
+              <AppHit key={`${h.pluginId}:${h.url ?? h.title}:${i}`} hit={h} />
+            ))}
+          </div>
+        )}
         <div className="flex gap-4 border-t border-line px-4 py-2 text-xs text-faint">
           <span>↑↓ Select</span>
           <span>↵ Open</span>
@@ -359,6 +376,68 @@ export function QuickFind({
 }
 
 const stripMarks = (snippet: string) => snippet.replace(/[[\]]/g, '');
+
+/**
+ * What the person's connected apps (Settings → Integrations) find for `q`, asked once typing
+ * pauses; null without a server (or nothing worth asking).
+ */
+function useAppHits(team: TeamApi | null | undefined, q: string) {
+  const [state, setState] = useState<{ q: string; hits: IntegrationHit[]; loading: boolean }>({
+    q: '',
+    hits: [],
+    loading: false,
+  });
+  const ask = team && q.length >= 2 ? q.slice(0, 100) : '';
+  useEffect(() => {
+    if (!team || !ask) return;
+    let active = true;
+    const timer = setTimeout(() => {
+      setState((s) => ({ q: ask, hits: s.q === ask ? s.hits : [], loading: true }));
+      team.searchIntegrations(ask).then(
+        (r) => active && setState({ q: ask, hits: r.results, loading: false }),
+        () => active && setState({ q: ask, hits: [], loading: false }),
+      );
+    }, APPS_DELAY_MS);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [team, ask]);
+  if (!ask) return null;
+  return state.q === ask ? state : { q: ask, hits: [], loading: false };
+}
+
+/** Something an app found: opens in the browser. */
+function AppHit({ hit }: { hit: IntegrationHit }) {
+  const body = (
+    <>
+      <ExternalLink size={14} className="mt-1 shrink-0 text-faint" aria-hidden />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="flex min-w-0 items-baseline gap-1.5">
+          <span className="truncate font-medium">{hit.title}</span>
+          <span className="shrink-0 text-xs text-faint">— {hit.app}</span>
+        </span>
+        {hit.snippet && <span className="truncate text-xs text-muted">{hit.snippet}</span>}
+      </span>
+    </>
+  );
+  const className = 'flex w-full items-start gap-2 rounded-md px-3 py-1.5 text-left';
+  return hit.url ? (
+    <a
+      href={hit.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      data-testid="quick-find-app-result"
+      className={cn(className, 'hover:bg-hover focus:bg-hover focus:outline-none')}
+    >
+      {body}
+    </a>
+  ) : (
+    <div data-testid="quick-find-app-result" className={className}>
+      {body}
+    </div>
+  );
+}
 
 /** The filters under the search field: a toggle, then a menu for each. */
 function FilterBar({
