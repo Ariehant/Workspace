@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import type { PgStore } from '@workspace/storage-remote';
+import { MIGRATIONS, type PgStore } from '@workspace/storage-remote';
 import { hashPassword, randomToken } from './auth/passwords';
 import { Indexer } from './search/indexer';
 
@@ -7,6 +7,8 @@ export const USAGE = `Usage: workspace-admin <command>
 
 Commands:
   migrate                         Apply database migrations
+  schema-version                  Print the newest schema version this server knows (a
+                                  backup newer than it can't be restored here)
   compact [threshold]             Merge the update logs of docs with more than threshold
                                   (default 200) updates
   create-user <email> [name] [--admin]
@@ -66,6 +68,10 @@ export async function runAdmin(store: PgStore, argv: string[], io: AdminIo): Pro
   switch (command) {
     case 'migrate':
       io.out(`Schema at version ${await store.migrate()}`);
+      return 0;
+
+    case 'schema-version':
+      io.out(String(MIGRATIONS.length));
       return 0;
 
     case 'compact': {

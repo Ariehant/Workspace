@@ -175,6 +175,11 @@ Database" on an empty page).
   tab; drag tabs to reorder them or out of the window. Several windows stay in sync live
   (`Ctrl+Shift+N`). Tabs and their history come back after a restart.
 - **Back and forward** with `Alt+←`/`Alt+→` or the mouse's side buttons.
+- **In the tray** (desktop): the app keeps running with its windows closed, so reminders, sync
+  and automations go on. The tray lists today's events and reminders, and opens them. It can
+  start at login, without a window, and show a summary of the day at a time you choose.
+- **Quick capture** (desktop): `Ctrl+Alt+N` from any app, the tray or `workspace-app --capture`
+  opens a small window that adds a page, or a row to a database you pick.
 - **`workspace://page/…` links** open pages and blocks, including from other apps.
 - **Backlinks** under every page title, and **page history** with preview and restore.
 - **Trash:** restore or delete permanently; pages are deleted after 30 days.
@@ -182,7 +187,8 @@ Database" on an empty page).
   robotics lab, with previews. "Save as template" adds your own.
 - **Settings** (`Ctrl+,`, or the workspace menu): one window with a section each for your
   account, appearance, language and region, notifications, emoji, members, teamspaces, sync,
-  keyboard shortcuts and about. The menu items for each open it at their section.
+  keyboard shortcuts and about (and, in the desktop app, this computer: the tray, start at
+  login, the summary of the day and quick capture). The menu items for each open it at their section.
 - **Themes:** light, dark and system.
 - **Zoom** from 50% to 300% (`Ctrl+=`, `Ctrl+-`, `Ctrl+0` or `Ctrl` + wheel) in the desktop app,
   for every window, remembered.

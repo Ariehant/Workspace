@@ -13,6 +13,7 @@ export function buildMenu(
   zoom: Zoom,
   isDev: boolean,
   syncNow: () => void,
+  quickCapture: () => void,
 ): Menu {
   const send = (command: string) => (_item: unknown, window: BaseWindow | undefined) => {
     if (window instanceof BrowserWindow) window.webContents.send(IPC.command, command);
@@ -36,6 +37,7 @@ export function buildMenu(
           accelerator: 'CmdOrCtrl+Shift+N',
           click: () => createWindow(),
         },
+        { label: 'Quick Capture…', click: () => quickCapture() },
         { type: 'separator' },
         // A workspace on a server: send and get changes now (like saving a file). The renderer
         // handles Ctrl+S itself, so the menu only shows it.

@@ -15,6 +15,7 @@ import { limitPermissions } from '@workspace/hub/permissions';
 import { BrowserWindow, Menu, app, nativeTheme, powerMonitor, session, shell } from 'electron';
 import type { ThemeSource } from '../shared/ipc';
 import { createAutomations } from './automations';
+import { CAPTURE_ARG, DesktopService, HIDDEN_ARG, registerDesktopIpc } from './desktop';
 import { asideDir, registerExport } from './export';
 import { registerFileScheme, registerFiles } from './files';
 import { registerGoogle } from './google';
@@ -23,8 +24,7 @@ import { registerImport } from './import';
 import { registerIpc } from './ipc';
 import { registerNotifications } from './notifications';
 import { registerPresence } from './presence';
-import { openPage } from './reminders';
-import { ReminderScheduler } from './reminders';
+import { ReminderScheduler, appWindows, openPage } from './reminders';
 import { buildMenu } from './menu';
 import { resolveDataDir } from './paths';
 import { broadcastSync, registerSyncIpc } from './sync/ipc';
@@ -81,10 +81,15 @@ if (
   store.setSetting(WELCOMED, true);
 }
 const reminders = new ReminderScheduler(store);
+/** The tray, start at login, the morning summary and quick capture (set up once ready). */
+let desktop: DesktopService | undefined;
 // Tests shorten the page-history session so versions appear within a test.
 const versionInterval = Number(process.env.WORKSPACE_VERSION_INTERVAL_MS);
 const manager = new DocManager(store, {
-  onRemindersChanged: () => reminders.check(),
+  onRemindersChanged: () => {
+    reminders.check();
+    desktop?.changed();
+  },
   // While syncing, only this person's own @remind mentions remind them here.
   reminderOwner: (): string | null => sync.syncedUser()?.id ?? null,
   versionIntervalMs:
@@ -123,10 +128,15 @@ function backgroundColor(): string {
   return nativeTheme.shouldUseDarkColors ? '#191919' : '#ffffff';
 }
 
+/** The app's own windows (not quick capture's, not the print windows). */
+const mainWindows = new Set<BrowserWindow>();
+appWindows.list = () => [...mainWindows].filter((window) => !window.isDestroyed());
+appWindows.create = (pageId) => void createWindow(pageId);
+
 /** Open a window; with `pageId` it starts on that page (passed in the URL hash). */
 function createWindow(pageId?: string): BrowserWindow {
   const saved = store.getSetting<WindowBounds>('window.bounds');
-  const hasOtherWindows = BrowserWindow.getAllWindows().length > 0;
+  const hasOtherWindows = mainWindows.size > 0;
   const window = new BrowserWindow({
     width: saved?.width ?? 1280,
     height: saved?.height ?? 820,
@@ -149,6 +159,8 @@ function createWindow(pageId?: string): BrowserWindow {
     },
   });
   zoom.attach(window);
+  mainWindows.add(window);
+  window.on('closed', () => mainWindows.delete(window));
 
   if (saved?.maximized && !hasOtherWindows) window.maximize();
   window.once('ready-to-show', () => window.show());
@@ -190,6 +202,37 @@ function createPrintWindow(hash: string): BrowserWindow {
   return window;
 }
 
+/** Quick capture: a small window over the others that adds a page or a row. */
+function createCaptureWindow(): BrowserWindow {
+  const window = new BrowserWindow({
+    width: 560,
+    height: 340,
+    show: false,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    alwaysOnTop: true,
+    title: 'Quick capture',
+    backgroundColor: backgroundColor(),
+    webPreferences: {
+      preload: preloadPath,
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      spellcheck: true,
+      zoomMode: 'isolated',
+    },
+  });
+  window.removeMenu();
+  window.once('ready-to-show', () => {
+    window.show();
+    window.focus();
+  });
+  loadRenderer(window, 'capture');
+  return window;
+}
+
 let restoring = false;
 
 /**
@@ -202,6 +245,7 @@ function restoreWorkspace(path: string): void {
   readBackupManifest(entries); // a readable error before anything is touched
   restoring = true;
   reminders.stop();
+  desktop?.stop();
   automations.close();
   // Before the database closes: every workspace syncs (with the local hub, at least), and a
   // send from its outbox would read the closed database.
@@ -247,6 +291,7 @@ function restoreWorkspace(path: string): void {
 function replaceWorkspace(settings: CarrySettings): void {
   restoring = true;
   reminders.stop();
+  desktop?.stop();
   automations.close();
   sync.stop();
   for (const window of BrowserWindow.getAllWindows()) window.destroy();
@@ -364,14 +409,17 @@ registerPresence(sync);
 registerNotifications(sync, store, manager, reminders);
 registerUpdates(store);
 
-// A second launch (e.g. the desktop opening a workspace:// link) hands over to us.
+// A second launch (e.g. the desktop opening a workspace:// link, or `--capture` from a
+// shortcut) hands over to us.
 app.on('second-instance', (_event, argv) => {
+  if (!desktop) return;
+  if (argv.includes(CAPTURE_ARG)) {
+    desktop.openCapture();
+    return;
+  }
   const link = argv.find((arg) => arg.toLowerCase().startsWith(`${LINK_SCHEME}://`));
   if (link && openLink(link)) return;
-  const [window] = BrowserWindow.getAllWindows();
-  if (!window) return;
-  if (window.isMinimized()) window.restore();
-  window.focus();
+  desktop.showApp();
 });
 
 app.whenReady().then(() => {
@@ -395,18 +443,38 @@ app.whenReady().then(() => {
     automations.start();
   }
   nativeTheme.themeSource = store.getSetting<ThemeSource>('ui.theme') ?? 'system';
+  desktop = new DesktopService({
+    store,
+    manager,
+    mainWindows: appWindows.list,
+    createWindow,
+    createCaptureWindow,
+    openPage: (pageId) => openPage(pageId),
+    syncing: () => sync.syncedUser() !== null,
+    syncNow: () => void sync.syncNow(),
+  });
+  registerDesktopIpc(desktop);
+  if (!smokeTest) desktop.start();
   Menu.setApplicationMenu(
     buildMenu(
       () => createWindow(),
       zoom,
       isDev,
       () => void sync.syncNow(),
+      () => desktop?.openCapture(),
     ),
   );
   // Handle workspace:// links system-wide (the .deb also registers the MIME type).
   if (app.isPackaged) app.setAsDefaultProtocolClient(LINK_SCHEME);
   const startLink = process.argv.map(parsePageUrl).find((link) => link !== null);
-  createWindow(startLink?.pageId);
+  if (!smokeTest && process.argv.includes(CAPTURE_ARG)) {
+    // Started for quick capture: only its window (the app then stays in the tray, if it may).
+    desktop.openCapture();
+  } else if (!smokeTest && process.argv.includes(HIDDEN_ARG) && desktop.tray.active) {
+    // Started at login: in the tray, no window.
+  } else {
+    createWindow(startLink?.pageId);
+  }
 
   if (smokeTest) {
     smokeTimer = setTimeout(() => {
@@ -417,7 +485,10 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => {
-  if (!restoring) app.quit();
+  if (restoring) return;
+  // In the tray, the app keeps running: sync, reminders and automations go on.
+  if (desktop?.keepRunning()) return;
+  app.quit();
 });
 
 // In the E2E tests, each step of quitting is logged: a test that finds the app still running
@@ -434,6 +505,7 @@ if (process.env.WORKSPACE_E2E) {
 app.on('will-quit', () => {
   quitStep('will-quit');
   reminders.stop();
+  desktop?.stop();
   automations.close();
   quitStep('automations closed');
   sync.stop();

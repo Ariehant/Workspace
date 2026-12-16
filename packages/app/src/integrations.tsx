@@ -11,18 +11,13 @@
  *   apps (`AiAppsPanel`).
  * - **For developers**: API integrations, tokens and webhooks for one's own scripts.
  */
-import {
-  INTEGRATION_CATALOG,
-  catalogApp,
-  formatDateTime,
-  type CatalogApp,
-  type IntegrationColor,
-} from '@workspace/core';
+import { INTEGRATION_CATALOG, catalogApp, formatDateTime, type CatalogApp } from '@workspace/core';
 import { Button } from '@workspace/ui';
 import { ExternalLink, Loader2, Plus, RefreshCw, Settings2, Trash2, Unplug } from 'lucide-react';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { AiAppsPanel } from './ai-apps-settings';
 import { IntegrationsPanel as ApiIntegrationsPanel } from './integrations-settings';
+import { IntegrationTile } from './integration-tile';
 import type { OauthClientInput, PluginInfo, TeamApi } from './team';
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -85,23 +80,6 @@ function Section({
       <h3 className="px-4 pt-4 text-sm font-semibold">{title}</h3>
       {children}
     </section>
-  );
-}
-
-/** An app's tile: its letter on its colour (not its logo). */
-function AppTile({ app, name }: { app: CatalogApp | null; name: string }) {
-  const color: IntegrationColor = app?.color ?? 'gray';
-  return (
-    <span
-      aria-hidden
-      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-sm font-semibold"
-      style={{
-        color: `var(--ws-${color})`,
-        backgroundColor: `color-mix(in srgb, var(--ws-${color}) 18%, transparent)`,
-      }}
-    >
-      {app?.letter ?? (name.trim()[0] ?? '?').toUpperCase()}
-    </span>
   );
 }
 
@@ -235,7 +213,7 @@ function YourApps({ team }: { team: TeamApi }) {
                 className="flex items-center gap-2 rounded-md border border-line px-3 py-2"
                 data-testid="directory-app"
               >
-                <AppTile app={a} name={a.name} />
+                <IntegrationTile app={a} name={a.name} />
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-sm font-medium">{a.name}</div>
                   <div className="truncate text-xs text-faint">{a.description}</div>
@@ -356,7 +334,7 @@ function AppItem({
   return (
     <li className="rounded-md border border-line px-3 py-2" data-testid="integration">
       <div className="flex items-center gap-2">
-        <AppTile app={app} name={p.name} />
+        <IntegrationTile app={app} name={p.name} />
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-medium">{p.name}</div>
           <div className="truncate text-xs text-faint">
@@ -682,7 +660,7 @@ function TurnOn({
       }}
     >
       <div className="flex items-center gap-2">
-        {app && <AppTile app={app} name={app.name} />}
+        {app && <IntegrationTile app={app} name={app.name} />}
         <span className="text-sm font-medium">{app ? app.name : 'An app by its MCP address'}</span>
       </div>
       {custom && (
