@@ -90,6 +90,20 @@ pnpm package        # apps/desktop/dist/: a .deb and an AppImage
 sudo apt install ./apps/desktop/dist/workspace-app_*_amd64.deb
 ```
 
+### The first start
+
+The first time Workspace opens on a computer, it welcomes you: its mark draws itself in, then three
+short questions follow, each one optional.
+
+- **How should it look?** Light, dark, or following the system (Settings → Appearance later).
+- **Where should your work live?** On this computer only, or on this computer and your own
+  Workspace server; the second opens [Sync](#sync) when you're done.
+- **Bring your notes in?** Start fresh, or open [Import](#import-from-other-apps).
+
+**Skip**, or `Esc`, goes straight to the app. Either way it's shown once: not again after a
+restart, a restore or taking a server's workspace, and not to someone who used Workspace before it
+existed. A **Getting started** page waits in the sidebar, with the basics and what to try next.
+
 ## Where your data lives
 
 | What                                 | Where                                                                  |
@@ -370,7 +384,8 @@ with its own date or number format keeps it.
 - **Contrast:** text meets WCAG AA (4.5:1) in the light and dark themes.
 - **Zoom:** see [Keyboard shortcuts](#keyboard-shortcuts).
 - **Less motion:** with the system's reduced motion setting on (GNOME: Settings → Accessibility
-  → Reduce Animation), the app drops its animations and smooth scrolling.
+  → Reduce Animation), the app drops its animations (the first-start welcome included) and smooth
+  scrolling.
 
 ## Troubleshooting
 

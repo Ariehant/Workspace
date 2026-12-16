@@ -17,10 +17,17 @@ const WELCOME: Node[] = [
   ],
   ['bullet', 'Hover a block and drag ⋮⋮ to move it, or click it for more actions.'],
   ['bullet', 'Select text and press Ctrl+B or Ctrl+I to format it.'],
-  ['heading', 'Coming next', { level: 2 }],
+  ['heading', 'Try next', { level: 2 }],
+  ['bullet', 'Press Ctrl+K to find any page, or to jump to one by name.'],
+  ['bullet', 'Type /database for a table, board, calendar or timeline of pages.'],
+  ['bullet', 'Type @ to link a page or a person, or @remind to set a reminder.'],
   [
-    'paragraph',
-    'Slash commands, databases, sync between devices and collaboration are on the roadmap.',
+    'bullet',
+    'Bring your notes in from Notion, Word, Evernote or Markdown with Import in the sidebar.',
+  ],
+  [
+    'bullet',
+    'Settings → Sync connects this computer to your own Workspace server: your other devices, the web app and other people.',
   ],
 ];
 
