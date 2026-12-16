@@ -29,6 +29,7 @@ import { IPC } from '../shared/ipc';
 import { localUserId } from './ipc';
 import { openPage } from './reminders';
 import type { SyncService } from './sync/service';
+import { lockedNotice } from './lock-state';
 
 const id = (value: unknown) => typeof value === 'string' && /^[\w-]{1,128}$/.test(value);
 
@@ -37,15 +38,19 @@ const live = new Set<Notification>();
 
 /** Show an automation's (or a button's) notification. */
 function show(notice: LocalNotice): void {
+  // While locked, it says nothing of the page.
+  const { title, body } = lockedNotice(notice);
   if (process.env.WORKSPACE_E2E) {
     // Lets end-to-end tests observe notifications without a notification daemon.
     ((globalThis as { __notifications?: unknown[] }).__notifications ??= []).push({
       ...notice,
+      title,
+      body,
       kind: 'automation',
     });
   }
   if (!Notification.isSupported()) return;
-  const notification = new Notification({ title: notice.title, body: notice.body });
+  const notification = new Notification({ title, body });
   live.add(notification);
   notification.on('click', () => notice.pageId && openPage(notice.pageId));
   notification.on('close', () => live.delete(notification));

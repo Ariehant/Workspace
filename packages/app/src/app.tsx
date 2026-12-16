@@ -119,6 +119,7 @@ import { ExportDialog, ExportProgress, useDiagramProvider } from './export-dialo
 import { PrintView, printFromLocation } from './print-view';
 import { QuickCapture, isCaptureWindow } from './quick-capture';
 import { DesktopSettingsPanel } from './desktop-settings';
+import { LockScreen, useLocked } from './app-lock';
 import { ImportProgress } from './import-dialog';
 import { RegionDialog } from './region-dialog';
 import { AboutDialog, useUpdates } from './about-dialog';
@@ -225,6 +226,21 @@ export function App({ platform }: { platform: Platform }) {
   const [user, setUser] = useState<User | null>(null);
   // A window that only renders a page for printing (PDF export), always in light colors.
   const [print] = useState(printFromLocation);
+  // The desktop's app lock: while locked, the lock screen and nothing of the workspace. The
+  // settings read at start are dropped when it locks and read afresh when it unlocks, so the
+  // app comes back where it was (its tabs, the last page), not where it started.
+  const onLockChange = useCallback(
+    (next: boolean) => {
+      if (next) setSettings(null);
+      else {
+        loadSettings(platform).then(setSettings, (error: unknown) => {
+          console.error('Failed to load settings', error);
+        });
+      }
+    },
+    [platform],
+  );
+  const locked = useLocked(platform.lock, onLockChange);
   // The desktop's quick-capture window (`#capture`): only the capture form.
   const [capture] = useState(() => Boolean(platform.desktop) && isCaptureWindow());
   useEffect(() => {
@@ -287,6 +303,8 @@ export function App({ platform }: { platform: Platform }) {
     () => (base ? { ...base, members, presence, team } : null),
     [base, members, presence, team],
   );
+  if (locked === undefined) return null;
+  if (locked && platform.lock && !print) return <LockScreen lock={platform.lock} />;
   if (!workspace || !settings || !context) return null;
   if (capture) {
     return (
@@ -915,7 +933,7 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
             id: 'desktop' as const,
             label: 'This computer',
             icon: <Monitor size={15} />,
-            content: <DesktopSettingsPanel desktop={platform.desktop} />,
+            content: <DesktopSettingsPanel desktop={platform.desktop} lock={platform.lock} />,
           },
         ]
       : []),

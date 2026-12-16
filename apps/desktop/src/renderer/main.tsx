@@ -100,6 +100,7 @@ const platform: Platform = {
   sync: api.sync,
   localAgents: api.agents,
   desktop: api.desktop,
+  lock: api.lock,
   // The scopes come with the sync status (from the server's last `access`).
   scopes: {
     get: async () => (await api.sync.status()).scopes,

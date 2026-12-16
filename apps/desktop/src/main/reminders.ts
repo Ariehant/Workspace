@@ -1,6 +1,7 @@
 import type { Reminder, SqliteStore } from '@workspace/storage-local';
 import { BrowserWindow, Notification } from 'electron';
 import { IPC } from '../shared/ipc';
+import { lockState, lockedNotice } from './lock-state';
 
 /** Re-check at least this often, so clock changes and sleep/resume are picked up. */
 const MAX_WAIT_MS = 60_000;
@@ -36,8 +37,11 @@ export class ReminderScheduler {
   }
 
   private notify(reminder: Reminder): void {
-    const title = reminder.pageTitle || 'Untitled';
-    const body = reminder.text || 'Reminder';
+    // While locked, a reminder says nothing of its page.
+    const { title, body } = lockedNotice(
+      { title: reminder.pageTitle || 'Untitled', body: reminder.text || 'Reminder' },
+      'A reminder',
+    );
     if (process.env.WORKSPACE_E2E) {
       // Lets end-to-end tests observe notifications without a notification daemon.
       ((globalThis as { __notifications?: unknown[] }).__notifications ??= []).push({
@@ -47,7 +51,10 @@ export class ReminderScheduler {
       });
     }
     if (!Notification.isSupported()) return;
-    const notification = new Notification({ title: `⏰ ${title}`, body });
+    const notification = new Notification({
+      title: lockState.locked ? title : `⏰ ${title}`,
+      body,
+    });
     this.live.add(notification);
     notification.on('click', () => openPage(reminder.pageId));
     notification.on('close', () => this.live.delete(notification));

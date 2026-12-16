@@ -39,6 +39,8 @@ export interface DesktopDeps {
   openPage(pageId: string): void;
   syncing(): boolean;
   syncNow(): void;
+  lockState(): { on: boolean; locked: boolean };
+  lockNow(): void;
 }
 
 export class DesktopService {
@@ -62,6 +64,8 @@ export class DesktopService {
       syncing: () => deps.syncing(),
       syncNow: () => deps.syncNow(),
       quit: () => app.quit(),
+      lockState: () => deps.lockState(),
+      lockNow: () => deps.lockNow(),
       captureAccelerator: () =>
         this.shortcut.state === 'works' ? this.shortcut.accelerator : null,
     });
@@ -140,7 +144,10 @@ export class DesktopService {
     if (!summaryDue(this.summaryTime(), shown, now)) return;
     this.deps.store.setSetting(DESKTOP_SETTING.morningSummaryShown, dayRange(now).from);
     const summary = morningSummary(items);
-    if (summary) this.notify(summary.title, summary.body, () => this.showApp());
+    if (!summary) return;
+    // While locked: the counts, not the titles.
+    const body = this.deps.lockState().locked ? 'Unlock Workspace to see them.' : summary.body;
+    this.notify(summary.title, body, () => this.showApp());
   }
 
   /** Bring the app forward: its first window, or a new one. */
