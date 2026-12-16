@@ -208,8 +208,10 @@ Database" on an empty page).
 - **Import from Notion, connected** (sidebar → Import from Notion): the whole workspace an
   integration can see, through Notion's API: the page tree with icons, covers, columns and
   files; databases with their property types, colours, status groups, formulas, relations and
-  rollups; rows with their values and content; views of other databases as linked views; and
-  people. Buttons, which Notion doesn't describe, are marked to be made again. See the
+  rollups; rows with their values and content; each database's views (filters, sorts,
+  grouping, gallery covers, charts and dashboards), also on linked views; templates with
+  Notion's default; synced blocks; comments; custom emoji; and people. Buttons, which Notion
+  doesn't describe, are marked to be made again; map and form views become tables. See the
   [desktop guide](desktop.md#from-notion-connected).
 - **Import** (sidebar → Import): a Notion export zip (Markdown & CSV, or HTML), and Markdown,
   HTML, CSV and text files. Pages, databases with inferred types and relations, links and

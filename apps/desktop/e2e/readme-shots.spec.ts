@@ -1,19 +1,23 @@
 /**
  * The README's screenshots: a workspace made from the built-in templates and a page of
  * rich content, in the light and dark themes; then the newer features in use: an AI app on
- * this computer writing a page through the bridge, linked files (granted here or not), and a
- * webhook that came with a page, held. Skipped unless asked for:
+ * this computer writing a page through the bridge, linked files (granted here or not), a
+ * webhook that came with a page, held; and a Notion workspace moved across. Skipped unless
+ * asked for:
  *
  *   README_SHOTS=../../docs/images xvfb-run -a npx playwright test e2e/readme-shots.spec.ts
  */
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import type { Page } from '@playwright/test';
-import { editor, expect, test } from './helpers';
+import { fakeNotionAnswer } from '@workspace/importers/notion-api/fixture';
+import { editor, expect, launchApp, test } from './helpers';
 
 const out = process.env.README_SHOTS ? resolve(process.env.README_SHOTS) : null;
 
@@ -447,5 +451,87 @@ test('README screenshots: AI apps on this computer, linked files, held webhooks'
     await window.keyboard.press('Escape');
   } finally {
     rmSync(files, { recursive: true, force: true });
+  }
+});
+
+/** A cover for the Notion shots: a soft gradient with a few shapes, drawn here. */
+async function cover(window: Page, from: string, to: string): Promise<Buffer> {
+  const data = await window.evaluate(
+    ([a, b]) => {
+      const c = document.createElement('canvas');
+      c.width = 960;
+      c.height = 400;
+      const g = c.getContext('2d')!;
+      const fill = g.createLinearGradient(0, 0, c.width, c.height);
+      fill.addColorStop(0, a!);
+      fill.addColorStop(1, b!);
+      g.fillStyle = fill;
+      g.fillRect(0, 0, c.width, c.height);
+      g.fillStyle = 'rgba(255,255,255,0.18)';
+      for (const [x, y, r] of [
+        [180, 120, 90],
+        [620, 280, 140],
+        [860, 90, 60],
+      ] as const) {
+        g.beginPath();
+        g.arc(x, y, r, 0, Math.PI * 2);
+        g.fill();
+      }
+      return c.toDataURL('image/png').split(',')[1]!;
+    },
+    [from, to],
+  );
+  return Buffer.from(data, 'base64');
+}
+
+test('README screenshots: a Notion workspace moved across', async ({ dataDir }) => {
+  test.setTimeout(120_000);
+  let base = '';
+  const pictures = new Map<string, Buffer>();
+  const server = createServer((req, res) => {
+    const path = req.url ?? '';
+    const picture = [...pictures].find(([name]) => path.endsWith(name))?.[1];
+    if (picture) {
+      res.writeHead(200, { 'content-type': 'image/png' });
+      res.end(picture);
+      return;
+    }
+    const answer = fakeNotionAnswer(path, { base });
+    res.writeHead(answer.status, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(answer.json ?? {}));
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const { app, window } = await launchApp(dataDir, { WORKSPACE_NOTION_API_BASE: base });
+  try {
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900));
+    pictures.set('desk.jpg', await cover(window, '#c9d6ff', '#e2e2e2'));
+    pictures.set('robotics.jpg', await cover(window, '#f6d365', '#fda085'));
+    pictures.set('party.png', await cover(window, '#a1c4fd', '#c2e9fb'));
+
+    // The dialog, after Check.
+    await window.getByTestId('import-notion').click();
+    const dialog = window.getByTestId('notion-import');
+    await dialog.getByLabel('Notion integration secret').fill(`ntn_${'a1'.repeat(24)}`);
+    await dialog.getByTestId('notion-import-go').click();
+    await expect(dialog.getByTestId('notion-import-found')).toBeVisible();
+    await shot(window, 'notion-connect');
+    await dialog.getByTestId('notion-import-go').click();
+
+    // The report, then the Dashboard with its gallery of ongoing courses.
+    const report = window.getByTestId('import-report');
+    await expect(report.getByTestId('import-extras')).toBeVisible({ timeout: 30_000 });
+    await shot(window, 'notion-report');
+    await report.getByRole('button', { name: 'Done' }).click();
+    await editor(window).getByTestId('page-link').first().click();
+    await expect(window.getByLabel('Page title')).toHaveValue('Dashboard');
+    const gallery = window.getByTestId('linked-database-block');
+    await expect(gallery.getByTestId('card-cover')).toHaveCount(1);
+    await window.mouse.click(1300, 860);
+    await gallery.evaluate((el) => el.scrollIntoView({ block: 'end' }));
+    await shot(window, 'notion-dashboard');
+  } finally {
+    await app.close().catch(() => {});
+    await new Promise<void>((done) => server.close(() => done()));
   }
 });

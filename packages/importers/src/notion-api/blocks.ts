@@ -16,6 +16,13 @@ export interface BlockContext {
   /** A database block on this page (`child_database`): the node to put there. */
   database(blockId: string): JSONContent | null;
   warn(message: string): void;
+  /**
+   * A synced block's shared content (by the original block's id): its id, kept the first
+   * time and reused for the copies. Absent: the content goes in place.
+   */
+  synced?(originalBlockId: string, content: JSONContent[]): string | null;
+  /** The workspace's custom emoji for a Notion one (its name and image), if it came across. */
+  customEmoji?(notionEmojiId: string): { name: string; fileId: string } | null;
   /** Where the page is, for warnings. */
   where: string;
 }
@@ -101,6 +108,12 @@ export function richText(rich: NotionRichText[] | undefined, ctx: BlockContext):
         const id = ctx.userOf(m.user.id);
         if (id) out.push({ type: 'mention', attrs: { kind: 'person', userId: id } });
         else text(r.plain_text ?? '', marksOf(r, null));
+        continue;
+      }
+      if (m.type === 'custom_emoji' && m.custom_emoji) {
+        const emoji = ctx.customEmoji?.(m.custom_emoji.id) ?? null;
+        if (emoji) out.push({ type: 'customEmoji', attrs: emoji });
+        else text(r.plain_text ?? `:${m.custom_emoji.name ?? 'emoji'}:`, marksOf(r, null));
         continue;
       }
       if (m.type === 'date' && m.date && /^\d{4}-\d{2}-\d{2}/.test(m.date.start)) {
@@ -376,10 +389,17 @@ export async function blocks(
         if (/^https?:\/\//.test(url)) out.push({ type: 'embed', attrs: { url } });
         break;
       }
-      case 'synced_block':
-        // The original's content in place (one shared block comes with N2).
-        out.push(...(await kids()));
+      case 'synced_block': {
+        // One shared block for the original and its copies (a copy's children are the
+        // original's); without somewhere to keep it, the content in place.
+        const from = (value as { synced_from?: { block_id?: string } | null }).synced_from;
+        const original = notionId(from?.block_id ?? block.id);
+        const inner = await kids();
+        const syncedId = ctx.synced?.(original, inner) ?? null;
+        if (syncedId) out.push({ type: 'syncedBlock', attrs: { syncedId } });
+        else out.push(...inner);
         break;
+      }
       case 'template': {
         // Notion's old template button: its label, and what it would add, in a toggle.
         const inner = await kids();

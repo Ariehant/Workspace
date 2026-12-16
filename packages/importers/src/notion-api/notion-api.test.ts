@@ -1,4 +1,10 @@
-import { listPages } from '@workspace/core';
+import {
+  commentsDocId,
+  getUsersMap,
+  listCustomEmoji,
+  listPages,
+  readThreads,
+} from '@workspace/core';
 import { readDatabase } from '@workspace/database';
 import { contentJson, type JSONContent } from '@workspace/editor';
 import { describe, expect, it } from 'vitest';
@@ -18,11 +24,11 @@ const json = (data: unknown, status = 200, headers: Record<string, string> = {})
   });
 
 /** The fixture's Notion, through a fake fetch. */
-function fakeNotion(options: { usersForbidden?: boolean } = {}) {
+function fakeNotion(options: { usersForbidden?: boolean; viewsForbidden?: boolean } = {}) {
   const base = 'https://notion.test';
   const fetchFn = (async (input: string | URL | Request) => {
     const url = new URL(String(input));
-    const answer = fakeNotionAnswer(url.pathname, { base, ...options });
+    const answer = fakeNotionAnswer(url.pathname + url.search, { base, ...options });
     return answer.bytes
       ? new Response(answer.bytes as Uint8Array<ArrayBuffer>, { status: answer.status })
       : json(answer.json, answer.status, answer.headers);
@@ -182,7 +188,7 @@ describe('Notion API import', () => {
       title: 'Notion',
       onProgress: (done) => progress.push(done),
     });
-    expect(report).toMatchObject({ pages: 2, databases: 2, rows: 3 });
+    expect(report).toMatchObject({ pages: 2, databases: 2, rows: 3, views: 4, templates: 1 });
     expect(progress.at(-1)).toBe(5);
 
     // The tree: Dashboard (with its icon and cover) holds Courses and Notes.
@@ -196,7 +202,7 @@ describe('Notion API import', () => {
     expect(courses.parentId).toBe(dashboard.id);
     expect(courses.icon).toBe('🎓');
     expect(page('Exams').parentId).toBe(root.id);
-    expect(stored).toHaveLength(1);
+    expect(stored).toEqual(['party.png', 'desk.jpg', 'robotics.jpg']);
 
     // The Dashboard's content: columns, the button's note, a link and the linked gallery.
     const content = contentJson(docs.get(dashboard.id)!);
@@ -262,6 +268,102 @@ describe('Notion API import', () => {
 
     expect(report.warnings.join('\n')).toMatch(/button/i);
     expect(report.warnings.join('\n')).toMatch(/Weird/);
+
+    // Views: the table with its columns, widths and sort; the board by status group; a map
+    // (which we don't have) as a table.
+    const own = db.views.filter((v) => v.viewSet === courses.id);
+    expect(own.map((v) => [v.name, v.type])).toEqual([
+      ['All courses', 'table'],
+      ['By status', 'board'],
+      ['Map', 'table'],
+    ]);
+    expect(own[0]!.properties.slice(0, 4)).toEqual([
+      { id: prop('Name').id, visible: true, width: 280 },
+      { id: prop('Status').id, visible: true, width: 140 },
+      { id: prop('Year').id, visible: true },
+      { id: prop('Credits').id, visible: false },
+    ]);
+    // The properties Notion's view didn't name stay hidden there.
+    expect(own[0]!.properties.slice(4).every((p) => !p.visible)).toBe(true);
+    expect(own[0]!.properties).toHaveLength(db.properties.length);
+    expect(own[0]!.sorts).toEqual([{ propertyId: prop('Credits').id, direction: 'desc' }]);
+    expect(own[0]!.wrap).toBe(true);
+    expect(own[1]!.groupBy).toMatchObject({ propertyId: prop('Status').id, statusBucket: 'group' });
+    expect(report.warnings.join('\n')).toMatch(/map view “Map”/);
+
+    // The Dashboard's gallery: Courses, only the ongoing ones, with page covers.
+    const gallery = db.views.find((v) => v.viewSet === linked?.attrs?.viewSet)!;
+    expect(gallery).toMatchObject({
+      name: 'Current Courses',
+      type: 'gallery',
+      cardPreview: { kind: 'cover' },
+      cardSize: 'large',
+      fitImage: false,
+    });
+    expect(gallery.filter?.filters).toEqual([
+      expect.objectContaining({ propertyId: prop('Status').id, operator: 'is', value: ['s2'] }),
+    ]);
+    expect(robotics.cover).toMatchObject({ kind: 'file' });
+
+    // The template, the database's default.
+    const template = db.rows.find((r) => r.isTemplate)!;
+    expect(template).toMatchObject({ title: 'New course' });
+    expect(template.values[prop('Status').id]).toBe('s1');
+    expect(db.meta.defaultTemplateId).toBe(template.id);
+    expect(types(contentJson(docs.get(template.id)!))).toContain('heading');
+    expect(db.rows.filter((r) => !r.isTemplate)).toHaveLength(2);
+
+    // The synced block: one shared doc, on Notes and in Robotics.
+    const syncedOn = (id: string) =>
+      contentJson(docs.get(id)!).find((n) => n.type === 'syncedBlock')?.attrs?.syncedId;
+    const shared = syncedOn(page('Notes').id);
+    expect(shared).toBeTruthy();
+    expect(syncedOn(robotics.id)).toBe(shared);
+    expect(JSON.stringify(contentJson(docs.get(shared)!))).toContain('Exam week: no new tasks');
+  });
+
+  it('brings comments and custom emoji', async () => {
+    const { client } = fakeNotion();
+    const { t, workspace, docs, page } = target();
+    const report = await importNotionApi(client, t, { title: 'Notion' });
+    expect(report).toMatchObject({ comments: 2, emoji: 1 });
+
+    // The workspace has the emoji, and Notes shows it.
+    expect(listCustomEmoji(workspace).map((e) => e.name)).toEqual(['party']);
+    expect(JSON.stringify(contentJson(docs.get(page('Notes').id)!))).toContain('"customEmoji"');
+
+    // The Dashboard's discussion: one thread, two comments, Alice mentioned.
+    const dashboard = readThreads(docs.get(commentsDocId(page('Dashboard').id))!);
+    expect(dashboard).toHaveLength(1);
+    expect(dashboard[0]!.anchor).toEqual({ kind: 'page' });
+    expect(dashboard[0]!.comments.map((c) => c.body)).toEqual([
+      'Move Quick Adds to the right?',
+      `Yes, <@${dashboard[0]!.comments[0]!.author}>`,
+    ]);
+    // Someone the integration can't see still has a name.
+    const users = getUsersMap(workspace);
+    expect(users.get(dashboard[0]!.comments[1]!.author)?.get('name')).toBe('Someone in Notion');
+
+    // On a row: about its Status.
+    const db = readDatabase(docs.get(page('Courses').id)!);
+    const robotics = db.rows.find((r) => r.title === 'Robotics')!;
+    const status = db.properties.find((p) => p.name === 'Status')!;
+    expect(readThreads(docs.get(commentsDocId(robotics.id))!)[0]!.anchor).toEqual({
+      kind: 'property',
+      propertyId: status.id,
+    });
+  });
+
+  it('carries on with a table when Notion keeps views to itself', async () => {
+    const { client } = fakeNotion({ viewsForbidden: true });
+    const { t, docs, page } = target();
+    const report = await importNotionApi(client, t, { title: 'Notion' });
+    expect(report.views).toBe(0);
+    expect(report.warnings.join('\n')).toMatch(/didn't share its database views/);
+    const db = readDatabase(docs.get(page('Courses').id)!);
+    expect(db.views.filter((v) => v.viewSet === page('Courses').id).map((v) => v.type)).toEqual([
+      'table',
+    ]);
   });
 
   it('carries on without people when the integration may not read them', async () => {

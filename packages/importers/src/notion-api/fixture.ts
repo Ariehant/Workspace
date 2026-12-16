@@ -31,6 +31,9 @@ export const ROBOTICS = nid(100);
 export const VISION = nid(101);
 export const MIDTERM = nid(200);
 export const ALICE = nid(900);
+export const TEMPLATE = nid(300);
+const SYNCED = nid(2002);
+const EMOJI = nid(700);
 
 export const block = (
   id: string,
@@ -178,28 +181,40 @@ const databases: Record<string, unknown> = {
   },
 };
 
-const row = (id: string, source: string, name: string, properties: Record<string, unknown>) => ({
+const row = (
+  id: string,
+  source: string,
+  name: string,
+  properties: Record<string, unknown>,
+  cover: unknown = null,
+) => ({
   object: 'page',
   id,
   parent: { type: 'data_source_id', data_source_id: source },
   created_time: '2026-01-05T10:00:00.000Z',
   created_by: { id: ALICE },
   icon: null,
-  cover: null,
+  cover,
   properties: { Name: title(name), ...properties },
 });
 
 const rows: Record<string, unknown[]> = {
   [COURSES]: [
-    row(ROBOTICS, COURSES, 'Robotics', {
-      Year: { id: 'yr', type: 'select', select: { id: 'y1', name: '1st', color: 'blue' } },
-      Status: { id: 'st', type: 'status', status: { id: 's2', name: 'Ongoing' } },
-      Credits: { id: 'cr', type: 'number', number: 4 },
-      Double: { id: 'db', type: 'formula', formula: { type: 'number', number: 8 } },
-      Weird: { id: 'wd', type: 'formula', formula: { type: 'string', string: 'kept' } },
-      Teacher: { id: 'te', type: 'people', people: [{ object: 'user', id: ALICE }] },
-      Exams: { id: 'ex', type: 'relation', relation: [{ id: MIDTERM }] },
-    }),
+    row(
+      ROBOTICS,
+      COURSES,
+      'Robotics',
+      {
+        Year: { id: 'yr', type: 'select', select: { id: 'y1', name: '1st', color: 'blue' } },
+        Status: { id: 'st', type: 'status', status: { id: 's2', name: 'Ongoing' } },
+        Credits: { id: 'cr', type: 'number', number: 4 },
+        Double: { id: 'db', type: 'formula', formula: { type: 'number', number: 8 } },
+        Weird: { id: 'wd', type: 'formula', formula: { type: 'string', string: 'kept' } },
+        Teacher: { id: 'te', type: 'people', people: [{ object: 'user', id: ALICE }] },
+        Exams: { id: 'ex', type: 'relation', relation: [{ id: MIDTERM }] },
+      },
+      { type: 'file', file: { url: `${FILES}/robotics.jpg` } },
+    ),
     row(VISION, COURSES, 'Vision', {
       Year: { id: 'yr', type: 'select', select: { id: 'y2', name: '2nd', color: 'green' } },
       Status: { id: 'st', type: 'status', status: { id: 's3', name: 'Completed' } },
@@ -234,10 +249,31 @@ const childrenOf: Record<string, unknown[]> = {
   [DASHBOARD]: dashboardBlocks,
   [NOTES]: [
     block(nid(2001), 'paragraph', {
-      rich_text: [text('Read chapter 3', { annotations: { bold: true } })],
+      rich_text: [
+        text('Read chapter 3', { annotations: { bold: true } }),
+        {
+          type: 'mention',
+          plain_text: ':party:',
+          mention: {
+            type: 'custom_emoji',
+            custom_emoji: { id: EMOJI, name: 'party', url: `${FILES}/party.png` },
+          },
+          annotations: {},
+        },
+      ],
     }),
+    block(SYNCED, 'synced_block', { synced_from: null }, [
+      block(nid(2003), 'paragraph', { rich_text: [text('Exam week: no new tasks')] }),
+    ]),
   ],
-  [ROBOTICS]: [block(nid(3001), 'to_do', { rich_text: [text('Lab report')], checked: true })],
+  [ROBOTICS]: [
+    block(nid(3001), 'to_do', { rich_text: [text('Lab report')], checked: true }),
+    // A copy of the synced block on Notes: Notion gives the original's children.
+    block(nid(3002), 'synced_block', { synced_from: { type: 'block_id', block_id: SYNCED } }, [
+      block(nid(3003), 'paragraph', { rich_text: [text('Exam week: no new tasks')] }),
+    ]),
+  ],
+  [TEMPLATE]: [block(nid(3101), 'heading_2', { rich_text: [text('Syllabus')] })],
 };
 // Nested children, flattened for lookup.
 const walk = (list: unknown[]) => {
@@ -248,7 +284,112 @@ const walk = (list: unknown[]) => {
     }
   }
 };
-walk(dashboardBlocks);
+walk(Object.values(childrenOf).flat());
+
+const view = (id: string, name: string, type: string, extra: Record<string, unknown>) => ({
+  object: 'view',
+  id,
+  parent: { type: 'database_id', database_id: COURSES_DB },
+  name,
+  type,
+  data_source_id: COURSES,
+  filter: null,
+  sorts: null,
+  ...extra,
+});
+/** Notion's views of each database (and of the Dashboard's linked block), by its id. */
+const views: Record<string, ReturnType<typeof view>[]> = {
+  [COURSES_DB]: [
+    view(nid(500), 'All courses', 'table', {
+      sorts: [{ property: 'cr', direction: 'descending' }],
+      configuration: {
+        type: 'table',
+        properties: [
+          { property_id: 'title', visible: true, width: 280 },
+          { property_id: 'st', visible: true, width: 140 },
+          { property_id: 'yr', visible: true },
+          { property_id: 'cr', visible: false },
+        ],
+        wrap_cells: true,
+      },
+    }),
+    view(nid(501), 'By status', 'board', {
+      configuration: {
+        type: 'board',
+        group_by: {
+          type: 'status',
+          property_id: 'st',
+          group_by: 'group',
+          sort: { type: 'manual' },
+        },
+      },
+    }),
+    view(nid(502), 'Map', 'map', { configuration: { type: 'map' } }),
+  ],
+  [LINKED]: [
+    view(nid(510), 'Current Courses', 'gallery', {
+      parent: { type: 'database_id', database_id: LINKED },
+      filter: { and: [{ property: 'st', status: { equals: 'Ongoing' } }] },
+      configuration: {
+        type: 'gallery',
+        cover: { type: 'page_cover' },
+        cover_size: 'large',
+        cover_aspect: 'cover',
+        properties: [
+          { property_id: 'title', visible: true },
+          { property_id: 'yr', visible: true },
+        ],
+      },
+    }),
+  ],
+};
+const comment = (
+  id: number,
+  discussion: number,
+  by: string,
+  rich_text: unknown[],
+  extra: Record<string, unknown> = {},
+) => ({
+  object: 'comment',
+  id: nid(id),
+  discussion_id: nid(discussion),
+  created_time: `2026-02-${10 + (id % 9)}T09:00:00.000Z`,
+  created_by: { object: 'user', id: by },
+  rich_text,
+  ...extra,
+});
+/** Comments by the page (or row) they're on. */
+const comments: Record<string, unknown[]> = {
+  [DASHBOARD]: [
+    comment(801, 800, ALICE, [text('Move Quick Adds to the right?')]),
+    comment(802, 800, nid(901), [
+      text('Yes, '),
+      {
+        type: 'mention',
+        plain_text: '@Alice',
+        mention: { type: 'user', user: { object: 'user', id: ALICE } },
+        annotations: {},
+      },
+    ]),
+  ],
+  [ROBOTICS]: [comment(811, 810, ALICE, [text('Still ongoing?')], { property_id: 'st' })],
+};
+const templates: Record<string, unknown[]> = {
+  [COURSES]: [{ id: TEMPLATE, name: 'New course', is_default: true }],
+};
+const templatePages: Record<string, unknown> = {
+  [TEMPLATE]: {
+    object: 'page',
+    id: TEMPLATE,
+    parent: { type: 'data_source_id', data_source_id: COURSES },
+    is_template: true,
+    properties: {
+      Name: title('New course'),
+      Status: { id: 'st', type: 'status', status: { id: 's1', name: 'Not started' } },
+      Credits: { id: 'cr', type: 'number', number: 3 },
+    },
+  },
+};
 
 export interface FakeAnswer {
   status: number;
@@ -269,18 +410,49 @@ const one = (data: unknown): FakeAnswer =>
 /** How the fake answers `path` (after `/v1/`, or `files/…`), with files at `base`. */
 export function fakeNotionAnswer(
   path: string,
-  options: { base: string; usersForbidden?: boolean },
+  options: { base: string; usersForbidden?: boolean; viewsForbidden?: boolean },
 ): FakeAnswer {
   const fill = (data: unknown) =>
     JSON.parse(JSON.stringify(data).replaceAll('{{base}}', options.base)) as unknown;
+  const query = new URLSearchParams(path.split('?')[1] ?? '');
   path = path.replace(/^\/+/, '').replace(/^v1\//, '').replace(/\?.*$/, '');
+  const forbidden: FakeAnswer = {
+    status: 403,
+    json: { code: 'restricted_resource', message: 'Insufficient permissions' },
+  };
+  if (path === 'views') {
+    if (options.viewsForbidden) return forbidden;
+    const of = views[notionId(query.get('database_id') ?? '')] ?? [];
+    return list(of.map((v) => ({ object: 'view', id: v.id })));
+  }
+  if (path === 'comments') return list(comments[notionId(query.get('block_id') ?? '')] ?? []);
+  if (path === 'custom_emojis')
+    return list(fill([{ id: EMOJI, name: 'party', url: `${FILES}/party.png` }]) as unknown[]);
+  let v = /^views\/([^/]+)$/.exec(path);
+  if (v)
+    return one(
+      Object.values(views)
+        .flat()
+        .find((x) => x.id === v![1]),
+    );
+  v = /^data_sources\/([^/]+)\/templates$/.exec(path);
+  if (v)
+    return {
+      status: 200,
+      json: {
+        object: 'list',
+        templates: templates[v[1]!] ?? [],
+        has_more: false,
+        next_cursor: null,
+      },
+    };
   if (path.startsWith('files/'))
     return { status: 200, bytes: new Uint8Array([255, 216, 255, 224]) };
   if (path === 'users/me')
     return one({ object: 'user', id: 'bot', type: 'bot', bot: { workspace_name: 'Study' } });
   if (path === 'users')
     return options.usersForbidden
-      ? { status: 403, json: { code: 'restricted_resource', message: 'Insufficient permissions' } }
+      ? forbidden
       : list([{ object: 'user', id: ALICE, type: 'person', name: 'Alice' }]);
   if (path === 'search')
     // Rows come in search too: they're found through their data source instead.
@@ -288,13 +460,16 @@ export function fakeNotionAnswer(
       fill([...Object.values(pages), ...Object.values(sources), ...rows[COURSES]!]) as unknown[],
     );
   let m = /^data_sources\/([^/]+)(\/query)?$/.exec(path);
-  if (m) return m[2] ? list(rows[m[1]!] ?? []) : one(sources[m[1]!]);
+  if (m) return m[2] ? list(fill(rows[m[1]!] ?? []) as unknown[]) : one(sources[m[1]!]);
   m = /^databases\/([^/]+)$/.exec(path);
   if (m) return one(databases[m[1]!]);
   m = /^blocks\/([^/]+)\/children$/.exec(path);
   if (m)
     return list((childrenOf[m[1]!] ?? []).map((b) => ({ ...(b as object), _children: undefined })));
   m = /^pages\/([^/]+)$/.exec(path);
-  if (m) return one(pages[m[1]!] && fill(pages[m[1]!]));
+  if (m) {
+    const page = pages[m[1]!] ?? templatePages[m[1]!];
+    return one(page && fill(page));
+  }
   return one(null);
 }

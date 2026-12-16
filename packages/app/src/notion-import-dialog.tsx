@@ -62,7 +62,7 @@ export function NotionImportDialog({
         >
           <p className="text-muted">
             Brings your Notion pages across as they are: databases with their properties, formulas,
-            relations and status groups, rows with their content, files, icons and covers.
+            views and templates, rows with their content, files, icons and covers, and comments.
           </p>
           <ol className="flex list-decimal flex-col gap-2 pl-5">
             <li>

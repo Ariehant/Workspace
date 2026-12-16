@@ -38,7 +38,7 @@ test.afterEach(async () => {
 
 const TOKEN = `ntn_${'a1'.repeat(24)}`;
 
-test('a Notion workspace comes across: the Dashboard, its databases, rows and people', async ({
+test('a Notion workspace comes across: the Dashboard, its databases, views, templates and people', async ({
   dataDir,
 }) => {
   const { app, window } = await launchApp(dataDir, { WORKSPACE_NOTION_API_BASE: base });
@@ -64,11 +64,15 @@ test('a Notion workspace comes across: the Dashboard, its databases, rows and pe
 
   const report = window.getByTestId('import-report');
   await expect(report.getByTestId('import-counts')).toHaveText(
-    '2 pages, 2 databases with 3 rows, and 1 file.',
+    '2 pages, 2 databases with 3 rows, and 3 files.',
     { timeout: 30_000 },
+  );
+  await expect(report.getByTestId('import-extras')).toHaveText(
+    'Also 4 views, 1 template, 2 comment threads and 1 custom emoji.',
   );
   await expect(report.getByTestId('import-warnings')).toContainText('“Dashboard” had buttons');
   await expect(report.getByTestId('import-warnings')).toContainText('“Weird” in “Courses”');
+  await expect(report.getByTestId('import-warnings')).toContainText('map view “Map”');
   await report.getByRole('button', { name: 'Done' }).click();
   // Only Notion's API was given the token, the way Notion asks for it.
   expect(
@@ -89,13 +93,50 @@ test('a Notion workspace comes across: the Dashboard, its databases, rows and pe
   await expect(page.getByRole('heading', { name: 'Quick Adds' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Navigation' })).toBeVisible();
   await expect(page).toContainText('A Notion button was here');
+  // "Current Courses": Notion's gallery, only the ongoing courses, with their covers.
   const linked = window.getByTestId('linked-database-block');
-  await expect(linked.getByTestId('row-title')).toHaveText(['Robotics', 'Vision']);
+  await expect(linked.getByRole('tab', { name: 'Current Courses' })).toBeVisible();
+  const gallery = linked.getByTestId('gallery-view');
+  await expect(gallery.getByTestId('card-title')).toHaveText(['Robotics']);
+  await expect(gallery.getByTestId('card-cover')).toHaveCount(1);
+  // Comments on the page, by their people (one who wasn't shared with the integration).
+  await window.getByTestId('comments-button').click();
+  const comments = window.getByTestId('comments-panel');
+  await expect(comments.getByTestId('comment-thread')).toHaveCount(1);
+  await expect(comments.getByTestId('comment-author')).toHaveText(['Alice', 'Someone in Notion']);
+  await expect(comments.getByTestId('comment-mention')).toHaveText('@Alice');
+  await window.getByTestId('comments-button').click();
+
+  // Notes: the custom emoji and the synced block, shared with Robotics.
+  await page.getByTestId('page-link').filter({ hasText: 'Notes' }).click();
+  await expect(window.getByLabel('Page title')).toHaveValue('Notes');
+  await expect(page.getByRole('img', { name: ':party:' })).toBeVisible();
+  await expect(page.getByTestId('synced-block')).toContainText('Exam week: no new tasks');
+  await window.getByRole('button', { name: 'Go back (Alt+←)' }).click();
+  await expect(window.getByLabel('Page title')).toHaveValue('Dashboard');
 
   // Courses: its properties, values, formula and rollup.
   await expect(page.getByTestId('page-link')).toHaveText(['🎓Courses', 'Notes']);
   await page.getByTestId('page-link').first().click();
+  // Notion's views: "All courses" first, sorted by credits, with only its columns.
+  await expect(window.getByRole('tab', { name: 'All courses' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  for (const name of ['By status', 'Map'])
+    await expect(window.getByRole('tab', { name })).toBeVisible();
   await expect(table(window)).toBeVisible();
+  await expect(titles(window)).toHaveText(['Robotics', 'Vision']);
+  await expect(table(window).getByTestId('column-header')).toHaveText(['Name', 'Status', 'Year']);
+  // Its default template, from Notion's.
+  await window.getByRole('button', { name: 'Choose a template' }).click();
+  const templates = window.getByTestId('templates-menu');
+  await expect(templates.getByTestId('template-item').first()).toContainText('New course');
+  await expect(templates.getByTestId('template-item').first()).toContainText('Default');
+  await window.keyboard.press('Escape');
+
+  // The map view came across as a table with every column.
+  await window.getByRole('tab', { name: 'Map' }).click();
   await expect(titles(window)).toHaveText(['Robotics', 'Vision']);
   for (const name of ['Year', 'Status', 'Credits', 'Double', 'Teacher', 'Exams', 'Exam count'])
     await expect(header(window, name)).toBeVisible();

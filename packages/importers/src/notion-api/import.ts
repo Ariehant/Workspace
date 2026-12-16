@@ -12,11 +12,19 @@
  * 4. The rows: values, then each row's own content.
  */
 import {
+  CUSTOM_EMOJI_NAME,
   FILE_ICON_PREFIX,
+  addComment,
+  addCustomEmoji,
+  commentsDocId,
+  createThread,
+  getCustomEmoji,
+  workspaceDataDoc,
   createPage,
   newId,
   setPageIcon,
   setPageOptions,
+  setSyncedSource,
   upsertUser,
   type PageCover,
   type PageId,
@@ -25,9 +33,16 @@ import {
   TITLE_PROPERTY_ID,
   addProperty,
   addRow,
+  addView,
+  deleteView,
+  getRowMap,
+  RowField,
+  setMeta,
+  updateView,
   deleteProperty,
   initDatabase,
   readDatabase,
+  readProperties,
   renameProperty,
   setPropertyConfig,
   setRowPageFields,
@@ -40,6 +55,7 @@ import type { ImportOptions, ImportReport, ImportTarget } from '../import';
 import { mimeOf } from '../paths';
 import { blocks, type BlockContext } from './blocks';
 import { NotionApiError, type NotionClient } from './client';
+import { convertView, dashboardWidgets, type NotionView, type ViewContext } from './views';
 import {
   cellValue,
   checkedFormula,
@@ -59,6 +75,7 @@ import {
   type NotionIcon,
   type NotionPage,
   type NotionParent,
+  type NotionRichText,
   type NotionUser,
 } from './types';
 
@@ -146,6 +163,10 @@ export async function importNotionApi(
   let databases = 0;
   let rows = 0;
   let files = 0;
+  let templates = 0;
+  let viewCount = 0;
+  let comments = 0;
+  let emoji = 0;
   const ws = target.workspace;
 
   // --- 1. Find everything ----------------------------------------------------------
@@ -320,8 +341,48 @@ export async function importNotionApi(
     return out;
   };
 
-  /** A linked view on a page: a database block whose data comes from another database. */
-  const linkedViews = new Map<string, string>();
+  /**
+   * Linked views on pages: database blocks whose rows are another database's. Each gets its
+   * own set of views (`viewSet`), filled from Notion's views of that block.
+   */
+  const linkedViews = new Map<string, { source: string; viewSet: string }>();
+  /** Notion's views of a database (or a linked block), read once; null: views can't be read. */
+  const viewLists = new Map<string, NotionView[] | null>();
+  let viewsUnreadable = false;
+  const viewsOf = async (query: Record<string, string>): Promise<NotionView[] | null> => {
+    const key = JSON.stringify(query);
+    if (viewLists.has(key)) return viewLists.get(key)!;
+    let list: NotionView[] | null = null;
+    if (!viewsUnreadable) {
+      try {
+        const refs = await client.all<{ id: string }>('GET', 'views', query);
+        list = [];
+        for (const ref of refs) list.push(await client.get<NotionView>(`views/${ref.id}`));
+      } catch (error) {
+        if (!(error instanceof NotionApiError) || (error.status ?? 500) >= 500) throw error;
+        viewsUnreadable = true;
+        warn("Notion didn't share its database views, so each database came across with a table");
+      }
+    }
+    viewLists.set(key, list);
+    return list;
+  };
+  /** Which shared data source a database block on a page shows (a linked view), if any. */
+  const findLinked = async (children: { type: string; id: string }[]) => {
+    for (const child of children) {
+      if (child.type !== 'child_database' || sourcesOfDatabase.has(child.id)) continue;
+      if (linkedViews.has(child.id)) continue;
+      const db = await databaseOf(child.id);
+      let source = db?.data_sources?.map((s) => notionId(s.id)).find((s) => sources.has(s));
+      if (!source) {
+        const views = await viewsOf({ database_id: child.id });
+        source = views
+          ?.map((v) => (v.data_source_id ? notionId(v.data_source_id) : ''))
+          .find((s) => sources.has(s));
+      }
+      if (source) linkedViews.set(child.id, { source, viewSet: newId() });
+    }
+  };
   const databaseNode = (blockId: string): JSONContent | null => {
     const items = sourcesOfDatabase.get(blockId);
     if (items?.[0]) {
@@ -330,10 +391,10 @@ export async function importNotionApi(
         ? { type: 'database', attrs: { pageId: items[0].id } }
         : { type: 'pageLink', attrs: { pageId: items[0].id } };
     }
-    const source = linkedViews.get(blockId);
-    const item = source ? sources.get(source) : undefined;
-    if (!item) return null;
-    return { type: 'linkedDatabase', attrs: { databaseId: item.id, viewSet: newId() } };
+    const linked = linkedViews.get(blockId);
+    const item = linked ? sources.get(linked.source) : undefined;
+    if (!item || !linked) return null;
+    return { type: 'linkedDatabase', attrs: { databaseId: item.id, viewSet: linked.viewSet } };
   };
 
   const write = (id: string, content: JSONContent[]) => {
@@ -343,14 +404,118 @@ export async function importNotionApi(
     }
   };
 
-  const contextFor = (where: string): BlockContext => ({
+  /** Synced blocks: the original's id → our shared doc (written the first time it's seen). */
+  const syncedDocs = new Map<string, string>();
+  const contextFor = (where: string, pageId: string): BlockContext => ({
     idOf,
     userOf,
     file: contentFile,
     database: databaseNode,
+    customEmoji: (id) => emojiOf.get(notionId(id)) ?? null,
+    synced: (original, content) => {
+      let id = syncedDocs.get(original);
+      if (!id) {
+        id = newId();
+        syncedDocs.set(original, id);
+        const doc = target.doc(id);
+        setSyncedSource(doc, pageId);
+        write(id, content);
+      }
+      return id;
+    },
     warn,
     where,
   });
+
+  /** Notion's custom emoji, as the workspace's own (`:name:`); a name already taken is reused. */
+  const emojiOf = new Map<string, { name: string; fileId: string }>();
+  try {
+    const list = await client.all<{ id: string; name: string; url: string }>(
+      'GET',
+      'custom_emojis',
+    );
+    const data = workspaceDataDoc(ws);
+    for (const e of list) {
+      const name = e.name
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, '_')
+        .slice(0, 32);
+      if (!CUSTOM_EMOJI_NAME.test(name)) continue;
+      const existing = getCustomEmoji(data, name);
+      if (existing) {
+        emojiOf.set(notionId(e.id), { name, fileId: existing.fileId });
+        continue;
+      }
+      const fileId = await storeFile(e.url, `${name}.png`);
+      if (!fileId) continue;
+      addCustomEmoji(data, { name, fileId, by: null });
+      emojiOf.set(notionId(e.id), { name, fileId });
+      emoji++;
+    }
+  } catch (error) {
+    if (!(error instanceof NotionApiError) || (error.status ?? 500) >= 500) throw error;
+    // No custom emoji (or not shared): they stay as their :names:.
+  }
+
+  /** Comments: each discussion a thread on the page (or on a row's property), as written. */
+  let commentsUnreadable = false;
+  let someone: string | null = null;
+  const commentsOn = async (
+    notionPageId: string,
+    pageId: string,
+    propertyOf?: (id: string) => string | null,
+  ) => {
+    if (commentsUnreadable) return;
+    let list: {
+      discussion_id: string;
+      created_time?: string;
+      created_by?: { id: string };
+      rich_text?: NotionRichText[];
+      property_id?: string;
+      display_name?: { resolved_name?: string | null };
+    }[];
+    try {
+      list = await client.all('GET', 'comments', { block_id: notionPageId });
+    } catch (error) {
+      if (!(error instanceof NotionApiError) || (error.status ?? 500) >= 500) throw error;
+      commentsUnreadable = true;
+      warn("Comments weren't imported: give the integration “Read comments” to bring them across");
+      return;
+    }
+    if (!list.length) return;
+    const doc = target.doc(commentsDocId(pageId));
+    const threads = new Map<string, string>();
+    for (const c of list) {
+      let author = c.created_by ? userOf(c.created_by.id) : null;
+      if (!author) {
+        if (!someone && ws instanceof Y.Doc) {
+          someone = newId();
+          upsertUser(ws, { id: someone, name: 'Someone in Notion' });
+        }
+        author = someone ?? 'notion';
+      }
+      const body = commentText(c.rich_text ?? []);
+      const now = timeOf(c.created_time) ?? Date.now();
+      const thread = threads.get(c.discussion_id);
+      if (thread) addComment(doc, thread, author, body, now);
+      else {
+        const property = c.property_id && propertyOf ? propertyOf(c.property_id) : null;
+        const anchor = property
+          ? ({ kind: 'property', propertyId: property } as const)
+          : ({ kind: 'page' } as const);
+        threads.set(c.discussion_id, createThread(doc, { anchor, author, body, now }));
+        comments++;
+      }
+    }
+  };
+  /** A comment's text: mentions of people as ours (`<@id>`), the rest as written. */
+  const commentText = (rich: NotionRichText[]) =>
+    rich
+      .map((r) => {
+        const user = r.type === 'mention' && r.mention?.user ? userOf(r.mention.user.id) : null;
+        return user ? `<@${user}>` : (r.plain_text ?? r.text?.content ?? '');
+      })
+      .join('');
 
   // --- 2. The page tree ----------------------------------------------------------------
 
@@ -419,7 +584,7 @@ export async function importNotionApi(
       id,
       parentId,
       title,
-      ...(page.created_time ? { now: Date.parse(page.created_time) } : {}),
+      ...(timeOf(page.created_time) ? { now: timeOf(page.created_time) } : {}),
     });
     pages++;
     if (parentId === rootId) top.push(id);
@@ -429,14 +594,9 @@ export async function importNotionApi(
     if (cover) setPageOptions(ws, id, { cover });
     const tree = await treeOf(page.id);
     const children = childrenIn(tree);
-    // Linked views: database blocks that aren't a shared database of their own.
-    for (const child of children) {
-      if (child.type !== 'child_database' || sourcesOfDatabase.has(child.id)) continue;
-      const db = await databaseOf(child.id);
-      const source = db?.data_sources?.map((s) => notionId(s.id)).find((s) => sources.has(s));
-      if (source) linkedViews.set(child.id, source);
-    }
-    write(id, await blocks(tree, contextFor(title)));
+    await findLinked(children);
+    write(id, await blocks(tree, contextFor(title, id)));
+    await commentsOn(page.id, id);
     done++;
     progress();
     for (const child of children) {
@@ -602,42 +762,130 @@ export async function importNotionApi(
     }
   }
 
+  // --- 3b. Views ---------------------------------------------------------------------------
+
+  /** How a view finds our properties: by Notion's id or name, or a timestamp's type. */
+  const viewContext = (item: DataSourceItem, where: string): ViewContext => {
+    const properties = readDatabase(item.doc!).properties;
+    return {
+      property: (key) => {
+        const schema = Object.values(item.source.properties).find(
+          (s) => s.id === key || s.name === key || (key === 'title' && s.type === 'title'),
+        );
+        const mapped = schema ? item.props.get(schema.id) : undefined;
+        if (mapped) return properties.find((p) => p.id === mapped.id) ?? null;
+        const timestamp =
+          key === 'created_time'
+            ? 'createdTime'
+            : key === 'last_edited_time'
+              ? 'lastEditedTime'
+              : null;
+        return timestamp ? (properties.find((p) => p.type === timestamp) ?? null) : null;
+      },
+      userOf,
+      warn,
+      where,
+    };
+  };
+  /** Notion's views → ours, in `viewSet`; the ids they got, by Notion's. */
+  const addViews = (item: DataSourceItem, views: NotionView[], viewSet: string, where: string) => {
+    const doc = item.doc!;
+    const ctx = viewContext(item, where);
+    const ours = new Map<string, string>();
+    const dashboards: { view: NotionView; id: string }[] = [];
+    for (const view of views) {
+      if (view.data_source_id && notionId(view.data_source_id) !== notionId(item.source.id))
+        continue;
+      const converted = convertView(view, ctx);
+      const listed = converted.config.properties;
+      if (listed?.length) {
+        // Notion said which properties this view shows; any it didn't name stay hidden.
+        const named = new Set(listed.map((p) => p.id));
+        for (const p of readProperties(doc))
+          if (!named.has(p.id)) listed.push({ id: p.id, visible: false });
+      }
+      const id = addView(doc, { viewSet, ...converted });
+      ours.set(notionId(view.id), id);
+      if (converted.type === 'dashboard') dashboards.push({ view, id });
+    }
+    viewCount += ours.size;
+    for (const { view, id } of dashboards) {
+      const dashboard = dashboardWidgets(view, (v) => ours.get(notionId(v)) ?? null, ctx);
+      updateView(doc, id, { dashboard });
+    }
+    return ours.size;
+  };
+  for (const item of sources.values()) {
+    stopped();
+    const doc = item.doc!;
+    const before = readDatabase(doc).views.map((v) => v.id);
+    const shared = item.database && sourcesOfDatabase.get(notionId(item.database.id))?.length === 1;
+    const views = await viewsOf(
+      shared ? { database_id: item.database!.id } : { data_source_id: item.source.id },
+    );
+    // Ours replace the table every new database starts with.
+    if (views && addViews(item, views, item.id, item.title) > 0) {
+      for (const id of before) deleteView(doc, id);
+    }
+  }
+  for (const [blockId, linked] of linkedViews) {
+    const item = sources.get(linked.source);
+    const views = item ? await viewsOf({ database_id: blockId }) : null;
+    if (item && views) addViews(item, views, linked.viewSet, `a view of ${item.title}`);
+  }
+
   // --- 4. Rows ---------------------------------------------------------------------------
 
   const rowOf = (id: string) => ids.get(id) ?? null;
+  /** A page's property values (a row's, or a template's), as our row takes them. */
+  const valuesOf = async (item: DataSourceItem, page: NotionPage) => {
+    const doc = item.doc!;
+    const values: Record<string, unknown> = {};
+    const rich: Record<string, RichSpan[]> = {};
+    const properties = readDatabase(doc).properties;
+    for (const value of Object.values(page.properties ?? {})) {
+      const mapped = item.props.get(value.id);
+      if (!mapped || mapped.id === TITLE_PROPERTY_ID) continue;
+      if (mapped.mode === 'text') {
+        const text = textOf(value);
+        if (text) values[mapped.id] = text;
+        continue;
+      }
+      const property = properties.find((p) => p.id === mapped.id);
+      if (!property) continue;
+      const cell = await cellValue(property, value, { rowOf, userOf, file: storeFile });
+      if (!cell) continue;
+      if (cell.newOptions) {
+        const options = [...(property.config.options ?? []), ...cell.newOptions];
+        setPropertyConfig(doc, property.id, { ...property.config, options });
+        property.config = { ...property.config, options };
+      }
+      values[mapped.id] = cell.value;
+      if (cell.rich) rich[mapped.id] = cell.rich;
+    }
+    return { values, rich };
+  };
+  /** A page's icon, cover and content onto row `rowId`. */
+  const rowPage = async (item: DataSourceItem, page: NotionPage, rowId: string) => {
+    const icon = await iconOf(page.icon);
+    const cover = await coverOf(page.cover);
+    if (icon || cover)
+      setRowPageFields(
+        item.doc!,
+        rowId,
+        { ...(icon ? { icon } : {}), ...(cover ? { cover } : {}) },
+        null,
+      );
+    const tree = await treeOf(page.id);
+    await findLinked(childrenIn(tree));
+    write(rowId, await blocks(tree, contextFor(titleOf(page) || item.title, rowId)));
+  };
   for (const item of sources.values()) {
     const doc = item.doc!;
     for (const row of item.rows) {
       stopped();
       const rowId = ids.get(notionId(row.id))!;
-      const values: Record<string, unknown> = {};
-      const rich: Record<string, RichSpan[]> = {};
-      const properties = readDatabase(doc).properties;
-      for (const value of Object.values(row.properties ?? {})) {
-        const mapped = item.props.get(value.id);
-        if (!mapped || mapped.id === TITLE_PROPERTY_ID) continue;
-        if (mapped.mode === 'text') {
-          const text = textOf(value);
-          if (text) values[mapped.id] = text;
-          continue;
-        }
-        const property = properties.find((p) => p.id === mapped.id);
-        if (!property) continue;
-        const cell = await cellValue(property, value, { rowOf, userOf, file: storeFile });
-        if (!cell) continue;
-        if (cell.newOptions) {
-          setPropertyConfig(doc, property.id, {
-            ...property.config,
-            options: [...(property.config.options ?? []), ...cell.newOptions],
-          });
-          property.config = {
-            ...property.config,
-            options: [...(property.config.options ?? []), ...cell.newOptions],
-          };
-        }
-        values[mapped.id] = cell.value;
-        if (cell.rich) rich[mapped.id] = cell.rich;
-      }
+      const { values, rich } = await valuesOf(item, row);
       const createdBy = (row as unknown as { created_by?: { id: string } }).created_by?.id;
       addRow(doc, {
         actor: createdBy ? userOf(createdBy) : null,
@@ -645,28 +893,45 @@ export async function importNotionApi(
         title: titleOf(row),
         values,
         rich,
-        ...(row.created_time ? { now: Date.parse(row.created_time) } : {}),
+        ...(timeOf(row.created_time) ? { now: timeOf(row.created_time) } : {}),
       });
       rows++;
-      const icon = await iconOf(row.icon);
-      const cover = await coverOf(row.cover);
-      if (icon || cover)
-        setRowPageFields(
-          doc,
-          rowId,
-          { ...(icon ? { icon } : {}), ...(cover ? { cover } : {}) },
-          null,
-        );
-      const tree = await treeOf(row.id);
-      for (const child of childrenIn(tree)) {
-        if (child.type !== 'child_database' || sourcesOfDatabase.has(child.id)) continue;
-        const db = await databaseOf(child.id);
-        const source = db?.data_sources?.map((s) => notionId(s.id)).find((s) => sources.has(s));
-        if (source) linkedViews.set(child.id, source);
-      }
-      write(rowId, await blocks(tree, contextFor(titleOf(row) || item.title)));
+      await rowPage(item, row, rowId);
+      await commentsOn(row.id, rowId, (id) => item.props.get(id)?.id ?? null);
       done++;
       progress();
+    }
+  }
+
+  // --- 5. Templates ------------------------------------------------------------------------
+
+  for (const item of sources.values()) {
+    stopped();
+    let list: { id: string; name?: string; is_default?: boolean }[];
+    try {
+      list = await client.all('GET', `data_sources/${item.source.id}/templates`, {}, 'templates');
+    } catch (error) {
+      if (!(error instanceof NotionApiError) || (error.status ?? 500) >= 500) throw error;
+      warn("Notion didn't share database templates, so they didn't come across");
+      break;
+    }
+    const doc = item.doc!;
+    for (const t of list) {
+      let page: NotionPage;
+      try {
+        page = await client.get<NotionPage>(`pages/${t.id}`);
+      } catch (error) {
+        if (!(error instanceof NotionApiError) || (error.status ?? 500) >= 500) throw error;
+        warn(`The template “${t.name ?? 'Untitled'}” in “${item.title}” couldn't be read`);
+        continue;
+      }
+      const id = newId();
+      const { values, rich } = await valuesOf(item, page);
+      addRow(doc, { actor: null, id, title: titleOf(page) || t.name || '', values, rich });
+      getRowMap(doc, id).set(RowField.template, true);
+      if (t.is_default) setMeta(doc, { defaultTemplateId: id });
+      templates++;
+      await rowPage(item, page, id);
     }
   }
 
@@ -675,5 +940,22 @@ export async function importNotionApi(
     rootId,
     top.map((pageId) => ({ type: 'pageLink', attrs: { pageId } })),
   );
-  return { rootId, pages, databases, rows, files, warnings: [...warnings] };
+  return {
+    rootId,
+    pages,
+    databases,
+    rows,
+    files,
+    views: viewCount,
+    templates,
+    comments,
+    emoji,
+    warnings: [...warnings],
+  };
+}
+
+/** A Notion timestamp as milliseconds, or undefined when it's missing or can't be read. */
+function timeOf(iso: string | null | undefined): number | undefined {
+  const t = iso ? Date.parse(iso) : NaN;
+  return Number.isFinite(t) ? t : undefined;
 }
