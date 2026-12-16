@@ -354,6 +354,18 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - name: Build the server image
         run: docker build -f apps/server/Dockerfile -t workspace-server:latest .
+      # A runner can have something listening on 80 or 443 already ("address already in
+      # use" when Caddy starts): say what it is and free the port.
+      - name: Free ports 80 and 443 for Caddy
+        run: |
+          for port in 80 443; do
+            if sudo ss -ltnpH "sport = :$port" | grep -q .; then
+              echo "Port $port is taken:"
+              sudo ss -ltnpH "sport = :$port"
+              sudo fuser -k -n tcp "$port" || true
+              sleep 1
+            fi
+          done
       - name: Start the stack (attachments in S3 via SeaweedFS)
         working-directory: infra
         run: |
