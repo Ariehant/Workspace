@@ -110,6 +110,7 @@ import { useTeam } from './team';
 import { InboxButton, useInbox } from './inbox';
 import { requestThread } from './comments';
 import { createWelcomePage } from './welcome';
+import { WelcomeTour, type WelcomeNext } from './welcome-tour';
 import { TabBar } from './tab-bar';
 import { useNewTabIntent, useTabScroll } from './tabs';
 import { TemplatesGallery } from './templates/gallery';
@@ -135,6 +136,7 @@ const SETTING = {
   sidebarFilter: 'ui.sidebarFilter',
   recent: 'ui.recent',
   onboarded: 'app.onboarded',
+  welcomed: 'app.welcomed',
   region: REGION_SETTING,
 } as const;
 
@@ -149,6 +151,8 @@ interface Settings {
   sidebarFilter: string;
   recent: PageId[];
   onboarded: boolean;
+  /** The first-run welcome was shown (or isn't needed: this computer had a workspace). */
+  welcomed: boolean;
   region: RegionSettings;
 }
 
@@ -165,6 +169,7 @@ async function loadSettings(platform: Platform): Promise<Settings> {
     sidebarFilter,
     recent,
     onboarded,
+    welcomed,
     region,
   ] = await Promise.all([
     get<ThemePreference>(SETTING.theme),
@@ -177,6 +182,7 @@ async function loadSettings(platform: Platform): Promise<Settings> {
     get<string>(SETTING.sidebarFilter),
     get<PageId[]>(SETTING.recent),
     get<boolean>(SETTING.onboarded),
+    get<boolean>(SETTING.welcomed),
     get<RegionSettings>(SETTING.region),
   ]);
   // Formats are global: set before anything renders a date.
@@ -192,6 +198,8 @@ async function loadSettings(platform: Platform): Promise<Settings> {
     sidebarFilter: sidebarFilter ?? 'all',
     recent: recent ?? [],
     onboarded: onboarded ?? false,
+    // Someone who used the app before the welcome existed has been onboarded.
+    welcomed: welcomed ?? onboarded ?? false,
     region: region ?? {},
   };
 }
@@ -685,6 +693,25 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
       platform.setSetting(SETTING.theme, next);
     },
     [platform],
+  );
+
+  // The first-run welcome: on the desktop (the app on this computer, `platform.sync`), in the
+  // main window, once.
+  const [welcoming, setWelcoming] = useState(
+    () => !initial.welcomed && !!platform.sync && !ownWindow,
+  );
+  const finishWelcome = useCallback(
+    (next: WelcomeNext) => {
+      setWelcoming(false);
+      platform.setSetting(SETTING.welcomed, true);
+      if (next === 'sync') setSettings('sync');
+      else if (next === 'import') {
+        void platform
+          .startImport(workspace.primary?.info.id)
+          .catch((error: unknown) => console.error('Import failed', error));
+      }
+    },
+    [platform, workspace],
   );
 
   // What those shortcuts need from this render (read when the key is pressed).
@@ -1249,6 +1276,15 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
           <ExportDialog pageId={exporting} onClose={() => setExporting(undefined)} />
         )}
         {templates && <TemplatesGallery onUse={navigate} onClose={() => setTemplates(false)} />}
+        {welcoming && (
+          <WelcomeTour
+            theme={theme}
+            onTheme={changeTheme}
+            canSync={!!platform.sync}
+            canImport={can(platform, 'import')}
+            onDone={finishWelcome}
+          />
+        )}
         {finding && (
           <QuickFind
             workspace={workspace}

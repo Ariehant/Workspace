@@ -5,7 +5,7 @@ test('first launch shows the getting started page', async ({ launch }) => {
   await expect(sidebarTitles(window)).toHaveText(['Getting started']);
   await expect(window.getByLabel('Page title')).toHaveValue('Getting started');
   await expect(editor(window)).toContainText('Welcome! This is your workspace.');
-  await expect(editor(window).locator('h2')).toHaveText(['The basics', 'Coming next']);
+  await expect(editor(window).locator('h2')).toHaveText(['The basics', 'Try next']);
 });
 
 test('pages and their content survive a restart', async ({ launch }, testInfo) => {

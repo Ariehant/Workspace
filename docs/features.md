@@ -141,6 +141,9 @@ Database" on an empty page).
 
 ## Workspace and navigation
 
+- **The first start** (desktop): a short animated welcome asks for the look, whether to sync with
+  a server, and whether to import, then opens a Getting started page; Skip or `Esc` leaves it.
+
 - **Home** (sidebar → Home): the pages you visited last, the reminders coming up (`@remind` in
   pages and on dates; in the desktop app) and the pages edited last.
 - **Meetings** (sidebar → Meetings): upcoming events for the next 14 days, from the date

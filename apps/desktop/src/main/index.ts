@@ -69,7 +69,18 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 const dbPath = join(dataDir, 'workspace.db');
+/** Set once the first-run welcome was shown (the renderer's `SETTING.welcomed`). */
+const WELCOMED = 'app.welcomed';
 const store = new SqliteStore(dbPath);
+// The tests start on a new workspace each time: they skip the first-run welcome, except the
+// one that tests it.
+if (
+  process.env.WORKSPACE_E2E &&
+  !process.env.WORKSPACE_E2E_WELCOME &&
+  store.getSetting(WELCOMED) === undefined
+) {
+  store.setSetting(WELCOMED, true);
+}
 // Before any window: if the lock is on, the app starts locked.
 const lock = new LockService(store);
 const reminders = new ReminderScheduler(store);
@@ -255,6 +266,8 @@ function restoreWorkspace(path: string): void {
     const fresh = new SqliteStore(dbPath);
     const freshFiles = new FileStore(dataDir, fresh);
     restoreBackup(entries, fresh, freshFiles.dir);
+    // Not a new install: no welcome after the restart.
+    fresh.setSetting(WELCOMED, true);
     const indexer = new DocManager(fresh);
     indexer.reindexAll();
     indexer.close();
@@ -296,6 +309,7 @@ function replaceWorkspace(settings: CarrySettings): void {
   for (const [key, value] of Object.entries(settings)) {
     if (value !== null && value !== undefined) fresh.setSetting(key, value);
   }
+  fresh.setSetting(WELCOMED, true);
   fresh.close();
   if (!process.env.WORKSPACE_E2E) app.relaunch();
   endIfStuck();
