@@ -6,7 +6,13 @@
 import { Button } from '@workspace/ui';
 import { Check, Copy, Loader2 } from 'lucide-react';
 import { useCallback, useEffect, useState, type KeyboardEvent } from 'react';
-import type { DesktopPlatform, DesktopSettingsChange, DesktopSettingsInfo } from './platform';
+import { LockSettings } from './app-lock';
+import type {
+  DesktopPlatform,
+  DesktopSettingsChange,
+  DesktopSettingsInfo,
+  LockPlatform,
+} from './platform';
 
 export const DEFAULT_CAPTURE_SHORTCUT = 'CommandOrControl+Alt+N';
 const DEFAULT_SUMMARY = '09:00';
@@ -77,7 +83,13 @@ const STATE_TEXT: Record<DesktopSettingsInfo['shortcutState'], string> = {
     'On Wayland, apps can’t always listen for keys in other apps. If the shortcut does nothing, add the command below as a custom shortcut in your system’s keyboard settings.',
 };
 
-export function DesktopSettingsPanel({ desktop }: { desktop: DesktopPlatform }) {
+export function DesktopSettingsPanel({
+  desktop,
+  lock,
+}: {
+  desktop: DesktopPlatform;
+  lock?: LockPlatform;
+}) {
   const [info, setInfo] = useState<DesktopSettingsInfo | null>(null);
   const [recording, setRecording] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -267,6 +279,7 @@ export function DesktopSettingsPanel({ desktop }: { desktop: DesktopPlatform }) 
           </Button>
         </div>
       </section>
+      {lock && <LockSettings lock={lock} />}
       {error && <p className="text-sm text-danger">{error}</p>}
     </div>
   );

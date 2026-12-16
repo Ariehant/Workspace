@@ -101,6 +101,12 @@ export const IPC = {
   desktopSet: 'desktop:set',
   /** Open the quick-capture window. */
   captureOpen: 'capture:open',
+  lockInfo: 'lock:info',
+  lockNow: 'lock:now',
+  lockUnlock: 'lock:unlock',
+  lockConfigure: 'lock:configure',
+  /** main -> renderer: locked or unlocked. */
+  lockChanged: 'lock:changed',
   agentsStatus: 'agents:status',
   agentsSet: 'agents:set',
   agentsChange: 'agents:change',
@@ -335,3 +341,38 @@ export type DesktopChange =
   | { kind: 'openAtLogin'; value: boolean }
   | { kind: 'morningSummary'; value: string | null }
   | { kind: 'captureShortcut'; value: string | null };
+
+/** When the app locks itself (Settings → This computer → Lock). */
+export type LockMode = 'off' | 'start' | 'idle';
+
+/** The lock, for the lock screen and Settings. */
+export interface LockInfo {
+  mode: LockMode;
+  /** With `idle`: after this many minutes away. */
+  idleMinutes: number;
+  locked: boolean;
+  /** How it unlocks: the computer's own sign-in, or Workspace's PIN only. */
+  method: 'hello' | 'polkit' | 'pin';
+  /** "Windows Hello", "Your Ubuntu password", "A PIN for Workspace". */
+  methodLabel: string;
+  /** While wrong PINs make it wait: when the next try is allowed. */
+  retryAt: number | null;
+}
+
+/** Unlock with the computer's sign-in, or with Workspace's PIN. */
+export type LockProof = { system: true } | { pin: string };
+
+export type LockResult =
+  | { ok: true; info: LockInfo }
+  | {
+      ok: false;
+      reason: 'wrong' | 'wait' | 'denied' | 'unavailable' | 'error' | 'invalid';
+      retryAt?: number;
+    };
+
+/** Settings' change: the mode, and a new PIN (needed to turn it on). */
+export interface LockConfigure {
+  mode: LockMode;
+  idleMinutes: number;
+  newPin?: string;
+}

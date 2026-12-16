@@ -354,6 +354,56 @@ shortcut may do nothing. Add it in **Settings → Keyboard → Keyboard Shortcut
 Shortcuts** instead: name it "Quick capture", use the command from Settings → This computer, and
 choose your keys.
 
+## Lock Workspace
+
+Lock Workspace so someone at your computer can't read it while you're away. Set it up in
+**Settings → This computer → Lock**:
+
+- **Off** (the default).
+- **When it starts, and when the computer locks or sleeps.**
+- **Also after 5, 15 or 30 minutes away** (no keyboard or mouse use).
+
+Turning it on asks for a PIN for Workspace, 4 to 12 digits.
+
+**Unlocking:**
+
+- **On Windows,** you unlock with **Windows Hello**: its PIN, a fingerprint or your face.
+- **On Ubuntu with the `.deb`,** you unlock with **your account password**, in the system's own
+  dialog. The `.deb` installs a polkit action that asks for your own password, not an
+  administrator's, every time.
+- **Workspace's PIN** works everywhere: with the AppImage, the Snap and the Flatpak, where the
+  computer's sign-in isn't available, and as a fallback when Windows Hello or the password
+  dialog isn't there.
+- After 5 wrong PINs, each further try waits 30 seconds, then twice as long each time. This
+  carries over a restart.
+
+**Lock now** in Settings, **Lock Workspace** in the tray, and File → Lock Workspace lock it at
+once.
+
+**While it's locked:**
+
+- Every window shows only the lock screen. The page isn't hidden behind it: it isn't in the
+  window at all. Window titles say "Workspace".
+- The tray shows only "Workspace is locked", **Unlock…** and **Quit**.
+- Notifications say "Workspace: a reminder" without the page's title. The summary of the day
+  gives counts only.
+- Quick capture asks you to unlock first.
+- Sync, reminders and automations go on.
+
+Changing the lock (the setting, the PIN, or turning it off) asks you to confirm it's you, with
+the computer's sign-in or the PIN.
+
+**What it doesn't do:**
+
+- It hides the app from someone at your unlocked computer. It doesn't encrypt your workspace
+  on disk: your system's disk encryption (BitLocker, LUKS) does that. Someone signed in as you
+  can still read the files.
+- AI apps you set up on this computer keep their access through the local hub while
+  Workspace is locked.
+- On Linux, Workspace can't tell when the screen locks; it locks when the computer sleeps.
+  How long you've been away comes from the system; on some Wayland desktops it isn't
+  available, so lock when you leave, or turn on your system's own screen lock.
+
 ## Keyboard shortcuts
 
 **Keyboard shortcuts** in the workspace menu (or `Ctrl+?`) lists these in the app.

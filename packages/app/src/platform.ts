@@ -161,6 +161,8 @@ export interface Platform {
   localAgents?: LocalAgentsPlatform;
   /** The desktop app on this computer: the tray, start at login, quick capture. */
   desktop?: DesktopPlatform;
+  /** The desktop's app lock (the computer's sign-in, or a PIN). */
+  lock?: LockPlatform;
   /** What this host can do; a missing feature means yes (the desktop has them all). */
   features?: Partial<Record<Feature, boolean>>;
   /** The signed-in account (the web app), shown in the workspace menu. */
@@ -573,6 +575,41 @@ export interface DesktopPlatform {
   get(): Promise<DesktopSettingsInfo>;
   set(change: DesktopSettingsChange): Promise<DesktopSettingsInfo>;
   openCapture(): void;
+}
+
+export type LockMode = 'off' | 'start' | 'idle';
+
+export interface LockInfo {
+  mode: LockMode;
+  idleMinutes: number;
+  locked: boolean;
+  method: 'hello' | 'polkit' | 'pin';
+  /** "Windows Hello", "Your Ubuntu password", "A PIN for Workspace". */
+  methodLabel: string;
+  /** While wrong PINs make it wait: when the next try is allowed. */
+  retryAt: number | null;
+}
+
+export type LockProof = { system: true } | { pin: string };
+
+export type LockResult =
+  | { ok: true; info: LockInfo }
+  | {
+      ok: false;
+      reason: 'wrong' | 'wait' | 'denied' | 'unavailable' | 'error' | 'invalid';
+      retryAt?: number;
+    };
+
+export interface LockPlatform {
+  info(): Promise<LockInfo>;
+  onChange(listener: (locked: boolean) => void): () => void;
+  unlock(proof: LockProof): Promise<LockResult>;
+  lockNow(): void;
+  /** Turning it on needs `newPin`; once on, any change needs `proof`. */
+  configure(
+    change: { mode: LockMode; idleMinutes: number; newPin?: string },
+    proof: LockProof | null,
+  ): Promise<LockResult>;
 }
 
 export interface LocalAgentsPlatform {
