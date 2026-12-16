@@ -8,7 +8,7 @@
 computer, syncs through your own server, and speaks Notion's API. Everything in Notion's core,
 with no AI built in: connect the AI app you already use, if you want one.**
 
-[![CI](https://github.com/Ariehant/Workspace/actions/workflows/ci.yml/badge.svg)](https://github.com/Ariehant/Workspace/actions/workflows/ci.yml)
+[![CI](https://github.com/Ariehant/Workspace/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/Ariehant/Workspace/actions/workflows/ci.yml?query=branch%3Amain)
 ![Ubuntu 24.04+](https://img.shields.io/badge/Ubuntu-24.04%2B-E95420?logo=ubuntu&logoColor=white)
 ![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)
@@ -354,17 +354,17 @@ The design decisions and their reasons are in [docs/PLAN.md](docs/PLAN.md#1-arch
 
 ## Roadmap
 
-| Phase                        | Status           | Plan and notes                            |
-| ---------------------------- | ---------------- | ----------------------------------------- |
-| 0. Foundation                | ✅ Done          | [PLAN.md](docs/PLAN.md#8-phase-0-outcome) |
-| 1. Editor and navigation     | ✅ Done          | [PHASE1.md](docs/PHASE1.md)               |
-| 2. Databases                 | ✅ Done          | [PHASE2.md](docs/PHASE2.md)               |
-| 3. Power features            | ✅ Done          | [PHASE3.md](docs/PHASE3.md)               |
-| 4. Sync server               | ✅ Done          | [PHASE4.md](docs/PHASE4.md)               |
-| 5. Collaboration             | ✅ Done          | [PHASE5.md](docs/PHASE5.md)               |
-| 6. Automations and API       | ✅ Done          | [PHASE6.md](docs/PHASE6.md)               |
-| 7. Polish and release (v1.0) | 🚧 Release check | [PHASE7.md](docs/PHASE7.md)               |
-| 8. Notion's newer features   | ✅ Done          | [PHASE8.md](docs/PHASE8.md)               |
+| Phase                        | Status  | Plan and notes                            |
+| ---------------------------- | ------- | ----------------------------------------- |
+| 0. Foundation                | ✅ Done | [PLAN.md](docs/PLAN.md#8-phase-0-outcome) |
+| 1. Editor and navigation     | ✅ Done | [PHASE1.md](docs/PHASE1.md)               |
+| 2. Databases                 | ✅ Done | [PHASE2.md](docs/PHASE2.md)               |
+| 3. Power features            | ✅ Done | [PHASE3.md](docs/PHASE3.md)               |
+| 4. Sync server               | ✅ Done | [PHASE4.md](docs/PHASE4.md)               |
+| 5. Collaboration             | ✅ Done | [PHASE5.md](docs/PHASE5.md)               |
+| 6. Automations and API       | ✅ Done | [PHASE6.md](docs/PHASE6.md)               |
+| 7. Polish and release (v1.0) | ✅ Done | [PHASE7.md](docs/PHASE7.md)               |
+| 8. Notion's newer features   | ✅ Done | [PHASE8.md](docs/PHASE8.md)               |
 
 Out of scope: Notion AI (no AI is built in; connect your own over MCP), Notion Mail, Notion
 Calendar as a separate app, and the marketplace.
