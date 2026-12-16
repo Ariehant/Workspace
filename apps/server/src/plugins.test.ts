@@ -1,5 +1,6 @@
 /**
- * Plugins: Workspace calling other apps' MCP servers, against a real server and Postgres.
+ * Integrations (plugins): Workspace calling other apps' MCP servers, each person with their
+ * own account, against a real server and Postgres.
  * A small MCP server stands in for another app (GitHub, Slack…); for OAuth the server's own
  * `/mcp` is the other app, so the whole sign-in (discovery, registration, consent, code,
  * tokens) runs as it would against any app that follows the MCP authorization spec.
@@ -215,11 +216,11 @@ const press = (w: World, token: string, body: Json) =>
   w.call('POST', w.api('/buttons/plugin'), token, { docId: ROBOTS, pageId: ROBOTS, ...body });
 
 describe('plugins', () => {
-  it('owners add one with a header; members use it once it’s shared; tools can be turned off', async () => {
+  it('owners turn one on; each person connects their own token; tools can be turned off', async () => {
     const w = await world(OPEN);
     const other = await otherApp();
 
-    // Members can't add plugins; a bad header name is refused.
+    // Members can't turn integrations on; a bad header name is refused.
     const asBob = await w.call('POST', w.api('/plugins'), w.bob.token, {
       name: 'Other',
       url: other.url,
@@ -233,7 +234,6 @@ describe('plugins', () => {
           url: other.url,
           auth: 'header',
           headerName: 'Host',
-          headerValue: KEY,
         })
       ).status,
     ).toBe(400);
@@ -243,20 +243,37 @@ describe('plugins', () => {
       url: other.url,
       auth: 'header',
       headerName: 'x-api-key',
-      headerValue: KEY,
+      usableBy: 'admins',
     });
     expect(made.status).toBe(201);
-    expect(made.body).toMatchObject({ status: 'connected', usableBy: 'admins', auth: 'header' });
-    expect(made.body.tools.map((t: Json) => t.name)).toEqual(['echo', 'count', 'fail']);
-    expect(made.body.tools[0]).toMatchObject({ title: 'Echo', readOnly: true });
+    expect(made.body).toMatchObject({ status: 'new', connected: false, usableBy: 'admins' });
     const id = made.body.id as string;
 
-    // Members see it (to pick it) but not where it is; they can't use it yet.
+    // Not connected yet: a button says to connect.
+    const early = await press(w, w.ada.token, { pluginId: id, tool: 'echo', arguments: {} });
+    expect(early.status).toBe(404);
+    // (Its tools aren't known until someone connects.)
+    expect(early.body.message).toMatch(/has no tool echo/);
+
+    // Ada connects with her own key: its tools are listed.
+    expect((await w.call('POST', w.api(`/plugins/${id}/connect`), w.ada.token, {})).status).toBe(
+      400,
+    );
+    const connected = await w.call('POST', w.api(`/plugins/${id}/connect`), w.ada.token, {
+      token: KEY,
+    });
+    expect(connected.status).toBe(200);
+    expect(connected.body).toMatchObject({ status: 'connected', connected: true });
+    expect(connected.body.tools.map((t: Json) => t.name)).toEqual(['echo', 'count', 'fail']);
+    expect(connected.body.tools[0]).toMatchObject({ title: 'Echo', readOnly: true });
+
+    // Bob sees it (to pick it) but not where it is; he can't use it yet.
     const seen = await w.call('GET', w.api('/plugins'), w.bob.token);
     expect(seen.body.canManage).toBe(false);
     expect(seen.body.plugins[0]).toMatchObject({ name: 'Other app', canUse: false });
+    expect(seen.body.plugins[0].connected).toBe(false);
     expect(seen.body.plugins[0].url).toBeUndefined();
-    // The secret never comes back, and it's kept as given without SECRETS_KEY.
+    // The key never comes back, and it's kept as given without SECRETS_KEY.
     expect(
       JSON.stringify((await w.call('GET', w.api('/plugins'), w.ada.token)).body),
     ).not.toContain(KEY);
@@ -268,7 +285,6 @@ describe('plugins', () => {
       arguments: { text: { kind: 'title' } },
       output: { kind: 'append' },
     });
-    expect(first.body).toMatchObject({ text: 'Echo: Robots' });
     expect(first.status).toBe(200);
     expect(first.body.text).toBe('Echo: Robots');
     const second = await press(w, w.ada.token, {
@@ -279,11 +295,34 @@ describe('plugins', () => {
     expect(second.body.text).toContain('Echo: Robots');
     expect(other.calls.at(-1)!.args.text).toContain('Echo: Robots');
 
-    // Bob may not, until it's shared with members.
+    // Bob may not, until it's shared with members; then he needs his own account.
     const refused = await press(w, w.bob.token, { pluginId: id, tool: 'echo', arguments: {} });
     expect(refused.status).toBe(404);
     expect(refused.body.message).toMatch(/owners and admins/);
+    expect(
+      (await w.call('POST', w.api(`/plugins/${id}/connect`), w.bob.token, { token: KEY })).status,
+    ).toBe(403);
     await w.call('PATCH', w.api(`/plugins/${id}`), w.ada.token, { usableBy: 'members' });
+    const unconnected = await press(w, w.bob.token, {
+      pluginId: id,
+      tool: 'echo',
+      arguments: { text: { kind: 'fixed', value: 'hi' } },
+    });
+    expect(unconnected.status).toBe(409);
+    expect(unconnected.body.message).toBe(
+      'Connect your Other app account in Settings → Integrations',
+    );
+    // A wrong key: his connection needs signing in again; Ada's still works.
+    const wrong = await w.call('POST', w.api(`/plugins/${id}/connect`), w.bob.token, {
+      token: 'wrong',
+    });
+    expect(wrong.status).toBe(409);
+    const bobs = (await w.call('GET', w.api('/plugins'), w.bob.token)).body.plugins[0];
+    expect(bobs).toMatchObject({ status: 'needs_auth', connected: false, canUse: true });
+    expect((await w.call('GET', w.api('/plugins'), w.ada.token)).body.plugins[0].status).toBe(
+      'connected',
+    );
+    await w.call('POST', w.api(`/plugins/${id}/connect`), w.bob.token, { token: KEY });
     const allowed = await press(w, w.bob.token, {
       pluginId: id,
       tool: 'echo',
@@ -306,14 +345,68 @@ describe('plugins', () => {
     expect(failed.status).toBe(502);
     expect(failed.body.message).toContain('It broke');
 
-    // A wrong key: it needs signing in again (and says so).
-    await w.call('PATCH', w.api(`/plugins/${id}`), w.ada.token, { headerValue: 'wrong' });
-    const listed = (await w.call('GET', w.api('/plugins'), w.ada.token)).body.plugins[0];
-    expect(listed.status).toBe('needs_auth');
+    // Bob disconnects: his account only.
+    expect((await w.call('DELETE', w.api(`/plugins/${id}/connection`), w.bob.token)).status).toBe(
+      200,
+    );
+    expect(
+      (await press(w, w.bob.token, { pluginId: id, tool: 'count', arguments: {} })).status,
+    ).toBe(409);
+    expect(
+      (await press(w, w.ada.token, { pluginId: id, tool: 'count', arguments: {} })).status,
+    ).toBe(200);
 
     expect((await w.call('DELETE', w.api(`/plugins/${id}`), w.bob.token)).status).toBe(403);
     expect((await w.call('DELETE', w.api(`/plugins/${id}`), w.ada.token)).status).toBe(200);
     expect((await w.call('GET', w.api('/plugins'), w.ada.token)).body.plugins).toEqual([]);
+  });
+
+  it('turns on directory apps: once each, with their address, and an admin’s OAuth client when the app needs one', async () => {
+    const w = await world();
+    const add = (body: Json) => w.call('POST', w.api('/plugins'), w.ada.token, body);
+    const linear = await add({ catalogKey: 'linear' });
+    expect(linear.status).toBe(201);
+    expect(linear.body).toMatchObject({
+      catalogKey: 'linear',
+      name: 'Linear',
+      url: 'https://mcp.linear.app/mcp',
+      auth: 'oauth',
+      usableBy: 'members',
+      canUse: true,
+      connected: false,
+      oauthClient: null,
+    });
+    expect(linear.body.signInUrl).toContain('/api/plugins/oauth/start?');
+    expect((await add({ catalogKey: 'linear' })).body.message).toBe('Linear is on already.');
+    expect((await add({ catalogKey: 'nope' })).status).toBe(400);
+
+    // Slack doesn't let clients register themselves: an admin's client is needed.
+    expect((await add({ catalogKey: 'slack' })).body.message).toMatch(/client ID and secret/);
+    const slack = await add({
+      catalogKey: 'slack',
+      oauthClient: { clientId: 'slack-id', clientSecret: 'slack-secret' },
+    });
+    expect(slack.body.oauthClient).toEqual({ clientId: 'slack-id', supplied: true });
+    expect(JSON.stringify(slack.body)).not.toContain('slack-secret');
+
+    // GitHub: a token each, in the Authorization header (Bearer added).
+    const github = await add({ catalogKey: 'github' });
+    expect(github.body).toMatchObject({ auth: 'header', headerName: 'Authorization' });
+
+    // Another Workspace: its address is given (and checked).
+    expect((await add({ catalogKey: 'workspace' })).body.message).toMatch(/MCP address/);
+    const other = await add({ catalogKey: 'workspace', url: 'https://lab.example.com/mcp' });
+    expect(other.body).toMatchObject({ name: 'Another Workspace', auth: 'oauth' });
+
+    // Members see what they may use, not the client.
+    const bobs = (await w.call('GET', w.api('/plugins'), w.bob.token)).body.plugins;
+    expect(bobs.map((p: Json) => p.name)).toEqual([
+      'Linear',
+      'Slack',
+      'GitHub',
+      'Another Workspace',
+    ]);
+    expect(bobs[1].oauthClient).toBeUndefined();
   });
 
   it('refuses http, and private and local addresses, unless the server allows them', async () => {
@@ -336,12 +429,13 @@ describe('plugins', () => {
     expect(other.calls).toEqual([]);
   });
 
-  it('signs in with OAuth (the server’s own /mcp as the other app), in the browser that started it', async () => {
+  it('signs each person in with OAuth (the server’s own /mcp as the other app), in the browser that started it', async () => {
     const w = await world(OPEN);
     const made = await w.call('POST', w.api('/plugins'), w.ada.token, {
       name: 'Workspace',
       url: `${w.base}/mcp`,
       auth: 'oauth',
+      usableBy: 'admins',
     });
     expect(made.body.status).toBe('new');
     const id = made.body.id as string;
@@ -390,12 +484,48 @@ describe('plugins', () => {
     expect(found.status).toBe(200);
     expect(found.body.structured.results[0]).toMatchObject({ id: ROBOTS, title: 'Robots' });
 
+    // Bob, once he may use it, isn't connected: Ada's account isn't his.
+    await w.call('PATCH', w.api(`/plugins/${id}`), w.ada.token, { usableBy: 'members' });
+    const bobs = await press(w, w.bob.token, {
+      pluginId: id,
+      tool: 'search',
+      arguments: { query: { kind: 'fixed', value: 'Robots' } },
+    });
+    expect(bobs.status).toBe(409);
+    expect(bobs.body.message).toMatch(/Connect your Workspace account/);
+    // He signs in himself: the client Workspace registered is shared, not registered again.
+    const client = (await w.call('GET', w.api('/plugins'), w.ada.token)).body.plugins[0]
+      .oauthClient;
+    expect(client).toMatchObject({ supplied: false });
+    const his = await w.call('POST', w.api(`/plugins/${id}/connect`), w.bob.token);
+    const hisUrl = new URL(his.body.authorizationUrl as string);
+    expect(hisUrl.searchParams.get('client_id')).toBe(client.clientId);
+    const hisBack = await consent(w.app, hisUrl, w.bob.token, w.ws);
+    expect(
+      (
+        await w.app.inject({
+          url: `${hisBack.pathname}${hisBack.search}`,
+          headers: { cookie: `ws_plugin_signin=${hisUrl.searchParams.get('state')}` },
+        })
+      ).statusCode,
+    ).toBe(200);
+    expect(
+      (
+        await press(w, w.bob.token, {
+          pluginId: id,
+          tool: 'search',
+          arguments: { query: { kind: 'fixed', value: 'Robots' } },
+        })
+      ).status,
+    ).toBe(200);
+
     // The link the apps open in a browser (the desktop app: the default browser): it needs
-    // Workspace signed in there, as an owner or admin; signed in already, it just connects.
+    // Workspace signed in there, as someone who may use it; signed in already, it connects.
     const link = new URL(plugin.signInUrl as string);
     const open = (cookie?: string) =>
       w.app.inject({ url: `${link.pathname}${link.search}`, headers: cookie ? { cookie } : {} });
     expect((await open()).statusCode).toBe(401);
+    await w.call('PATCH', w.api(`/plugins/${id}`), w.ada.token, { usableBy: 'admins' });
     expect((await open(`ws_session=${w.bob.token}`)).statusCode).toBe(403);
     const reconnect = await open(`ws_session=${w.ada.token}`);
     expect(reconnect.statusCode).toBe(200);
@@ -417,12 +547,60 @@ describe('plugins', () => {
       `ws_plugin_signin=${to.searchParams.get('state')}`,
     );
 
-    // The sign-in is kept as given (no SECRETS_KEY): its tokens, its client.
-    const kept = await w.store.plugins.withSecret(w.ws, id);
-    expect(unseal<Json>(kept!.secret, null)!.oauth.tokens.access_token).toBeTruthy();
+    // Each sign-in is kept as given (no SECRETS_KEY), apart: Ada's tokens aren't Bob's.
+    const adas = await w.store.plugins.connection(id, w.ada.id);
+    const bobsKept = await w.store.plugins.connection(id, w.bob.id);
+    const token = (kept: typeof adas) =>
+      unseal<Json>(kept!.secret, null)!.oauth.tokens.access_token;
+    expect(token(adas)).toBeTruthy();
+    expect(token(bobsKept)).toBeTruthy();
+    expect(token(adas)).not.toBe(token(bobsKept));
   });
 
-  it('an automation calls a plugin when a page is added, and writes the answer into it', async () => {
+  it('uses the OAuth client an admin registered with the app, instead of registering one', async () => {
+    const w = await world(OPEN);
+    // Registered by hand, as an admin would in the app's developer settings.
+    const registered = await w.app.inject({
+      method: 'POST',
+      url: '/oauth/register',
+      payload: {
+        client_name: 'Workspace (lab)',
+        redirect_uris: [`${w.base}/api/plugins/oauth/callback`],
+        grant_types: ['authorization_code', 'refresh_token'],
+        response_types: ['code'],
+        token_endpoint_auth_method: 'none',
+      },
+    });
+    expect(registered.statusCode).toBe(201);
+    const clientId = (registered.json() as Json).client_id as string;
+    const made = await w.call('POST', w.api('/plugins'), w.ada.token, {
+      name: 'Lab',
+      url: `${w.base}/mcp`,
+      auth: 'oauth',
+      oauthClient: { clientId },
+    });
+    expect(made.body.oauthClient).toEqual({ clientId, supplied: true });
+    const id = made.body.id as string;
+    const started = await w.call('POST', w.api(`/plugins/${id}/connect`), w.bob.token);
+    const authorize = new URL(started.body.authorizationUrl as string);
+    expect(authorize.searchParams.get('client_id')).toBe(clientId);
+    const back = await consent(w.app, authorize, w.bob.token, w.ws);
+    const done = await w.app.inject({
+      url: `${back.pathname}${back.search}`,
+      headers: { cookie: `ws_plugin_signin=${authorize.searchParams.get('state')}` },
+    });
+    expect(done.body).toContain('Connected Lab');
+    const listed = (await w.call('GET', w.api('/plugins'), w.ada.token)).body.plugins[0];
+    expect(listed.oauthClient).toEqual({ clientId, supplied: true });
+    // Taken away: the next sign-in registers Workspace itself.
+    await w.call('PATCH', w.api(`/plugins/${id}`), w.ada.token, { oauthClient: null });
+    const again = await w.call('POST', w.api(`/plugins/${id}/connect`), w.ada.token);
+    expect(new URL(again.body.authorizationUrl as string).searchParams.get('client_id')).not.toBe(
+      clientId,
+    );
+  });
+
+  it('an automation calls an integration as its maker’s account when a page is added, and writes the answer into it', async () => {
     const w = await world(OPEN);
     const other = await otherApp();
     const made = await w.call('POST', w.api('/plugins'), w.ada.token, {
@@ -430,9 +608,9 @@ describe('plugins', () => {
       url: other.url,
       auth: 'header',
       headerName: 'x-api-key',
-      headerValue: KEY,
     });
     const pluginId = made.body.id as string;
+    await w.call('POST', w.api(`/plugins/${pluginId}/connect`), w.ada.token, { token: KEY });
     createPage(w.desktop.doc('workspace'), { id: 'tasks', title: 'Tasks', kind: 'database' });
     const db = w.desktop.doc('tasks');
     initDatabase(db, { databaseId: 'tasks' });

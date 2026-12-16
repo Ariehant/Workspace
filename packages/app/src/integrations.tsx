@@ -1,0 +1,781 @@
+/**
+ * Settings → Integrations: Workspace and other apps, both ways, as ChatGPT's and Claude's
+ * connectors work.
+ *
+ * - **Your apps**: the apps the workspace turned on (GitHub, Slack, Linear, Notion…), each
+ *   connected with one's own account: their sign-in, or a token of one's own. Owners and
+ *   admins turn apps on from the directory (or any MCP server by its address), and choose who
+ *   may use each and which of its tools. Connected apps' tools work in buttons and
+ *   automations, as the person who connected.
+ * - **Use Workspace in AI apps**: the address to give ChatGPT, Claude…, and the connected
+ *   apps (`AiAppsPanel`).
+ * - **For developers**: API integrations, tokens and webhooks for one's own scripts.
+ */
+import {
+  INTEGRATION_CATALOG,
+  catalogApp,
+  formatDateTime,
+  type CatalogApp,
+  type IntegrationColor,
+} from '@workspace/core';
+import { Button } from '@workspace/ui';
+import { ExternalLink, Loader2, Plus, RefreshCw, Settings2, Trash2, Unplug } from 'lucide-react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { AiAppsPanel } from './ai-apps-settings';
+import { IntegrationsPanel as ApiIntegrationsPanel } from './integrations-settings';
+import type { OauthClientInput, PluginInfo, TeamApi } from './team';
+
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+const field =
+  'h-8 min-w-0 rounded border border-line bg-transparent px-2 text-sm text-fg outline-none focus:border-accent';
+
+/** Open a sign-in (in this browser; the desktop app, the default browser). */
+const openSignIn = (url: string) => window.open(url, '_blank', 'noopener');
+
+export function IntegrationsSettings({ team }: { team: TeamApi }) {
+  const [canManage, setCanManage] = useState(false);
+  useEffect(() => {
+    let live = true;
+    team
+      .members()
+      .then((list) => live && setCanManage(list.role === 'owner' || list.role === 'admin'))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [team]);
+  return (
+    <div className="flex flex-col" data-testid="integrations-settings">
+      <Section title="Your apps">
+        <YourApps team={team} />
+      </Section>
+      <Section title="Use Workspace in AI apps">
+        <AiAppsPanel team={team} />
+      </Section>
+      <Section title="For developers" last>
+        {canManage ? (
+          <>
+            <p className="px-4 pt-1 text-sm text-muted">
+              API integrations: tokens and webhooks for your own scripts and services.
+            </p>
+            <ApiIntegrationsPanel team={team} />
+          </>
+        ) : (
+          <p className="px-4 py-3 text-sm text-faint">
+            Owners and admins make API tokens and webhooks for the workspace.
+          </p>
+        )}
+      </Section>
+    </div>
+  );
+}
+
+function Section({
+  title,
+  last,
+  children,
+}: {
+  title: string;
+  last?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <section className={last ? '' : 'border-b border-line'}>
+      <h3 className="px-4 pt-4 text-sm font-semibold">{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+/** An app's tile: its letter on its colour (not its logo). */
+function AppTile({ app, name }: { app: CatalogApp | null; name: string }) {
+  const color: IntegrationColor = app?.color ?? 'gray';
+  return (
+    <span
+      aria-hidden
+      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-sm font-semibold"
+      style={{
+        color: `var(--ws-${color})`,
+        backgroundColor: `color-mix(in srgb, var(--ws-${color}) 18%, transparent)`,
+      }}
+    >
+      {app?.letter ?? (name.trim()[0] ?? '?').toUpperCase()}
+    </span>
+  );
+}
+
+const STATUS: Record<PluginInfo['status'], { text: string; className: string }> = {
+  new: { text: 'Not connected', className: 'text-muted' },
+  connected: { text: 'Connected', className: 'text-success' },
+  needs_auth: { text: 'Connect again', className: 'text-danger' },
+  failing: { text: 'Can’t reach it', className: 'text-danger' },
+};
+
+function YourApps({ team }: { team: TeamApi }) {
+  const [plugins, setPlugins] = useState<PluginInfo[] | null>(null);
+  const [canManage, setCanManage] = useState(false);
+  const [redirectUrl, setRedirectUrl] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [waiting, setWaiting] = useState<string | null>(null);
+  const [adding, setAdding] = useState<CatalogApp | 'custom' | null>(null);
+
+  const load = useCallback(
+    () =>
+      team.plugins().then(
+        (r) => {
+          setPlugins(r.plugins);
+          setCanManage(r.canManage);
+          setRedirectUrl(r.redirectUrl);
+          setError(null);
+        },
+        (e: unknown) => setError(errorText(e)),
+      ),
+    [team],
+  );
+  useEffect(() => void load(), [load]);
+  // Back from signing in, in another tab or the browser: look again.
+  useEffect(() => {
+    const again = () => void load();
+    window.addEventListener('focus', again);
+    return () => window.removeEventListener('focus', again);
+  }, [load]);
+
+  const act = async (key: string, work: () => Promise<unknown>) => {
+    setBusy(key);
+    setError(null);
+    try {
+      await work();
+      await load();
+      return true;
+    } catch (e) {
+      setError(errorText(e));
+      await load().catch(() => {});
+      return false;
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const signIn = (p: PluginInfo) => {
+    if (!p.signInUrl) return;
+    setWaiting(p.id);
+    openSignIn(p.signInUrl);
+  };
+
+  const turnOn = (body: Parameters<TeamApi['createPlugin']>[0]) =>
+    act('add', async () => {
+      await team.createPlugin(body);
+      setAdding(null);
+    });
+
+  const on = new Set((plugins ?? []).map((p) => p.catalogKey));
+  // Another Workspace can be on more than once; the others once.
+  const more = INTEGRATION_CATALOG.filter((a) => !a.url || !on.has(a.key));
+
+  return (
+    <div className="flex flex-col gap-3 p-4" data-testid="integrations">
+      <p className="text-sm text-muted">
+        Connect the apps you use. Each person connects their own account; owners and admins choose
+        which apps are on. Connected apps work in buttons and automations, as the person who
+        connected them.
+      </p>
+      {plugins === null && !error && <Loader2 size={16} className="animate-spin text-muted" />}
+      {plugins?.length === 0 && (
+        <p className="text-sm text-faint">
+          {canManage
+            ? 'No apps are on yet. Turn one on below.'
+            : 'No apps are on yet. Owners and admins turn them on.'}
+        </p>
+      )}
+      <ul className="flex flex-col gap-2">
+        {plugins?.map((p) => (
+          <AppItem
+            key={p.id}
+            plugin={p}
+            canManage={canManage}
+            redirectUrl={redirectUrl}
+            busy={busy === p.id}
+            waiting={waiting === p.id && !p.connected}
+            onSignIn={() => signIn(p)}
+            onToken={(token) => act(p.id, () => team.connectPlugin(p.id, token))}
+            onRefresh={() => void act(p.id, () => team.connectPlugin(p.id))}
+            onDisconnect={() => void act(p.id, () => team.disconnectPlugin(p.id))}
+            onChange={(changes) => {
+              // Shown at once; the list is read again once it's saved.
+              setPlugins(
+                (list) =>
+                  list?.map((x) =>
+                    x.id === p.id
+                      ? {
+                          ...x,
+                          ...(changes.usableBy && { usableBy: changes.usableBy }),
+                          ...(changes.disabledTools && { disabledTools: changes.disabledTools }),
+                        }
+                      : x,
+                  ) ?? null,
+              );
+              return act(p.id, () => team.updatePlugin(p.id, changes));
+            }}
+            onRemove={() => void act(p.id, () => team.deletePlugin(p.id))}
+          />
+        ))}
+      </ul>
+
+      {canManage && plugins && (
+        <div className="flex flex-col gap-2" data-testid="integration-directory">
+          <h4 className="text-xs font-semibold uppercase tracking-wide text-faint">
+            Turn on more apps
+          </h4>
+          <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {more.map((a) => (
+              <li
+                key={a.key}
+                className="flex items-center gap-2 rounded-md border border-line px-3 py-2"
+                data-testid="directory-app"
+              >
+                <AppTile app={a} name={a.name} />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-sm font-medium">{a.name}</div>
+                  <div className="truncate text-xs text-faint">{a.description}</div>
+                </div>
+                <Button
+                  aria-label={`Turn on ${a.name}`}
+                  disabled={busy === 'add'}
+                  onClick={() => {
+                    // One click when there's nothing to ask; else a short form.
+                    if (a.url && a.signIn !== 'oauth-client') void turnOn({ catalogKey: a.key });
+                    else setAdding(a);
+                  }}
+                >
+                  <Plus size={14} /> Turn on
+                </Button>
+              </li>
+            ))}
+          </ul>
+          {adding === null && (
+            <Button className="self-start" onClick={() => setAdding('custom')}>
+              <Plus size={14} /> Add an app by its MCP address
+            </Button>
+          )}
+          {adding && (
+            <TurnOn
+              app={adding === 'custom' ? null : adding}
+              redirectUrl={redirectUrl}
+              busy={busy === 'add'}
+              onCancel={() => setAdding(null)}
+              onTurnOn={(body) => void turnOn(body)}
+            />
+          )}
+        </div>
+      )}
+      {!canManage && plugins && (
+        <p className="text-xs text-faint">
+          Want another app? Owners and admins turn more on here (GitHub, Slack, Google Drive,
+          Linear, Notion, Jira, Asana, Sentry, or any app with an MCP server).
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="text-sm text-danger">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+type Changes = Parameters<TeamApi['updatePlugin']>[1];
+
+function AppItem({
+  plugin: p,
+  canManage,
+  redirectUrl,
+  busy,
+  waiting,
+  onSignIn,
+  onToken,
+  onRefresh,
+  onDisconnect,
+  onChange,
+  onRemove,
+}: {
+  plugin: PluginInfo;
+  canManage: boolean;
+  redirectUrl: string;
+  busy: boolean;
+  waiting: boolean;
+  onSignIn(): void;
+  onToken(token: string): Promise<boolean>;
+  onRefresh(): void;
+  onDisconnect(): void;
+  onChange(changes: Changes): Promise<boolean>;
+  onRemove(): void;
+}) {
+  const app = catalogApp(p.catalogKey);
+  const [open, setOpen] = useState(false);
+  const [token, setToken] = useState<string | null>(null);
+  const status = STATUS[p.status];
+  const tools = p.tools.filter((t) => !p.disabledTools.includes(t.name)).length;
+  const signsIn = p.auth !== 'none';
+
+  let action: ReactNode = null;
+  if (!p.canUse) {
+    action = <span className="text-xs text-faint">Owners and admins only</span>;
+  } else if (!signsIn) {
+    action = (
+      <Button onClick={onRefresh} disabled={busy} aria-label={`Refresh ${p.name}`}>
+        <RefreshCw size={14} /> Refresh
+      </Button>
+    );
+  } else if (p.connected) {
+    action = (
+      <Button onClick={onDisconnect} disabled={busy} aria-label={`Disconnect ${p.name}`}>
+        <Unplug size={14} /> Disconnect
+      </Button>
+    );
+  } else if (p.auth === 'oauth') {
+    action = (
+      <Button variant="primary" onClick={onSignIn} disabled={busy} aria-label={`Connect ${p.name}`}>
+        <ExternalLink size={14} /> Connect
+      </Button>
+    );
+  } else if (token === null) {
+    action = (
+      <Button
+        variant="primary"
+        onClick={() => setToken('')}
+        disabled={busy}
+        aria-label={`Connect ${p.name}`}
+      >
+        Connect
+      </Button>
+    );
+  }
+
+  return (
+    <li className="rounded-md border border-line px-3 py-2" data-testid="integration">
+      <div className="flex items-center gap-2">
+        <AppTile app={app} name={p.name} />
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm font-medium">{p.name}</div>
+          <div className="truncate text-xs text-faint">
+            {p.canUse && (
+              <>
+                <span className={status.className} data-testid="integration-status">
+                  {signsIn ? status.text : p.connected ? 'Ready' : status.text}
+                </span>
+                {' · '}
+              </>
+            )}
+            {tools} tool{tools === 1 ? '' : 's'}
+            {app && ` · ${app.description}`}
+            {p.lastUsedAt && ` · used ${formatDateTime(p.lastUsedAt)}`}
+          </div>
+        </div>
+        {action}
+        {canManage && (
+          <Button
+            onClick={() => setOpen(!open)}
+            aria-expanded={open}
+            aria-label={`Settings for ${p.name}`}
+          >
+            <Settings2 size={14} />
+          </Button>
+        )}
+      </div>
+      {waiting && (
+        <p className="mt-1 text-xs text-muted">
+          Finish signing in in the tab that opened; this updates when you come back.
+        </p>
+      )}
+      {p.lastError && !p.connected && p.canUse && (
+        <p className="mt-1 text-xs text-danger">{p.lastError}</p>
+      )}
+      {token !== null && !p.connected && (
+        <form
+          className="mt-2 flex flex-col gap-1.5"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!token.trim()) return;
+            void onToken(token.trim()).then((ok) => ok && setToken(null));
+          }}
+        >
+          <div className="flex gap-2">
+            <input
+              aria-label={`Your ${p.name} token`}
+              type="password"
+              autoComplete="off"
+              placeholder={app?.token ? 'Token' : `${p.headerName ?? 'Header'} value`}
+              value={token}
+              onChange={(e) => setToken(e.target.value)}
+              className={`${field} flex-1`}
+            />
+            <Button type="submit" variant="primary" disabled={!token.trim() || busy}>
+              Save
+            </Button>
+            <Button type="button" onClick={() => setToken(null)}>
+              Cancel
+            </Button>
+          </div>
+          <span className="text-xs text-muted">
+            {app?.token?.help ?? `Sent in the ${p.headerName ?? ''} header.`} It’s yours only:
+            others connect their own.
+          </span>
+        </form>
+      )}
+      {open && canManage && (
+        <AppSettings
+          plugin={p}
+          app={app}
+          redirectUrl={redirectUrl}
+          busy={busy}
+          onChange={onChange}
+          onRemove={onRemove}
+        />
+      )}
+    </li>
+  );
+}
+
+function AppSettings({
+  plugin: p,
+  app,
+  redirectUrl,
+  busy,
+  onChange,
+  onRemove,
+}: {
+  plugin: PluginInfo;
+  app: CatalogApp | null;
+  redirectUrl: string;
+  busy: boolean;
+  onChange(changes: Changes): Promise<boolean>;
+  onRemove(): void;
+}) {
+  const [url, setUrl] = useState(p.url ?? '');
+  const [client, setClient] = useState<OauthClientInput>({
+    clientId: p.oauthClient?.supplied ? p.oauthClient.clientId : '',
+    clientSecret: '',
+  });
+  const supplied = p.oauthClient?.supplied === true;
+  return (
+    <div
+      className="mt-2 flex flex-col gap-2 border-t border-line pt-2"
+      data-testid="integration-settings"
+    >
+      <label className="flex items-center justify-between gap-2 text-sm">
+        <span className="text-muted">Who may use it</span>
+        <select
+          aria-label={`Who may use ${p.name}`}
+          value={p.usableBy}
+          onChange={(e) => void onChange({ usableBy: e.target.value as 'admins' | 'members' })}
+          className={field}
+        >
+          <option value="members">Everyone (members)</option>
+          <option value="admins">Owners and admins</option>
+        </select>
+      </label>
+      <form
+        className="flex items-center gap-2 text-sm"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (url.trim() && url.trim() !== p.url) void onChange({ url: url.trim() });
+        }}
+      >
+        <span className="shrink-0 text-muted">MCP address</span>
+        <input
+          aria-label={`MCP address of ${p.name}`}
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          className={`${field} flex-1`}
+        />
+        {url.trim() !== (p.url ?? '') && (
+          <Button type="submit" disabled={busy || !url.trim()}>
+            Save
+          </Button>
+        )}
+      </form>
+      {p.auth === 'oauth' && (
+        <form
+          className="flex flex-col gap-1.5 rounded-md bg-hover/40 p-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!client.clientId.trim()) return;
+            void onChange({
+              oauthClient: {
+                clientId: client.clientId.trim(),
+                ...(client.clientSecret && { clientSecret: client.clientSecret }),
+              },
+            });
+          }}
+        >
+          <span className="text-xs text-muted">
+            {supplied
+              ? `Signs in as the client you registered (${p.oauthClient!.clientId}).`
+              : p.oauthClient
+                ? 'Workspace registered itself with the app. To use your own client instead, register it with the redirect address below.'
+                : (app?.clientHelp ??
+                  'Workspace registers itself with the app when someone first connects. Apps that don’t allow that need a client you register, with the redirect address below.')}
+          </span>
+          <code className="select-all text-xs" data-testid="redirect-url">
+            {redirectUrl}
+          </code>
+          <div className="flex flex-wrap gap-2">
+            <input
+              aria-label={`Client ID for ${p.name}`}
+              placeholder="Client ID"
+              value={client.clientId}
+              onChange={(e) => setClient({ ...client, clientId: e.target.value })}
+              className={`${field} flex-1`}
+            />
+            <input
+              aria-label={`Client secret for ${p.name}`}
+              placeholder={supplied ? 'Client secret (unchanged)' : 'Client secret'}
+              type="password"
+              autoComplete="off"
+              value={client.clientSecret}
+              onChange={(e) => setClient({ ...client, clientSecret: e.target.value })}
+              className={`${field} flex-1`}
+            />
+            <Button type="submit" disabled={busy || !client.clientId.trim()}>
+              Save client
+            </Button>
+            {supplied && (
+              <Button
+                type="button"
+                disabled={busy}
+                onClick={() => void onChange({ oauthClient: null })}
+              >
+                Remove client
+              </Button>
+            )}
+          </div>
+        </form>
+      )}
+      <span className="text-xs text-muted">Tools</span>
+      {p.tools.length === 0 && (
+        <p className="text-xs text-faint">Listed once someone connects their account.</p>
+      )}
+      <ul className="flex flex-col gap-1">
+        {p.tools.map((t) => {
+          const enabled = !p.disabledTools.includes(t.name);
+          return (
+            <li
+              key={t.name}
+              className="flex items-start gap-2 text-sm"
+              data-testid="integration-tool"
+            >
+              <input
+                type="checkbox"
+                className="mt-1"
+                aria-label={`Allow ${t.name}`}
+                checked={enabled}
+                onChange={(e) =>
+                  void onChange({
+                    disabledTools: e.target.checked
+                      ? p.disabledTools.filter((n) => n !== t.name)
+                      : [...p.disabledTools, t.name],
+                  })
+                }
+              />
+              <div className="min-w-0">
+                <span className="font-medium">{t.title ?? t.name}</span>
+                {!t.readOnly && (
+                  <span className="ml-1 text-xs text-muted">(can change things)</span>
+                )}
+                {t.description && (
+                  <span className="block truncate text-xs text-faint">{t.description}</span>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      <div className="flex items-center justify-between gap-2">
+        {app && (
+          <a
+            className="text-xs text-accent hover:underline"
+            href={app.docs}
+            target="_blank"
+            rel="noreferrer noopener"
+          >
+            About {app.name}’s MCP server
+          </a>
+        )}
+        <Button onClick={onRemove} disabled={busy} aria-label={`Remove ${p.name}`}>
+          <Trash2 size={14} /> Turn off
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+interface Draft {
+  name: string;
+  url: string;
+  auth: 'none' | 'header' | 'oauth';
+  headerName: string;
+  clientId: string;
+  clientSecret: string;
+  usableBy: 'admins' | 'members';
+}
+
+/** Turning on an app that asks something first: its address, or its OAuth client; or any
+ * app by its MCP address (`app` null). */
+function TurnOn({
+  app,
+  redirectUrl,
+  busy,
+  onCancel,
+  onTurnOn,
+}: {
+  app: CatalogApp | null;
+  redirectUrl: string;
+  busy: boolean;
+  onCancel(): void;
+  onTurnOn(body: Parameters<TeamApi['createPlugin']>[0]): void;
+}) {
+  const [d, setD] = useState<Draft>({
+    name: '',
+    url: app?.url ?? '',
+    auth: 'oauth',
+    headerName: 'Authorization',
+    clientId: '',
+    clientSecret: '',
+    usableBy: 'members',
+  });
+  const set = (changes: Partial<Draft>) => setD({ ...d, ...changes });
+  const needsClient = app?.signIn === 'oauth-client';
+  const custom = app === null;
+  const ready =
+    d.url.trim() &&
+    (!needsClient || d.clientId.trim()) &&
+    (!custom || (d.name.trim() && (d.auth !== 'header' || d.headerName.trim())));
+  const oauthClient: OauthClientInput | undefined = d.clientId.trim()
+    ? { clientId: d.clientId.trim(), ...(d.clientSecret && { clientSecret: d.clientSecret }) }
+    : undefined;
+  return (
+    <form
+      className="flex flex-col gap-2 rounded-md border border-line p-3"
+      data-testid="turn-on-app"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!ready) return;
+        onTurnOn(
+          custom
+            ? {
+                name: d.name.trim(),
+                url: d.url.trim(),
+                auth: d.auth,
+                usableBy: d.usableBy,
+                ...(d.auth === 'header' && { headerName: d.headerName.trim() }),
+                ...(d.auth === 'oauth' && oauthClient && { oauthClient }),
+              }
+            : {
+                catalogKey: app.key,
+                url: d.url.trim(),
+                usableBy: d.usableBy,
+                ...(oauthClient && { oauthClient }),
+              },
+        );
+      }}
+    >
+      <div className="flex items-center gap-2">
+        {app && <AppTile app={app} name={app.name} />}
+        <span className="text-sm font-medium">{app ? app.name : 'An app by its MCP address'}</span>
+      </div>
+      {custom && (
+        <input
+          aria-label="App name"
+          placeholder="Name"
+          value={d.name}
+          onChange={(e) => set({ name: e.target.value })}
+          className={field}
+        />
+      )}
+      {(custom || !app.url) && (
+        <input
+          aria-label="MCP server address"
+          placeholder="https://…/mcp"
+          value={d.url}
+          onChange={(e) => set({ url: e.target.value })}
+          className={field}
+        />
+      )}
+      {custom && (
+        <label className="flex items-center justify-between gap-2 text-sm">
+          <span className="text-muted">People connect with</span>
+          <select
+            aria-label="People connect with"
+            value={d.auth}
+            onChange={(e) => set({ auth: e.target.value as Draft['auth'] })}
+            className={field}
+          >
+            <option value="oauth">Its own sign-in (OAuth)</option>
+            <option value="header">A token of their own</option>
+            <option value="none">Nothing (an open server)</option>
+          </select>
+        </label>
+      )}
+      {custom && d.auth === 'header' && (
+        <label className="flex items-center justify-between gap-2 text-sm">
+          <span className="text-muted">The header it goes in</span>
+          <input
+            aria-label="Header name"
+            value={d.headerName}
+            onChange={(e) => set({ headerName: e.target.value })}
+            className={`${field} w-40`}
+          />
+        </label>
+      )}
+      {(needsClient || (custom && d.auth === 'oauth')) && (
+        <div className="flex flex-col gap-1.5">
+          <span className="text-xs text-muted">
+            {app?.clientHelp ??
+              'Optional: a client you registered with the app. Without one, Workspace registers itself when someone first connects.'}
+          </span>
+          <code className="select-all text-xs">{redirectUrl}</code>
+          <div className="flex gap-2">
+            <input
+              aria-label="Client ID"
+              placeholder="Client ID"
+              value={d.clientId}
+              onChange={(e) => set({ clientId: e.target.value })}
+              className={`${field} flex-1`}
+            />
+            <input
+              aria-label="Client secret"
+              placeholder="Client secret"
+              type="password"
+              autoComplete="off"
+              value={d.clientSecret}
+              onChange={(e) => set({ clientSecret: e.target.value })}
+              className={`${field} flex-1`}
+            />
+          </div>
+        </div>
+      )}
+      <label className="flex items-center justify-between gap-2 text-sm">
+        <span className="text-muted">Who may use it</span>
+        <select
+          aria-label="Who may use it"
+          value={d.usableBy}
+          onChange={(e) => set({ usableBy: e.target.value as Draft['usableBy'] })}
+          className={field}
+        >
+          <option value="members">Everyone (members)</option>
+          <option value="admins">Owners and admins</option>
+        </select>
+      </label>
+      <div className="flex justify-end gap-2">
+        <Button type="button" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button type="submit" variant="primary" disabled={!ready || busy}>
+          Turn on
+        </Button>
+      </div>
+    </form>
+  );
+}

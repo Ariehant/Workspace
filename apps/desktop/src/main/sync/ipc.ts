@@ -78,8 +78,17 @@ const TEAM_ROUTES: [RegExp, TeamRequest['method'][]][] = [
   [/^integrations\/[\w-]{1,128}\/webhook$/, ['PUT', 'DELETE']],
   [/^integrations\/[\w-]{1,128}\/webhook\/(verify|resend|resume)$/, ['POST']],
   // A button's webhook and notification steps (Phase 6 M4).
-  [/^buttons\/(webhook|notify)$/, ['POST']],
+  [/^buttons\/(webhook|notify|plugin)$/, ['POST']],
   [/^buttons\/secret$/, ['GET']],
+  // Integrations (Phase 9): the apps the workspace turned on, and one's own connections.
+  [/^plugins$/, ['GET', 'POST']],
+  [new RegExp(`^plugins/${UUID}$`), ['PATCH', 'DELETE']],
+  [new RegExp(`^plugins/${UUID}/connect$`), ['POST']],
+  [new RegExp(`^plugins/${UUID}/connection$`), ['DELETE']],
+  // AI apps connected to Workspace (Phase 9): one's own, and the workspace's switch.
+  [/^agents$/, ['GET', 'PUT']],
+  [/^agents\/connections$/, ['GET']],
+  [new RegExp(`^agents/connections/${UUID}$`), ['DELETE']],
 ];
 const MAX_TEAM_BODY = 128 * 1024;
 

@@ -20,7 +20,7 @@ export type SettingsSection =
   | 'emoji'
   | 'linkedFolders'
   | 'connections'
-  | 'aiApps'
+  | 'integrations'
   | 'localAgents'
   | 'members'
   | 'teamspaces'

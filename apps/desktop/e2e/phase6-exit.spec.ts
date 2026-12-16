@@ -156,10 +156,10 @@ test('Ada sets it up: a database with an automation, and an integration with a w
   await A.keyboard.press('Escape');
 
   // The integration, and its webhook (verified with the token sent to it).
-  await A.getByRole('button', { name: 'Members', exact: true }).click();
-  const members = A.getByTestId('members-dialog');
-  await members.getByRole('tab', { name: 'Integrations' }).click();
-  const panel = members.getByTestId('integrations-panel');
+  // Settings → Integrations, for developers.
+  await A.keyboard.press('Control+,');
+  await A.getByRole('tab', { name: 'Integrations' }).click();
+  const panel = A.getByTestId('integrations-panel');
   await panel.getByLabel('Integration name').fill('Shop bot');
   await panel.getByRole('button', { name: 'Create' }).click();
   token = (await panel.getByTestId('integration-token-value').textContent()) ?? '';

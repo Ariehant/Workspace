@@ -18,10 +18,9 @@ import {
   type Profile,
   type TeamApi,
 } from './team';
-import { IntegrationsPanel } from './integrations-settings';
 import { SettingsShell } from './settings/shell';
 
-type Tab = 'members' | 'guests' | 'groups' | 'invites' | 'integrations';
+type Tab = 'members' | 'guests' | 'groups' | 'invites';
 
 const input =
   'h-8 rounded-md border border-line bg-transparent px-2 text-sm text-fg outline-none placeholder:text-faint focus:border-accent';
@@ -111,10 +110,7 @@ export function MembersDialog({
     ['guests', 'Guests', (members ?? []).filter((m) => m.role === 'guest').length],
     ['groups', 'Groups', groups.length],
     ...(manager
-      ? ([
-          ['invites', 'Invites', invites.length],
-          ['integrations', 'Integrations', null],
-        ] as [Tab, string, number | null][])
+      ? ([['invites', 'Invites', invites.length]] as [Tab, string, number | null][])
       : []),
   ];
 
@@ -177,7 +173,6 @@ export function MembersDialog({
           {members !== null && tab === 'groups' && (
             <Groups groups={groups} members={members} manager={manager} act={act} team={team} />
           )}
-          {tab === 'integrations' && manager && <IntegrationsPanel team={team} />}
           {tab === 'invites' && manager && (
             <Invites invites={invites} onRevoke={(id) => void act(() => team.revokeInvite(id))} />
           )}

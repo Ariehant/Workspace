@@ -162,24 +162,41 @@ export interface PluginToolInfo {
   readOnly: boolean;
 }
 
-/** A plugin (another app's MCP server), as a member sees it; managers see more. */
+/**
+ * An integration (another app's MCP server the workspace turned on), as a member sees it,
+ * with their own connection to it; managers see more.
+ */
 export interface PluginInfo {
   id: string;
+  /** The directory app it's from, or null for one added by address. */
+  catalogKey: string | null;
   name: string;
+  auth: 'none' | 'header' | 'oauth';
+  /** `header`: the header each person's token goes in. */
+  headerName: string | null;
   usableBy: 'admins' | 'members';
-  /** May this person use it (in their buttons and automations)? */
+  /** May this person use it (connect, and use it in pages, buttons and automations)? */
   canUse: boolean;
+  /** This person's connection (or, for one without sign-in, whether it's reachable). */
   status: 'new' | 'connected' | 'needs_auth' | 'failing';
+  connected: boolean;
+  lastError: string | null;
+  connectedAt: number | null;
   tools: PluginToolInfo[];
   disabledTools: string[];
   lastUsedAt: number | null;
-  url?: string;
-  auth?: 'none' | 'header' | 'oauth';
-  headerName?: string | null;
-  lastError?: string | null;
-  createdAt?: number;
-  /** OAuth: where to sign it in (opened in a browser signed in to Workspace). */
+  /** OAuth: where to sign in (opened in a browser signed in to Workspace). */
   signInUrl?: string;
+  url?: string;
+  createdAt?: number;
+  /** The OAuth client it signs in as (its admins', or one it registered itself). */
+  oauthClient?: { clientId: string; supplied: boolean } | null;
+}
+
+/** An OAuth client an admin registered with an app. */
+export interface OauthClientInput {
+  clientId: string;
+  clientSecret?: string;
 }
 
 export function teamApi(team: TeamPlatform) {
@@ -335,30 +352,38 @@ export function teamApi(team: TeamPlatform) {
     // A button's plugin step: the tool's answer (written where the step says by the server).
     buttonPlugin: (request: PluginCall & { docId: string; pageId: string | null; label: string }) =>
       r<{ text: string; structured: unknown }>('POST', 'buttons/plugin', request),
-    // Plugins: other apps' MCP servers (owners and admins manage them).
+    // Integrations: other apps' MCP servers (owners and admins turn them on; each person
+    // connects their own account).
     plugins: () =>
       r<{ plugins: PluginInfo[]; canManage: boolean; redirectUrl: string }>('GET', 'plugins'),
     createPlugin: (body: {
-      name: string;
-      url: string;
-      auth: 'none' | 'header' | 'oauth';
+      catalogKey?: string;
+      name?: string;
+      url?: string;
+      auth?: 'none' | 'header' | 'oauth';
       headerName?: string;
-      headerValue?: string;
       usableBy?: 'admins' | 'members';
+      oauthClient?: OauthClientInput;
     }) => r<PluginInfo>('POST', 'plugins', body),
     updatePlugin: (
       id: string,
       body: {
         name?: string;
+        url?: string;
         usableBy?: 'admins' | 'members';
         disabledTools?: string[];
-        headerValue?: string;
+        oauthClient?: OauthClientInput | null;
       },
     ) => r<PluginInfo>('PATCH', `plugins/${id}`, body),
     deletePlugin: (id: string) => r<{ ok: true }>('DELETE', `plugins/${id}`),
-    /** List its tools again; for OAuth, an address to sign in at (when it needs one). */
-    connectPlugin: (id: string) =>
-      r<PluginInfo | { authorizationUrl: string }>('POST', `plugins/${id}/connect`),
+    /** Connect one's own account: a token; or (OAuth) an address to sign in at. */
+    connectPlugin: (id: string, token?: string) =>
+      r<PluginInfo | { authorizationUrl: string }>(
+        'POST',
+        `plugins/${id}/connect`,
+        token ? { token } : {},
+      ),
+    disconnectPlugin: (id: string) => r<{ ok: true }>('DELETE', `plugins/${id}/connection`),
     // AI apps over MCP: where they connect, one's own connections, and the workspace's switch.
     mcpUrl: async () => (await r<{ mcpUrl?: string }>('GET', 'config')).mcpUrl ?? null,
     agentConnections: () => r<{ connections: AgentConnectionInfo[] }>('GET', 'agents/connections'),

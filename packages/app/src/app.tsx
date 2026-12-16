@@ -102,7 +102,7 @@ import {
   Users,
 } from 'lucide-react';
 import { EmailSetting, MembersDialog, ProfileDialog } from './members-dialog';
-import { PluginsPanel } from './plugins-settings';
+import { IntegrationsSettings } from './integrations';
 import { LocalAgentsPanel } from './local-agents-settings';
 import { useTeam } from './team';
 import { InboxButton, useInbox } from './inbox';
@@ -882,10 +882,10 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
     ...(team
       ? [
           {
-            id: 'aiApps' as const,
-            label: 'Plugins',
+            id: 'integrations' as const,
+            label: 'Integrations',
             icon: <Blocks size={15} />,
-            content: <PluginsPanel team={team} />,
+            content: <IntegrationsSettings team={team} />,
           },
         ]
       : []),

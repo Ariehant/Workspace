@@ -1,6 +1,6 @@
 /**
- * The "Call a plugin" step of a button or an automation: which plugin (another app's MCP
- * server, added in Settings → Plugins) and tool, what each of the tool's arguments is (typed
+ * The "Call an integration" step of a button or an automation: which integration (another
+ * app's MCP server, turned on in Settings → Integrations) and tool, what each of the tool's arguments is (typed
  * text, or the page's title, content, link or a property), and where its answer goes.
  */
 import type { PluginArg, PluginCall, PluginOutput } from '@workspace/core';
@@ -12,7 +12,7 @@ import type { PluginInfo } from '../team';
 const field =
   'h-8 min-w-0 rounded border border-line bg-transparent px-2 text-sm text-fg outline-none focus:border-accent';
 
-/** The workspace's plugins (null while loading; [] without a server). */
+/** The workspace's integrations (null while loading; [] without a server). */
 export function usePlugins(): PluginInfo[] | null {
   const { team } = useApp();
   const [plugins, setPlugins] = useState<PluginInfo[] | null>(team ? null : []);
@@ -120,8 +120,8 @@ export function PluginCallEditor({
   if (plugins && usable.length === 0) {
     return (
       <p className="text-xs text-muted" data-testid="no-plugins">
-        No plugins you may use yet. Owners and admins add them in Settings → Plugins (GitHub, Slack,
-        an AI app… any app with an MCP server).
+        No integrations you may use yet. Owners and admins turn them on in Settings → Integrations
+        (GitHub, Slack, Linear, Notion… any app with an MCP server).
       </p>
     );
   }
@@ -129,12 +129,12 @@ export function PluginCallEditor({
     <div className="flex flex-col gap-1.5" data-testid="plugin-call">
       <div className="flex flex-wrap items-center gap-2">
         <select
-          aria-label="Plugin"
+          aria-label="Integration"
           value={call.pluginId}
           onChange={(e) => onChange({ ...newPluginCall(), pluginId: e.target.value })}
           className={field}
         >
-          <option value="">Choose a plugin…</option>
+          <option value="">Choose an app…</option>
           {usable.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name}
@@ -157,10 +157,11 @@ export function PluginCallEditor({
           </select>
         )}
       </div>
-      {plugin && plugin.status !== 'connected' && (
-        <span className="text-xs text-danger">
-          {plugin.name} isn’t connected now: an owner or admin can reconnect it in Settings →
-          Plugins.
+      {plugin && !plugin.connected && (
+        <span className="text-xs text-danger" data-testid="integration-not-connected">
+          {plugin.auth === 'none'
+            ? `${plugin.name} can’t be reached now.`
+            : `Connect your ${plugin.name} account in Settings → Integrations: this step runs as you (an automation, as its maker).`}
         </span>
       )}
       {tool?.description && <span className="text-xs text-muted">{tool.description}</span>}
