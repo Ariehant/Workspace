@@ -44,6 +44,10 @@ test('an integration is turned on, connected, and called from a button', async (
 
   // Linear turns on in one click (and off again).
   const directory = apps.getByTestId('integration-directory');
+  // Logos where there's one (GitHub), a letter otherwise (Slack).
+  const tile = (name: string) => directory.getByTestId('directory-app').filter({ hasText: name });
+  await expect(tile('GitHub').getByTestId('integration-logo').locator('svg path')).toHaveCount(1);
+  await expect(tile('Slack').getByTestId('integration-letter')).toHaveText('S');
   await directory.getByRole('button', { name: 'Turn on Linear' }).click();
   const linear = apps.getByTestId('integration').filter({ hasText: 'Linear' });
   await expect(linear.getByTestId('integration-status')).toHaveText('Not connected');

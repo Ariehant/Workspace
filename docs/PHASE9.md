@@ -145,6 +145,12 @@ keep the change small.
   Integrations, a button's _Call an integration_ step and its answer, `/` insert, Quick find and
   a link preview.
 
+## Later: logos
+
+The directory shows each app's logo where Simple Icons (CC0) has one, as an SVG path in
+`packages/core/src/integration-icons.ts`, with no new dependency. Slack isn't there, so it keeps
+its letter, as custom apps do.
+
 ## Not done yet
 
 - Integration calls from a desktop with no server (through the local hub).
@@ -152,4 +158,3 @@ keep the change small.
 - Testing against the real vendors' servers: the tests use stand-ins, and the directory's search
   and preview tool names follow the vendors' published servers, so they're only used when an app
   lists them.
-- Logos for the directory's apps (they're shown as a coloured letter).

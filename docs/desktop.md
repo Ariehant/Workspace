@@ -113,6 +113,10 @@ encrypted with the system keyring. With no secure keyring, the sign-in isn't sav
 - **From the app:** click **Workspace** at the top of the sidebar to back up the whole workspace
   to a `.zip`, or to restore one. The same menu exports it as Markdown & CSV, HTML or PDF.
 - **By hand:** copy `workspace.db` and the `files/` folder while the app is closed.
+- **Restoring** replaces this computer's workspace with the backup's. The current one isn't
+  deleted: it's moved aside, into `before-restore-<date>` in the data folder, so a wrong restore
+  can be undone by moving it back. Try a restore now and then (on a spare user account, say), so
+  you know your backups work before you need them.
 
 ## Import from other apps
 
