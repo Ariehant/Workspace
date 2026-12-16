@@ -40,6 +40,12 @@ export interface Config {
    */
   webhooks: { allowPrivate: boolean; allowHttp: boolean };
   /**
+   * Plugins (other apps' MCP servers a workspace calls): the same network rules as webhooks,
+   * by default public https addresses only. `secretsKey` seals their credentials at rest
+   * (AES-256-GCM); without it they're kept as given, as webhook secrets are.
+   */
+  plugins: { allowPrivate: boolean; allowHttp: boolean; secretsKey: string | null };
+  /**
    * The region whose formats published pages and forms use for dates and numbers (people
    * see their own in the apps), e.g. `GB`; null for the United States.
    */
@@ -192,6 +198,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (!/^https?:\/\//.test(sourceUrl)) problems.push('SOURCE_URL must be an http(s) URL');
   const trustProxy = parseTrustProxy(env.TRUST_PROXY);
   if (typeof trustProxy === 'string') problems.push(trustProxy);
+  const secretsKey = env.SECRETS_KEY?.trim() || null;
+  if (secretsKey && secretsKey.length < 32) {
+    problems.push('SECRETS_KEY must be at least 32 characters (try: openssl rand -base64 32)');
+  }
   const smtpFrom = env.SMTP_FROM?.trim() || null;
   if (smtpUrl && !smtpFrom) problems.push('SMTP_FROM is required with SMTP_URL');
   const config: Config = {
@@ -214,6 +224,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     webhooks: {
       allowPrivate: env.WEBHOOK_ALLOW_PRIVATE === 'true',
       allowHttp: env.WEBHOOK_ALLOW_HTTP === 'true',
+    },
+    plugins: {
+      allowPrivate: env.PLUGIN_ALLOW_PRIVATE === 'true',
+      allowHttp: env.PLUGIN_ALLOW_HTTP === 'true',
+      secretsKey,
     },
   };
   if (problems.length) throw new ConfigError(`Invalid configuration:\n- ${problems.join('\n- ')}`);

@@ -1,0 +1,502 @@
+/**
+ * Plugins: Workspace calling other apps' MCP servers, against a real server and Postgres.
+ * A small MCP server stands in for another app (GitHub, Slack…); for OAuth the server's own
+ * `/mcp` is the other app, so the whole sign-in (discovery, registration, consent, code,
+ * tokens) runs as it would against any app that follows the MCP authorization spec.
+ */
+import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer as createHttpServer, type IncomingMessage, type Server } from 'node:http';
+import { createServer, type AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Server as McpServer } from '@modelcontextprotocol/sdk/server/index.js';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { createPage, getPageContent } from '@workspace/core';
+import {
+  addProperty,
+  addRow,
+  initDatabase,
+  readDatabase,
+  setAutomation,
+  type Automation,
+} from '@workspace/database';
+import { PgStore } from '@workspace/storage-remote';
+import { createTestDatabase } from '@workspace/storage-remote/testing';
+import type { FastifyInstance } from 'fastify';
+import { afterAll, afterEach, beforeAll, describe, expect, inject, it } from 'vitest';
+import * as Y from 'yjs';
+import { buildServer } from './app';
+import { loadConfig } from './config';
+import { FsStorage } from './files';
+import { seal, unseal } from './plugins/secrets';
+import { TestDevice } from './sync/test-client';
+
+let dir: string;
+const cleanups: (() => Promise<unknown> | void)[] = [];
+beforeAll(() => {
+  dir = mkdtempSync(join(tmpdir(), 'workspace-plugins-'));
+});
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+const until = async (done: () => boolean | Promise<boolean>, what: string, ms = 15_000) => {
+  const start = Date.now();
+  while (!(await done())) {
+    if (Date.now() - start > ms) throw new Error(`Timed out: ${what}`);
+    await new Promise((r) => setTimeout(r, 25));
+  }
+};
+
+const freePort = () =>
+  new Promise<number>((resolve) => {
+    const s = createServer().listen(0, '127.0.0.1', () => {
+      const { port } = s.address() as AddressInfo;
+      s.close(() => resolve(port));
+    });
+  });
+
+const ROBOTS = '0e1f2a3b-0000-4000-8000-0000000000b1';
+const KEY = 'k-123';
+
+/** Another app's MCP server: `echo`, `count` and `fail`, behind an `x-api-key` header. */
+async function otherApp() {
+  const calls: { tool: string; args: Json }[] = [];
+  const http: Server = createHttpServer(async (req: IncomingMessage, res) => {
+    if (req.headers['x-api-key'] !== KEY) {
+      res.writeHead(401, { 'content-type': 'application/json' }).end('{"error":"unauthorized"}');
+      return;
+    }
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk as Buffer);
+    const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : undefined;
+    const server = new McpServer(
+      { name: 'other-app', version: '1.0.0' },
+      { capabilities: { tools: {} } },
+    );
+    server.setRequestHandler(ListToolsRequestSchema, async () => ({
+      tools: [
+        {
+          name: 'echo',
+          title: 'Echo',
+          description: 'Says the text back.',
+          inputSchema: {
+            type: 'object',
+            properties: { text: { type: 'string' } },
+            required: ['text'],
+          },
+          annotations: { readOnlyHint: true },
+        },
+        {
+          name: 'count',
+          description: 'Adds one.',
+          inputSchema: { type: 'object', properties: { n: { type: 'number' } } },
+        },
+        { name: 'fail', description: 'Always fails.', inputSchema: { type: 'object' } },
+      ],
+    }));
+    server.setRequestHandler(CallToolRequestSchema, async (request) => {
+      const args = (request.params.arguments ?? {}) as Json;
+      calls.push({ tool: request.params.name, args });
+      if (request.params.name === 'echo') {
+        return { content: [{ type: 'text', text: `Echo: ${args.text}` }] };
+      }
+      if (request.params.name === 'count') {
+        return { content: [{ type: 'text', text: String(Number(args.n) + 1) }] };
+      }
+      return { isError: true, content: [{ type: 'text', text: 'It broke' }] };
+    });
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+    await server.connect(transport);
+    await transport.handleRequest(req, res, body);
+    res.on('close', () => void server.close());
+  });
+  await new Promise<void>((r) => http.listen(0, '127.0.0.1', r));
+  cleanups.push(
+    () =>
+      new Promise<void>((r) => {
+        http.closeAllConnections();
+        http.close(() => r());
+      }),
+  );
+  const port = (http.address() as AddressInfo).port;
+  return { url: `http://127.0.0.1:${port}/mcp`, port, calls };
+}
+
+async function world(env: Record<string, string> = {}) {
+  const store = new PgStore(await createTestDatabase(inject('pgUrl')), { max: 8 });
+  await store.migrate();
+  const port = await freePort();
+  const base = `http://127.0.0.1:${port}`;
+  const config = loadConfig({
+    DATABASE_URL: 'postgres://unused',
+    LOG_LEVEL: 'silent',
+    FILES_DIR: dir,
+    SIGNUP: 'open',
+    PUBLIC_URL: base,
+    ...env,
+  });
+  const app = buildServer({
+    config,
+    store,
+    files: new FsStorage(dir),
+    mailer: null,
+    jobs: { pollMs: 20, backoffMs: [50] },
+    automations: { delayMs: 50 },
+  });
+  await app.listen({ host: '127.0.0.1', port });
+  app.jobs.start();
+  cleanups.push(async () => {
+    app.server.closeAllConnections();
+    await app.close();
+    await store.close();
+  });
+  const call = async (method: string, url: string, token: string, payload?: object) => {
+    const res = await app.inject({
+      method: method as 'GET',
+      url,
+      payload,
+      headers: { authorization: `Bearer ${token}`, 'x-workspace-client': 'test' },
+    });
+    return { status: res.statusCode, body: res.json() as Json, headers: res.headers };
+  };
+  const signup = async (name: string) => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/auth/signup',
+      payload: {
+        email: `${name}@lab.io`,
+        name,
+        password: 'correct horse battery',
+        client: 'desktop',
+      },
+      headers: { 'x-workspace-client': 'test' },
+    });
+    const body = res.json() as Json;
+    return { id: body.user.id as string, token: body.token as string };
+  };
+  const ada = await signup('ada');
+  const bob = await signup('bob');
+  const ws = (await call('POST', '/api/workspaces', ada.token, { name: 'Lab' })).body.workspace
+    .id as string;
+  const invite = await call('POST', `/api/workspaces/${ws}/invites`, ada.token, {
+    emails: ['bob@lab.io'],
+    role: 'member',
+  });
+  const token = (invite.body.invites[0].link as string).split('/invite/')[1];
+  expect((await call('POST', `/api/invites/${token}/accept`, bob.token)).status).toBe(200);
+
+  const desktop = new TestDevice({
+    url: `ws://127.0.0.1:${port}/api/sync/${ws}`,
+    token: ada.token,
+    deviceId: 'ada-desktop',
+  });
+  cleanups.push(() => desktop.client.stop());
+  desktop.client.start();
+  await until(() => desktop.client.state.state === 'live', 'desktop live');
+  createPage(desktop.doc('workspace'), { id: ROBOTS, title: 'Robots' });
+  const intro = new Y.XmlElement('paragraph');
+  intro.insert(0, [new Y.XmlText('Arms and grippers.')]);
+  getPageContent(desktop.doc(ROBOTS)).insert(0, [intro]);
+  await until(() => desktop.outbox.length === 0, 'page sent');
+  const api = (path: string) => `/api/workspaces/${ws}${path}`;
+  return { app, store, base, ws, ada, bob, call, api, desktop };
+}
+
+type World = Awaited<ReturnType<typeof world>>;
+
+const OPEN = { PLUGIN_ALLOW_PRIVATE: 'true', PLUGIN_ALLOW_HTTP: 'true' };
+
+const press = (w: World, token: string, body: Json) =>
+  w.call('POST', w.api('/buttons/plugin'), token, { docId: ROBOTS, pageId: ROBOTS, ...body });
+
+describe('plugins', () => {
+  it('owners add one with a header; members use it once it’s shared; tools can be turned off', async () => {
+    const w = await world(OPEN);
+    const other = await otherApp();
+
+    // Members can't add plugins; a bad header name is refused.
+    const asBob = await w.call('POST', w.api('/plugins'), w.bob.token, {
+      name: 'Other',
+      url: other.url,
+      auth: 'none',
+    });
+    expect(asBob.status).toBe(403);
+    expect(
+      (
+        await w.call('POST', w.api('/plugins'), w.ada.token, {
+          name: 'Other',
+          url: other.url,
+          auth: 'header',
+          headerName: 'Host',
+          headerValue: KEY,
+        })
+      ).status,
+    ).toBe(400);
+
+    const made = await w.call('POST', w.api('/plugins'), w.ada.token, {
+      name: 'Other app',
+      url: other.url,
+      auth: 'header',
+      headerName: 'x-api-key',
+      headerValue: KEY,
+    });
+    expect(made.status).toBe(201);
+    expect(made.body).toMatchObject({ status: 'connected', usableBy: 'admins', auth: 'header' });
+    expect(made.body.tools.map((t: Json) => t.name)).toEqual(['echo', 'count', 'fail']);
+    expect(made.body.tools[0]).toMatchObject({ title: 'Echo', readOnly: true });
+    const id = made.body.id as string;
+
+    // Members see it (to pick it) but not where it is; they can't use it yet.
+    const seen = await w.call('GET', w.api('/plugins'), w.bob.token);
+    expect(seen.body.canManage).toBe(false);
+    expect(seen.body.plugins[0]).toMatchObject({ name: 'Other app', canUse: false });
+    expect(seen.body.plugins[0].url).toBeUndefined();
+    // The secret never comes back, and it's kept as given without SECRETS_KEY.
+    expect(
+      JSON.stringify((await w.call('GET', w.api('/plugins'), w.ada.token)).body),
+    ).not.toContain(KEY);
+
+    // Ada presses a button: the page's title goes to the tool, its answer onto the page.
+    const first = await press(w, w.ada.token, {
+      pluginId: id,
+      tool: 'echo',
+      arguments: { text: { kind: 'title' } },
+      output: { kind: 'append' },
+    });
+    expect(first.body).toMatchObject({ text: 'Echo: Robots' });
+    expect(first.status).toBe(200);
+    expect(first.body.text).toBe('Echo: Robots');
+    const second = await press(w, w.ada.token, {
+      pluginId: id,
+      tool: 'echo',
+      arguments: { text: { kind: 'content' } },
+    });
+    expect(second.body.text).toContain('Echo: Robots');
+    expect(other.calls.at(-1)!.args.text).toContain('Echo: Robots');
+
+    // Bob may not, until it's shared with members.
+    const refused = await press(w, w.bob.token, { pluginId: id, tool: 'echo', arguments: {} });
+    expect(refused.status).toBe(404);
+    expect(refused.body.message).toMatch(/owners and admins/);
+    await w.call('PATCH', w.api(`/plugins/${id}`), w.ada.token, { usableBy: 'members' });
+    const allowed = await press(w, w.bob.token, {
+      pluginId: id,
+      tool: 'echo',
+      arguments: { text: { kind: 'fixed', value: 'hi' } },
+    });
+    expect(allowed.body.text).toBe('Echo: hi');
+
+    // A tool turned off: nobody calls it, and members no longer see it.
+    await w.call('PATCH', w.api(`/plugins/${id}`), w.ada.token, { disabledTools: ['echo'] });
+    const off = await press(w, w.bob.token, { pluginId: id, tool: 'echo', arguments: {} });
+    expect(off.status).toBe(404);
+    expect(
+      (await w.call('GET', w.api('/plugins'), w.bob.token)).body.plugins[0].tools.map(
+        (t: Json) => t.name,
+      ),
+    ).toEqual(['count', 'fail']);
+
+    // A tool that fails says so.
+    const failed = await press(w, w.bob.token, { pluginId: id, tool: 'fail', arguments: {} });
+    expect(failed.status).toBe(502);
+    expect(failed.body.message).toContain('It broke');
+
+    // A wrong key: it needs signing in again (and says so).
+    await w.call('PATCH', w.api(`/plugins/${id}`), w.ada.token, { headerValue: 'wrong' });
+    const listed = (await w.call('GET', w.api('/plugins'), w.ada.token)).body.plugins[0];
+    expect(listed.status).toBe('needs_auth');
+
+    expect((await w.call('DELETE', w.api(`/plugins/${id}`), w.bob.token)).status).toBe(403);
+    expect((await w.call('DELETE', w.api(`/plugins/${id}`), w.ada.token)).status).toBe(200);
+    expect((await w.call('GET', w.api('/plugins'), w.ada.token)).body.plugins).toEqual([]);
+  });
+
+  it('refuses http, and private and local addresses, unless the server allows them', async () => {
+    const other = await otherApp();
+    const strict = await world();
+    const add = (w: World, url: string) =>
+      w.call('POST', w.api('/plugins'), w.ada.token, { name: 'X', url, auth: 'none' });
+    expect((await add(strict, other.url)).body.message).toMatch(/https/);
+    expect((await add(strict, 'https://user:pw@example.com/mcp')).status).toBe(400);
+    expect((await add(strict, 'https://10.0.0.8/mcp')).body.message).toMatch(/private/);
+    expect((await add(strict, 'https://[::1]/mcp')).body.message).toMatch(/private/);
+
+    // http allowed, private addresses not: a name that resolves to one is refused at connect.
+    const httpOnly = await world({ PLUGIN_ALLOW_HTTP: 'true' });
+    expect((await add(httpOnly, other.url)).body.message).toMatch(/private/);
+    const named = await add(httpOnly, `http://localhost:${other.port}/mcp`);
+    expect(named.status).toBe(201);
+    expect(named.body.status).toBe('failing');
+    expect(named.body.lastError).toMatch(/private address/);
+    expect(other.calls).toEqual([]);
+  });
+
+  it('signs in with OAuth (the server’s own /mcp as the other app), in the browser that started it', async () => {
+    const w = await world(OPEN);
+    const made = await w.call('POST', w.api('/plugins'), w.ada.token, {
+      name: 'Workspace',
+      url: `${w.base}/mcp`,
+      auth: 'oauth',
+    });
+    expect(made.body.status).toBe('new');
+    const id = made.body.id as string;
+    expect((await w.call('POST', w.api(`/plugins/${id}/connect`), w.bob.token)).status).toBe(403);
+
+    const started = await w.call('POST', w.api(`/plugins/${id}/connect`), w.ada.token);
+    const authorize = new URL(started.body.authorizationUrl as string);
+    expect(authorize.origin + authorize.pathname).toBe(`${w.base}/oauth/authorize`);
+    const state = authorize.searchParams.get('state')!;
+    const cookie = String(started.headers['set-cookie']);
+    expect(cookie).toContain(`ws_plugin_signin=${state}`);
+    expect(cookie).toMatch(/SameSite=Lax/i);
+
+    // Ada allows it (the consent page, as in her browser).
+    const location = await consent(w.app, authorize, w.ada.token, w.ws);
+    expect(location.pathname).toBe('/api/plugins/oauth/callback');
+
+    // Opened in another browser (no cookie): refused.
+    const elsewhere = await w.app.inject(`${location.pathname}${location.search}`);
+    expect(elsewhere.statusCode).toBe(400);
+    expect(elsewhere.body).toContain('wasn’t started in this browser');
+
+    const back = await w.app.inject({
+      url: `${location.pathname}${location.search}`,
+      headers: { cookie: `ws_plugin_signin=${state}` },
+    });
+    expect(back.statusCode).toBe(200);
+    expect(back.body).toContain('Connected Workspace');
+    // Once only.
+    const again = await w.app.inject({
+      url: `${location.pathname}${location.search}`,
+      headers: { cookie: `ws_plugin_signin=${state}` },
+    });
+    expect(again.statusCode).toBe(400);
+
+    const plugin = (await w.call('GET', w.api('/plugins'), w.ada.token)).body.plugins[0];
+    expect(plugin.status).toBe('connected');
+    expect(plugin.tools.map((t: Json) => t.name)).toContain('search');
+
+    // A button calls it: Workspace searching itself, as Ada's connection.
+    const found = await press(w, w.ada.token, {
+      pluginId: id,
+      tool: 'search',
+      arguments: { query: { kind: 'fixed', value: 'Robots' } },
+    });
+    expect(found.status).toBe(200);
+    expect(found.body.structured.results[0]).toMatchObject({ id: ROBOTS, title: 'Robots' });
+
+    // The sign-in is kept as given (no SECRETS_KEY): its tokens, its client.
+    const kept = await w.store.plugins.withSecret(w.ws, id);
+    expect(unseal<Json>(kept!.secret, null)!.oauth.tokens.access_token).toBeTruthy();
+  });
+
+  it('an automation calls a plugin when a page is added, and writes the answer into it', async () => {
+    const w = await world(OPEN);
+    const other = await otherApp();
+    const made = await w.call('POST', w.api('/plugins'), w.ada.token, {
+      name: 'Other app',
+      url: other.url,
+      auth: 'header',
+      headerName: 'x-api-key',
+      headerValue: KEY,
+    });
+    const pluginId = made.body.id as string;
+    createPage(w.desktop.doc('workspace'), { id: 'tasks', title: 'Tasks', kind: 'database' });
+    const db = w.desktop.doc('tasks');
+    initDatabase(db, { databaseId: 'tasks' });
+    const points = addProperty(db, { name: 'Points', type: 'number' });
+    const next = addProperty(db, { name: 'Next', type: 'number' });
+    const said = addProperty(db, { name: 'Said', type: 'text' });
+    const automation: Automation = {
+      id: 'a1',
+      name: 'Count up',
+      enabled: true,
+      trigger: { kind: 'pageAdded' },
+      condition: null,
+      actions: [
+        {
+          kind: 'plugin',
+          pluginId,
+          tool: 'count',
+          arguments: { n: { kind: 'property', propertyId: points } },
+          output: { kind: 'property', propertyId: next },
+        },
+        {
+          kind: 'plugin',
+          pluginId,
+          tool: 'echo',
+          arguments: { text: { kind: 'title' } },
+          output: { kind: 'property', propertyId: said },
+        },
+      ],
+      createdBy: w.ada.id,
+      createdAt: Date.now(),
+    };
+    setAutomation(db, automation);
+    await until(() => w.desktop.outbox.length === 0, 'database sent');
+    addRow(db, { id: 'r1', actor: w.ada.id, title: 'Grease the gears', values: { [points]: 41 } });
+    await until(() => w.desktop.outbox.length === 0, 'row sent');
+
+    const row = async () => {
+      const doc = new Y.Doc();
+      const update = await w.store.docState(w.ws, 'tasks');
+      if (update) Y.applyUpdate(doc, update);
+      return readDatabase(doc).rows.find((r) => r.id === 'r1');
+    };
+    await until(async () => (await row())?.values[said] !== undefined, 'the answers written');
+    const r = (await row())!;
+    expect(r.values[next]).toBe(42);
+    expect(r.values[said]).toBe('Echo: Grease the gears');
+    expect(other.calls.map((c) => c.args)).toEqual([{ n: 41 }, { text: 'Grease the gears' }]);
+  });
+
+  it('seals secrets with SECRETS_KEY, and only that key opens them', () => {
+    const key = 'x'.repeat(40);
+    const sealed = seal({ header: KEY }, key);
+    expect(sealed.startsWith('v1:')).toBe(true);
+    expect(sealed).not.toContain(KEY);
+    expect(unseal(sealed, key)).toEqual({ header: KEY });
+    expect(() => unseal(sealed, 'y'.repeat(40))).toThrow(/another SECRETS_KEY/);
+    expect(() => unseal(sealed, null)).toThrow(/SECRETS_KEY is needed/);
+    // Kept as given before a key was set: still readable.
+    expect(unseal(seal({ header: KEY }, null), key)).toEqual({ header: KEY });
+  });
+});
+
+/** Ada in her browser: the consent page, then Allow; where it sends her back to. */
+async function consent(app: FastifyInstance, authorizeUrl: URL, session: string, ws: string) {
+  const page = await app.inject({
+    method: 'GET',
+    url: `${authorizeUrl.pathname}${authorizeUrl.search}`,
+    headers: { cookie: `ws_session=${session}` },
+  });
+  expect(page.statusCode).toBe(200);
+  const csrf = page.cookies.find((c) => c.name === 'ws_oauth_csrf')!.value;
+  const fields = Object.fromEntries(
+    [...page.body.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)">/g)].map((m) => [
+      m[1]!,
+      m[2]!.replace(/&#(\d+);/g, (_, c) => String.fromCharCode(Number(c))),
+    ]),
+  );
+  const answer = await app.inject({
+    method: 'POST',
+    url: '/oauth/authorize',
+    headers: {
+      cookie: `ws_session=${session}; ws_oauth_csrf=${csrf}`,
+      'content-type': 'application/x-www-form-urlencoded',
+    },
+    payload: new URLSearchParams({
+      ...fields,
+      workspace: ws,
+      access: 'write',
+      decision: 'allow',
+    }).toString(),
+  });
+  expect(answer.statusCode).toBe(303);
+  return new URL(answer.headers.location as string);
+}

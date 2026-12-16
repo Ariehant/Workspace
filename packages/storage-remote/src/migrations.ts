@@ -698,6 +698,33 @@ export const MIGRATIONS: string[] = [
 
   DELETE FROM search_state;
   `,
+  // 23: plugins, other apps' MCP servers a workspace's automations and buttons call: where
+  // they are, how they sign in (the secret sealed by the server), who may use them, and the
+  // tools they last listed. A sign-in in progress keeps its state's hash for 10 minutes.
+  `
+  CREATE TABLE plugins (
+    id uuid PRIMARY KEY,
+    workspace_id uuid NOT NULL REFERENCES workspaces ON DELETE CASCADE,
+    name text NOT NULL,
+    url text NOT NULL,
+    auth text NOT NULL CHECK (auth IN ('none', 'header', 'oauth')),
+    header_name text,
+    secret text,
+    usable_by text NOT NULL DEFAULT 'admins' CHECK (usable_by IN ('admins', 'members')),
+    tools jsonb NOT NULL DEFAULT '[]',
+    disabled_tools text[] NOT NULL DEFAULT '{}',
+    status text NOT NULL DEFAULT 'new'
+      CHECK (status IN ('new', 'connected', 'needs_auth', 'failing')),
+    last_error text,
+    created_by uuid REFERENCES users ON DELETE SET NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    last_used_at timestamptz,
+    pending_state bytea UNIQUE,
+    pending_user_id uuid REFERENCES users ON DELETE CASCADE,
+    pending_expires_at timestamptz
+  );
+  CREATE INDEX plugins_workspace ON plugins (workspace_id);
+  `,
 ];
 
 /** Bring the schema up to date. Safe with several servers starting at once (a lock). */

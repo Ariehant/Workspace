@@ -2,7 +2,7 @@
  * The workspace's people, through the host's `TeamPlatform`: members and their roles,
  * invites, groups, and the signed-in account's profile.
  */
-import type { WorkspaceRole } from '@workspace/core';
+import type { PluginCall, WorkspaceRole } from '@workspace/core';
 import { useMemo } from 'react';
 import type { AutomationRun, Platform, SyncInfo, TeamPlatform } from './platform';
 
@@ -151,6 +151,33 @@ export interface AgentConnectionInfo {
   access: 'read' | 'write';
   createdAt: number;
   lastUsedAt: number | null;
+}
+
+/** A tool a plugin offers. */
+export interface PluginToolInfo {
+  name: string;
+  title: string | null;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  readOnly: boolean;
+}
+
+/** A plugin (another app's MCP server), as a member sees it; managers see more. */
+export interface PluginInfo {
+  id: string;
+  name: string;
+  usableBy: 'admins' | 'members';
+  /** May this person use it (in their buttons and automations)? */
+  canUse: boolean;
+  status: 'new' | 'connected' | 'needs_auth' | 'failing';
+  tools: PluginToolInfo[];
+  disabledTools: string[];
+  lastUsedAt: number | null;
+  url?: string;
+  auth?: 'none' | 'header' | 'oauth';
+  headerName?: string | null;
+  lastError?: string | null;
+  createdAt?: number;
 }
 
 export function teamApi(team: TeamPlatform) {
@@ -303,6 +330,33 @@ export function teamApi(team: TeamPlatform) {
       label: string;
     }) => r<{ sent: number }>('POST', 'buttons/notify', request),
     buttonSecret: () => r<{ secret: string }>('GET', 'buttons/secret'),
+    // A button's plugin step: the tool's answer (written where the step says by the server).
+    buttonPlugin: (request: PluginCall & { docId: string; pageId: string | null; label: string }) =>
+      r<{ text: string; structured: unknown }>('POST', 'buttons/plugin', request),
+    // Plugins: other apps' MCP servers (owners and admins manage them).
+    plugins: () =>
+      r<{ plugins: PluginInfo[]; canManage: boolean; redirectUrl: string }>('GET', 'plugins'),
+    createPlugin: (body: {
+      name: string;
+      url: string;
+      auth: 'none' | 'header' | 'oauth';
+      headerName?: string;
+      headerValue?: string;
+      usableBy?: 'admins' | 'members';
+    }) => r<PluginInfo>('POST', 'plugins', body),
+    updatePlugin: (
+      id: string,
+      body: {
+        name?: string;
+        usableBy?: 'admins' | 'members';
+        disabledTools?: string[];
+        headerValue?: string;
+      },
+    ) => r<PluginInfo>('PATCH', `plugins/${id}`, body),
+    deletePlugin: (id: string) => r<{ ok: true }>('DELETE', `plugins/${id}`),
+    /** List its tools again; for OAuth, an address to sign in at (when it needs one). */
+    connectPlugin: (id: string) =>
+      r<PluginInfo | { authorizationUrl: string }>('POST', `plugins/${id}/connect`),
     // AI apps over MCP: where they connect, one's own connections, and the workspace's switch.
     mcpUrl: async () => (await r<{ mcpUrl?: string }>('GET', 'config')).mcpUrl ?? null,
     agentConnections: () => r<{ connections: AgentConnectionInfo[] }>('GET', 'agents/connections'),

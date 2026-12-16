@@ -32,6 +32,34 @@ export function syncedBlockIds(doc: Y.Doc): string[] {
 }
 
 /** What a button (block or database property) does when clicked, step by step. */
+/** A value given to an argument of a plugin's tool (another app's MCP server). */
+export type PluginArg =
+  | { kind: 'fixed'; value: unknown }
+  /** The page's title. */
+  | { kind: 'title' }
+  /** A property of the page (a database row): numbers and checkboxes as they are, else text. */
+  | { kind: 'property'; propertyId: string }
+  /** The page's content, as Markdown. */
+  | { kind: 'content' }
+  /** A link to the page. */
+  | { kind: 'url' };
+
+/** Where a plugin tool's answer goes. */
+export type PluginOutput =
+  | { kind: 'none' }
+  /** Into a property of the page (a database row: text, URL, number…). */
+  | { kind: 'property'; propertyId: string }
+  /** At the end of the page, as Markdown. */
+  | { kind: 'append' };
+
+/** A call to a plugin's tool (from a button or an automation; it runs on the server). */
+export interface PluginCall {
+  pluginId: string;
+  tool: string;
+  arguments: Record<string, PluginArg>;
+  output: PluginOutput;
+}
+
 export type ButtonStep =
   /** Insert the button's template blocks (its own doc) above or below it. */
   | { kind: 'insertBlocks'; placement: 'above' | 'below' }
@@ -58,6 +86,8 @@ export type ButtonStep =
   | { kind: 'webhook'; url: string; headers: Record<string, string> }
   /** Tell people (their inbox on a server; a notification on a local desktop). */
   | { kind: 'notify'; people: string[]; message: string }
+  /** Call a plugin's tool (on the server), about the page or the row. */
+  | ({ kind: 'plugin' } & PluginCall)
   /** Ask first; the following steps run only if confirmed. */
   | { kind: 'confirm'; message: string };
 

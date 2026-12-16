@@ -509,6 +509,16 @@ export class LocalAutomations {
     } finally {
       doc?.destroy();
     }
+    // Plugins are called from a server: on this device the step is skipped (and they're told).
+    const plugins = effects.filter((e) => e.kind === 'plugin').length;
+    if (plugins) {
+      effects = effects.filter((e) => e.kind !== 'plugin');
+      this.options.notify({
+        title: `Automation: ${automation.name || 'Automation'}`,
+        body: 'Plugin steps run on a server: they were skipped on this device.',
+        pageId: run.databaseId,
+      });
+    }
     // A webhook to an address not allowed here (it came with the document) is held.
     const held = effects.flatMap((e) =>
       e.kind === 'webhook' && !this.webhookAllowed(e.url) ? [hostOf(e.url)] : [],
@@ -600,6 +610,10 @@ export class LocalAutomations {
               pageId: effect.body.data?.id ?? run.databaseId,
             }),
         );
+        return;
+      case 'plugin':
+        // Left out before it gets here (plugins need a server).
+        return;
     }
   }
 

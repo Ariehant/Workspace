@@ -7,7 +7,7 @@
  * run does (`planActions`). The server runs them (as the automation's maker, written as
  * the workspace's automations bot), and changes an automation makes never start one.
  */
-import { PageField, isTimeZone, zonedTime } from '@workspace/core';
+import { PageField, isTimeZone, zonedTime, type PluginCall } from '@workspace/core';
 import type * as Y from 'yjs';
 import { getRowMap, hasRow, setCell, setRowTitle } from './doc';
 import { matchesFilter } from './filter';
@@ -85,7 +85,9 @@ export type AutomationAction =
   /** Tell people (and/or the people in a person property of the page). */
   | { kind: 'notify'; people: string[]; peopleProperty: string | null; message: string }
   /** POST the page (or the run) as JSON to a URL. */
-  | { kind: 'webhook'; url: string; headers: Record<string, string> };
+  | { kind: 'webhook'; url: string; headers: Record<string, string> }
+  /** Call a plugin's tool (another app's MCP server) about the page; on a server only. */
+  | ({ kind: 'plugin' } & PluginCall);
 
 export interface Automation {
   id: string;
@@ -198,7 +200,9 @@ export type Effect =
       title?: string;
     }
   | { kind: 'notify'; userIds: string[]; message: string; rowId: string | null }
-  | { kind: 'webhook'; url: string; headers: Record<string, string>; body: WebhookBody };
+  | { kind: 'webhook'; url: string; headers: Record<string, string>; body: WebhookBody }
+  /** Call a plugin's tool about the page (its arguments are filled in where it runs). */
+  | { kind: 'plugin'; call: PluginCall; rowId: string | null };
 
 /** What a webhook action sends. */
 export interface WebhookBody {
@@ -473,6 +477,12 @@ export function planActions(
           },
         });
         break;
+      case 'plugin': {
+        if (!action.pluginId || !action.tool) break;
+        const { kind: _kind, ...call } = action;
+        effects.push({ kind: 'plugin', call, rowId: row?.id ?? null });
+        break;
+      }
     }
   }
   return effects;

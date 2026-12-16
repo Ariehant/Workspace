@@ -6,6 +6,9 @@
  * - `POST /api/workspaces/:id/buttons/webhook`: queue a signed POST (as an automation's
  *   webhook is), for someone who can edit the doc the button is in.
  * - `POST /api/workspaces/:id/buttons/notify`: tell members who can see that doc.
+ * - `POST /api/workspaces/:id/buttons/plugin`: call a plugin's tool about the page, as the
+ *   person pressing it (if they may use that plugin), and write its answer where the step
+ *   says; the answer comes back to show.
  * - `GET /api/workspaces/:id/buttons/secret`: the secret button webhooks are signed with
  *   (one per workspace), for members who can edit something.
  */
@@ -15,6 +18,10 @@ import { fail, requireUser } from '../auth/context';
 import type { ServerContext } from '../context';
 import { BUTTON_SECRET, type ButtonWebhookBody, type DeliverPayload } from '../automations/runner';
 import { webhookUrlProblem } from '../webhooks/deliver';
+import { RateLimiter } from '../api/plugin';
+import { PluginError } from '../plugins/client';
+import { runPluginCall } from '../plugins/run';
+import type { PluginArg, PluginOutput } from '@workspace/core';
 
 const uuid = { type: 'string', format: 'uuid' } as const;
 const docId = { type: 'string', minLength: 1, maxLength: 128, pattern: '^[\\w-]+$' } as const;
@@ -41,10 +48,32 @@ interface NotifyBody {
   label?: string;
 }
 
+interface PluginBody {
+  docId: string;
+  pageId?: string | null;
+  pluginId: string;
+  tool: string;
+  arguments?: Record<string, PluginArg>;
+  output?: PluginOutput;
+  label?: string;
+}
+
 type Params = { id: string };
+
+const pluginArg = {
+  type: 'object',
+  required: ['kind'],
+  properties: {
+    kind: { type: 'string', enum: ['fixed', 'title', 'property', 'content', 'url'] },
+    value: {},
+    propertyId: { type: 'string', maxLength: 128 },
+  },
+} as const;
 
 export function buttonRoutes(app: FastifyInstance, ctx: ServerContext) {
   const signedIn = requireUser(ctx);
+  // Plugin calls reach other apps: a few a second per person, at most.
+  const pluginLimit = new RateLimiter(1, 10);
 
   /** Can the caller edit the doc the button is in? (404 if they can't see it, else 403.) */
   async function mayPress(
@@ -162,6 +191,70 @@ export function buttonRoutes(app: FastifyInstance, ctx: ServerContext) {
         sent++;
       }
       return { sent };
+    },
+  );
+
+  app.post<{ Params: Params; Body: PluginBody }>(
+    '/api/workspaces/:id/buttons/plugin',
+    {
+      preHandler: signedIn,
+      bodyLimit: MAX_BODY,
+      schema: {
+        params,
+        body: {
+          type: 'object',
+          required: ['docId', 'pluginId', 'tool'],
+          additionalProperties: false,
+          properties: {
+            docId,
+            pageId: { anyOf: [docId, { type: 'null' }] },
+            pluginId: uuid,
+            tool: { type: 'string', minLength: 1, maxLength: 200 },
+            arguments: { type: 'object', maxProperties: 50, additionalProperties: pluginArg },
+            output: {
+              type: 'object',
+              required: ['kind'],
+              properties: {
+                kind: { type: 'string', enum: ['none', 'property', 'append'] },
+                propertyId: { type: 'string', maxLength: 128 },
+              },
+            },
+            label,
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      if (!(await mayPress(request, reply))) return reply;
+      const userId = request.auth!.user.id;
+      const wait = pluginLimit.take(userId);
+      if (wait > 0) {
+        return reply
+          .code(429)
+          .header('retry-after', String(wait))
+          .send({ error: 'rate_limited', message: 'Too many plugin calls; wait a moment.' });
+      }
+      const b = request.body;
+      try {
+        const answer = await runPluginCall(
+          ctx,
+          request.params.id,
+          {
+            pluginId: b.pluginId,
+            tool: b.tool,
+            arguments: b.arguments ?? {},
+            output: b.output ?? { kind: 'none' },
+          },
+          b.pageId ?? b.docId,
+          { userId },
+          b.docId,
+        );
+        return { text: answer.text, structured: answer.structured };
+      } catch (error) {
+        if (!(error instanceof PluginError)) throw error;
+        const status = error.code === 'not_found' ? 404 : error.code === 'needs_auth' ? 409 : 502;
+        return fail(reply, status, error.code, error.message);
+      }
     },
   );
 
