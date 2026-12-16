@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { checkPin, hashPin, isPin, pinMatches, waitAfter } from './lock-pin';
 
-describe('the lock PIN', () => {
+// Each scrypt hash is slow on purpose (about half a second on a busy CI runner), and a test
+// here makes up to seven.
+describe('the lock PIN', { timeout: 30_000 }, () => {
   it('is 4 to 12 digits', () => {
     expect(isPin('1234')).toBe(true);
     expect(isPin('123456789012')).toBe(true);
