@@ -28,6 +28,17 @@ describe('integrations', () => {
     expect(catalogApp('nope')).toBe(null);
   });
 
+  it('has logos where Simple Icons has one, and the letter otherwise', () => {
+    for (const app of INTEGRATION_CATALOG) {
+      if (!app.icon) continue;
+      expect(app.icon.hex).toMatch(/^#[0-9A-F]{6}$/i);
+      expect(app.icon.path).toMatch(/^M[\d.\s,-]/);
+    }
+    expect(catalogApp('github')?.icon).toBeTruthy();
+    expect(catalogApp('slack')?.icon).toBeUndefined();
+    expect(catalogApp('workspace')?.icon).toBeUndefined();
+  });
+
   it('puts the word before a token once', () => {
     const github = catalogApp('github');
     expect(tokenHeaderValue(github, ' ghp_1 ')).toBe('Bearer ghp_1');

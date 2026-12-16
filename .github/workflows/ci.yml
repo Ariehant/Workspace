@@ -371,6 +371,13 @@ jobs:
           docker compose -f infra/docker-compose.yml -f infra/docker-compose.s3.yml cp caddy:/data/caddy/pki/authorities/local/root.crt "$RUNNER_TEMP/caddy-root.crt"
           STACK_URL=https://localhost NODE_EXTRA_CA_CERTS="$RUNNER_TEMP/caddy-root.crt" STACK_WEBHOOK_HOST=host.docker.internal \
             pnpm --filter @workspace/server exec vitest run src/stack.smoke.test.ts
+      # Back up a seeded server, wipe it, restore it, and check it's all back
+      # (attachments on the stack's volume this time, so backup.sh has them).
+      - name: The restore drill (backup.sh, then restore.sh on a wiped stack)
+        run: |
+          docker compose -f infra/docker-compose.yml -f infra/docker-compose.s3.yml down -v
+          sudo apt-get update -q && sudo apt-get install -y -q age
+          bash scripts/restore-drill.sh
       - name: Logs
         if: failure()
         working-directory: infra

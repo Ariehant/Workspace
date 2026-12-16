@@ -181,6 +181,7 @@ docker compose exec server workspace-admin <command>
 | `reindex [workspace id]`               | Rebuild the search index                                |
 | `compact [threshold]`                  | Merge long update logs (the server also does it hourly) |
 | `migrate`                              | Apply database migrations                               |
+| `schema-version`                       | The newest schema this server knows (for restores)      |
 
 ## Backups
 
@@ -201,9 +202,28 @@ cd infra
 ./backup.sh /var/backups/workspace    # workspace-<date>.tar.age
 ```
 
-It prints the commands to restore: decrypt and unpack where the private key is, then
-`pg_restore` the dump and copy the files back. With attachments in S3, back up the bucket with
-your provider's tools instead.
+With attachments in S3, back up the bucket with your provider's tools instead.
+
+### Restore
+
+[`restore.sh`](../infra/restore.sh) puts a backup back: everything on the server is replaced
+with what was in the backup. Run it where the private key is, from `infra/` with the stack
+running:
+
+```sh
+./restore.sh /var/backups/workspace/workspace-<date>.tar.age --identity backup-key.txt
+```
+
+It decrypts into a private temporary folder (removed when it ends), refuses a backup from a newer
+server than this one (update first), asks you to type `restore`, then stops the server, restores
+the database and the attachments, and starts the server again, which applies any newer
+migrations. A GnuPG backup (`.tar.gpg`) uses the key in your keyring. With attachments in S3, only
+the database is restored: restore the bucket with your provider's tools.
+
+**Practise it.** A backup you've never restored is a guess. Every month or so, restore the latest
+backup on a spare machine (a VM with the same `docker-compose.yml`) and sign in. CI does the same
+on every change: [`scripts/restore-drill.sh`](../scripts/restore-drill.sh) seeds a server, backs it
+up, wipes it, restores it and checks that the account, a page and an attachment are back.
 
 `/api/ready` answers anyone, so a failed check says only which (`"database":"failed"`); the
 reason is in the server's log.

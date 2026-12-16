@@ -1,5 +1,6 @@
 import {
   EDITED_RANGES,
+  catalogApp,
   getPage,
   editedSince,
   hasSearchFilters,
@@ -22,10 +23,11 @@ import {
   MenuTrigger,
   cn,
 } from '@workspace/ui';
-import { ChevronDown, CornerDownLeft, ExternalLink, Loader2, Search } from 'lucide-react';
+import { ChevronDown, CornerDownLeft, Loader2, Search } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { timeAgo } from './comments';
 import { useApp } from './context';
+import { IntegrationTile } from './integration-tile';
 import { useDisplayContext, useRegistryVersion } from './database/hooks';
 import type { Platform, SearchHit } from './platform';
 import type { IntegrationHit, TeamApi } from './team';
@@ -411,7 +413,9 @@ function useAppHits(team: TeamApi | null | undefined, q: string) {
 function AppHit({ hit }: { hit: IntegrationHit }) {
   const body = (
     <>
-      <ExternalLink size={14} className="mt-1 shrink-0 text-faint" aria-hidden />
+      <span className="mt-0.5">
+        <IntegrationTile app={catalogApp(hit.catalogKey)} name={hit.app} size={18} />
+      </span>
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="flex min-w-0 items-baseline gap-1.5">
           <span className="truncate font-medium">{hit.title}</span>

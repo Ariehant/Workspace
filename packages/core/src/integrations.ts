@@ -10,8 +10,12 @@
  * - `token`: each person pastes a token of their own (sent in a header).
  *
  * Addresses are the vendors' published ones, prefilled and editable (vendors move them).
- * Apps are shown with a coloured letter, not their logos.
+ * Apps are shown with their logo where Simple Icons has one, else a coloured letter.
  */
+
+import { INTEGRATION_ICONS, type IntegrationIcon } from './integration-icons';
+
+export type { IntegrationIcon } from './integration-icons';
 
 export type IntegrationSignIn = 'oauth' | 'oauth-client' | 'token';
 
@@ -26,6 +30,8 @@ export interface CatalogApp {
   description: string;
   color: IntegrationColor;
   letter: string;
+  /** Its logo, when there's one (else the letter). */
+  icon?: IntegrationIcon;
   /** Its MCP server; null when each workspace gives its own (another Workspace). */
   url: string | null;
   signIn: IntegrationSignIn;
@@ -56,7 +62,7 @@ export interface PreviewRecipe {
 const GITHUB_ISSUE = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/issues\/(\d+)(?:[/?#]|$)/;
 const GITHUB_PULL = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)(?:[/?#]|$)/;
 
-export const INTEGRATION_CATALOG: readonly CatalogApp[] = [
+const APPS: readonly CatalogApp[] = [
   {
     key: 'github',
     name: 'GitHub',
@@ -209,6 +215,10 @@ export const INTEGRATION_CATALOG: readonly CatalogApp[] = [
     docs: 'https://modelcontextprotocol.io/',
   },
 ];
+
+export const INTEGRATION_CATALOG: readonly CatalogApp[] = APPS.map((app) =>
+  INTEGRATION_ICONS[app.key] ? { ...app, icon: INTEGRATION_ICONS[app.key] } : app,
+);
 
 export const catalogApp = (key: string | null | undefined): CatalogApp | null =>
   INTEGRATION_CATALOG.find((a) => a.key === key) ?? null;
