@@ -1,8 +1,9 @@
 # Phase 7: Polish and release (v1.0)
 
-**Status:** in progress. M1 (performance) is done, with two budgets not met yet (opening a
-50,000-row database, and typing in a 10,000-block page). The repository's presentation (the
-README, user guides and a link check in CI) was done ahead of the milestones.
+**Status:** done. Every milestone and the release check are complete, and CI is green on `main`.
+Left for after v1.0, as decided: the two M1 budgets not met (opening a 50,000-row database, and
+typing in a 10,000-block page). The owner's steps for publishing are under
+[Decisions needed](#decisions-needed): the signing keys and store accounts, then the tags.
 
 ## Context
 
