@@ -14,14 +14,26 @@
  *   `GET /api/plugins/oauth/callback`, in the browser that started it (a cookie says so, so a
  *   link sent to someone else can't connect their account to this workspace).
  * - `DELETE /:pluginId/connection`: disconnect one's own account.
+ * - `POST /:pluginId/run`: run a tool that only reads, as oneself (the `/` "From an
+ *   integration" item): its answer, and as Markdown for the page.
+ * - `GET /search?q=`: Quick find in one's connected apps that can search, at once (each
+ *   given a few seconds).
  */
-import { catalogApp, storedAuth, tokenHeaderValue } from '@workspace/core';
+import {
+  answerMarkdown,
+  catalogApp,
+  foundItems,
+  searchToolFor,
+  storedAuth,
+  tokenHeaderValue,
+} from '@workspace/core';
 import type { MemberRole, Plugin, PluginConnection } from '@workspace/storage-remote';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { authenticate, fail, requireUser } from '../auth/context';
 import type { ServerContext } from '../context';
 import { CALLBACK_PATH, PluginError, headerNameProblem, type PluginOauthClient } from './client';
+import { RateLimiter } from '../api/plugin';
 import { pluginUrlProblem } from './net';
 import { mayUse } from './run';
 
@@ -39,6 +51,8 @@ const oauthClient = {
   },
 } as const;
 const STATE_COOKIE = 'ws_plugin_signin';
+/** How long Quick find waits for each app's search. */
+const SEARCH_TIMEOUT_MS = 4000;
 const START_PATH = '/api/plugins/oauth/start';
 const MAX_PLUGINS = 50;
 
@@ -350,6 +364,151 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
         return fail(reply, 404, 'not_found', 'No such integration.');
       }
       return { ok: true };
+    },
+  );
+
+  // Running tools from pages and Quick find reaches other apps: a few a second per person.
+  const runLimit = new RateLimiter(1, 10);
+  const searchLimit = new RateLimiter(2, 10);
+  const limited = (reply: FastifyReply, limiter: RateLimiter, userId: string) => {
+    const wait = limiter.take(userId);
+    if (!wait) return false;
+    void reply
+      .code(429)
+      .header('retry-after', String(wait))
+      .send({ error: 'rate_limited', message: 'Too many calls to other apps; wait a moment.' });
+    return true;
+  };
+
+  app.post<{
+    Params: PluginParams;
+    Body: { tool: string; arguments?: Record<string, unknown> };
+  }>(
+    '/api/workspaces/:id/plugins/:pluginId/run',
+    {
+      preHandler: signedIn,
+      schema: {
+        params: { type: 'object', properties: { id: uuid, pluginId: uuid } },
+        body: {
+          type: 'object',
+          required: ['tool'],
+          additionalProperties: false,
+          properties: {
+            tool: { type: 'string', minLength: 1, maxLength: 200 },
+            arguments: { type: 'object', maxProperties: 50 },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const { id: workspaceId, pluginId } = request.params;
+      const userId = request.auth!.user.id;
+      if (!(await roleIn(workspaceId, userId, reply, false))) return reply;
+      const plugin = await store.plugins.get(workspaceId, pluginId);
+      if (!plugin) return fail(reply, 404, 'not_found', 'No such integration.');
+      if (!(await mayUse(ctx, plugin, userId))) {
+        return fail(reply, 403, 'forbidden', `Only owners and admins use ${plugin.name}.`);
+      }
+      const tool = plugin.tools.find((t) => t.name === request.body.tool);
+      if (!tool || plugin.disabledTools.includes(tool.name)) {
+        return fail(reply, 404, 'not_found', `${plugin.name} has no tool ${request.body.tool}.`);
+      }
+      // Only what reads: a tool that changes things belongs in a button the person sets up.
+      if (!tool.readOnly) {
+        return fail(
+          reply,
+          403,
+          'not_read_only',
+          `${tool.name} can change things in ${plugin.name}: use it in a button or an automation.`,
+        );
+      }
+      if (limited(reply, runLimit, userId)) return reply;
+      try {
+        const answer = await ctx.plugins.call(
+          workspaceId,
+          pluginId,
+          userId,
+          tool.name,
+          request.body.arguments ?? {},
+        );
+        if (answer.isError) {
+          return fail(reply, 502, 'failing', `${tool.name} failed: ${answer.text.slice(0, 300)}`);
+        }
+        return {
+          text: answer.text,
+          structured: answer.structured,
+          markdown: answerMarkdown(answer.structured, answer.text).slice(0, 50_000),
+        };
+      } catch (error) {
+        return pluginError(reply, error);
+      }
+    },
+  );
+
+  app.get<{ Params: Params; Querystring: { q: string } }>(
+    '/api/workspaces/:id/plugins/search',
+    {
+      preHandler: signedIn,
+      schema: {
+        params: { type: 'object', properties: { id: uuid } },
+        querystring: {
+          type: 'object',
+          required: ['q'],
+          properties: { q: { type: 'string', minLength: 1, maxLength: 200 } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const workspaceId = request.params.id;
+      const userId = request.auth!.user.id;
+      if (!(await roleIn(workspaceId, userId, reply, false))) return reply;
+      const q = request.query.q.trim();
+      if (!q) return { results: [], failed: [] };
+      // The apps this person can search: theirs to use, connected, with a search tool.
+      const mine = new Map(
+        (await store.plugins.connectionsFor(workspaceId, userId)).map((c) => [c.pluginId, c]),
+      );
+      const searchable = [];
+      for (const p of await store.plugins.list(workspaceId)) {
+        const connected =
+          p.auth === 'none' ? p.status === 'connected' : mine.get(p.id)?.status === 'connected';
+        const how = searchToolFor(catalogApp(p.catalogKey), p.tools, p.disabledTools);
+        if (connected && how && (await mayUse(ctx, p, userId))) searchable.push({ p, how });
+      }
+      if (searchable.length === 0) return { results: [], failed: [] };
+      if (limited(reply, searchLimit, userId)) return reply;
+      const settled = await Promise.allSettled(
+        searchable.map(({ p, how }) =>
+          Promise.race([
+            ctx.plugins.call(workspaceId, p.id, userId, how.tool, { [how.queryArg]: q }),
+            new Promise<never>((_, reject) =>
+              setTimeout(
+                () => reject(new PluginError('It took too long', 'failing')),
+                SEARCH_TIMEOUT_MS,
+              ).unref(),
+            ),
+          ]),
+        ),
+      );
+      const results = [];
+      const failed = [];
+      for (const [i, outcome] of settled.entries()) {
+        const { p } = searchable[i]!;
+        if (outcome.status === 'rejected' || outcome.value.isError) {
+          const reason =
+            outcome.status === 'rejected'
+              ? outcome.reason instanceof Error
+                ? outcome.reason.message
+                : 'It failed'
+              : outcome.value.text.slice(0, 200);
+          failed.push({ pluginId: p.id, app: p.name, message: reason });
+          continue;
+        }
+        for (const item of foundItems(outcome.value.structured, outcome.value.text, 8)) {
+          results.push({ pluginId: p.id, app: p.name, catalogKey: p.catalogKey, ...item });
+        }
+      }
+      return { results, failed };
     },
   );
 

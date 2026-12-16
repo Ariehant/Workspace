@@ -108,6 +108,14 @@ export interface EditorServices {
   renderFilePreview?(source: { url: string; name: string; kind: PreviewKind }): ReactNode;
   linkPreview(url: string): Promise<LinkPreview | null>;
   /**
+   * Integrations (other apps' MCP servers, connected with one's own account): where the
+   * workspace is on a server. `insert` asks for an app's tool that reads, runs it and gives
+   * its answer as Markdown (null when cancelled).
+   */
+  integrations?: {
+    insert(): Promise<string | null>;
+  };
+  /**
    * Linked files (Phase 8 N9): pointers to files on this computer instead of copies. Only
    * where the host has files of its own (the desktop); elsewhere a link says where it is.
    */

@@ -22,6 +22,7 @@ import { editButton } from './buttons/button-dialog';
 import { runButton } from './buttons/run-button';
 import { setDrivePickProblem } from './connections';
 import { openSettings } from './settings/open';
+import { insertFromIntegration } from './integrations-insert';
 
 /** Loaded when a preview is first opened (it brings the document readers). */
 const FilePreview = lazy(() => import('./file-preview'));
@@ -105,6 +106,7 @@ export function useEditorServices(
       fileUrl: (id) => platform.fileUrl(id),
       openFile: (id) => platform.openFile(id),
       linkPreview: (url) => platform.linkPreview(url),
+      integrations: team ? { insert: insertFromIntegration } : undefined,
       drive: platform.google && {
         pick: async () => {
           const result = await platform.google!.pick();

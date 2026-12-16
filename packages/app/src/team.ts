@@ -193,6 +193,16 @@ export interface PluginInfo {
   oauthClient?: { clientId: string; supplied: boolean } | null;
 }
 
+/** Something an app's search found (Quick find, "In your apps"). */
+export interface IntegrationHit {
+  pluginId: string;
+  app: string;
+  catalogKey: string | null;
+  title: string;
+  url: string | null;
+  snippet: string | null;
+}
+
 /** An OAuth client an admin registered with an app. */
 export interface OauthClientInput {
   clientId: string;
@@ -384,6 +394,18 @@ export function teamApi(team: TeamPlatform) {
         token ? { token } : {},
       ),
     disconnectPlugin: (id: string) => r<{ ok: true }>('DELETE', `plugins/${id}/connection`),
+    /** Run a tool that only reads, as oneself: its answer, and as Markdown for a page. */
+    runIntegration: (id: string, tool: string, args: Record<string, unknown>) =>
+      r<{ text: string; structured: unknown; markdown: string }>('POST', `plugins/${id}/run`, {
+        tool,
+        arguments: args,
+      }),
+    /** Quick find in one's connected apps (those that can search). */
+    searchIntegrations: (q: string) =>
+      r<{
+        results: IntegrationHit[];
+        failed: { pluginId: string; app: string; message: string }[];
+      }>('GET', `plugins/search?q=${encodeURIComponent(q)}`),
     // AI apps over MCP: where they connect, one's own connections, and the workspace's switch.
     mcpUrl: async () => (await r<{ mcpUrl?: string }>('GET', 'config')).mcpUrl ?? null,
     agentConnections: () => r<{ connections: AgentConnectionInfo[] }>('GET', 'agents/connections'),

@@ -35,6 +35,11 @@ export interface CatalogApp {
   clientHelp?: string;
   /** The vendor's page about its MCP server. */
   docs: string;
+  /**
+   * Its tool Quick find searches with (when the app lists it), and the argument the words
+   * go in. Without one, a read-only tool named `search` taking a `query` is used.
+   */
+  search?: { tool: string; queryArg: string };
 }
 
 export const INTEGRATION_CATALOG: readonly CatalogApp[] = [
@@ -52,6 +57,7 @@ export const INTEGRATION_CATALOG: readonly CatalogApp[] = [
       help: 'A personal access token: GitHub → Settings → Developer settings → Personal access tokens.',
     },
     docs: 'https://github.com/github/github-mcp-server',
+    search: { tool: 'search_issues', queryArg: 'query' },
   },
   {
     key: 'slack',
@@ -86,6 +92,7 @@ export const INTEGRATION_CATALOG: readonly CatalogApp[] = [
     url: 'https://mcp.linear.app/mcp',
     signIn: 'oauth',
     docs: 'https://linear.app/docs/mcp',
+    search: { tool: 'list_issues', queryArg: 'query' },
   },
   {
     key: 'notion',
@@ -151,4 +158,109 @@ export function tokenHeaderValue(app: CatalogApp | null, token: string): string 
   const t = token.trim();
   const prefix = app?.token?.prefix ?? '';
   return prefix && !t.toLowerCase().startsWith(prefix.toLowerCase()) ? `${prefix}${t}` : t;
+}
+
+/** A tool as the server lists it (enough to choose one). */
+export interface ToolSummary {
+  name: string;
+  readOnly: boolean;
+  inputSchema: Record<string, unknown>;
+}
+
+/**
+ * The tool Quick find searches an app with: its directory recipe (when the app lists that
+ * tool), else a read-only `search` tool taking a string `query` (ChatGPT's convention, which
+ * Workspace's own `/mcp` follows). Null when it has none (or it's turned off).
+ */
+export function searchToolFor(
+  app: CatalogApp | null,
+  tools: readonly ToolSummary[],
+  disabled: readonly string[] = [],
+): { tool: string; queryArg: string } | null {
+  const on = tools.filter((t) => !disabled.includes(t.name));
+  if (app?.search && on.some((t) => t.name === app.search!.tool)) return app.search;
+  const generic = on.find((t) => t.name === 'search' && t.readOnly);
+  const query = (generic?.inputSchema.properties as Record<string, { type?: unknown }> | undefined)
+    ?.query;
+  return generic && (query?.type ?? 'string') === 'string'
+    ? { tool: 'search', queryArg: 'query' }
+    : null;
+}
+
+/** One thing an app's search found. */
+export interface FoundItem {
+  title: string;
+  url: string | null;
+  snippet: string | null;
+}
+
+const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+
+function parseJson(text: string): unknown {
+  const t = text.trim();
+  if (!t.startsWith('{') && !t.startsWith('[')) return undefined;
+  try {
+    return JSON.parse(t);
+  } catch {
+    return undefined;
+  }
+}
+
+/** The list in an answer: itself, or under `results`, `items`, `issues`, `data`, `nodes`. */
+function listIn(value: unknown, depth = 0): unknown[] | null {
+  if (Array.isArray(value)) return value;
+  if (!value || typeof value !== 'object' || depth > 2) return null;
+  const o = value as Record<string, unknown>;
+  for (const key of ['results', 'items', 'issues', 'pages', 'data', 'nodes']) {
+    const found = listIn(o[key], depth + 1);
+    if (found) return found;
+  }
+  return null;
+}
+
+/**
+ * What a search tool found, from its structured answer or its text (JSON), as titles,
+ * links and snippets. Answers it can't read give nothing.
+ */
+export function foundItems(structured: unknown, text: string, limit = 8): FoundItem[] {
+  const list = listIn(structured) ?? listIn(parseJson(text)) ?? [];
+  const items: FoundItem[] = [];
+  for (const entry of list) {
+    if (!entry || typeof entry !== 'object') continue;
+    const e = entry as Record<string, unknown>;
+    const title = str(e.title) ?? str(e.name) ?? str(e.identifier) ?? str(e.key) ?? str(e.summary);
+    if (!title) continue;
+    const url = str(e.url) ?? str(e.html_url) ?? str(e.link) ?? str(e.webUrl);
+    const snippet = str(e.snippet) ?? str(e.text) ?? str(e.description) ?? str(e.body);
+    items.push({
+      title: title.slice(0, 300),
+      url: url && /^https?:\/\//i.test(url) ? url : null,
+      snippet: snippet ? snippet.replace(/\s+/g, ' ').slice(0, 200) : null,
+    });
+    if (items.length >= limit) break;
+  }
+  return items;
+}
+
+const escapeLink = (text: string) => text.replace(/([[\]])/g, '\\$1');
+
+/**
+ * A tool's answer as Markdown for a page: a list of what it found (titles linked), else its
+ * JSON in a code block, else its text as it is.
+ */
+export function answerMarkdown(structured: unknown, text: string): string {
+  const found = foundItems(structured, text, 50);
+  if (found.length > 0) {
+    return found
+      .map((f) => {
+        const title = f.url ? `[${escapeLink(f.title)}](${f.url})` : escapeLink(f.title);
+        return `- ${title}${f.snippet ? ` — ${f.snippet}` : ''}`;
+      })
+      .join('\n');
+  }
+  const json = text.trim() ? parseJson(text) : structured;
+  if (json !== undefined && json !== null) {
+    return '```json\n' + JSON.stringify(json, null, 2).slice(0, 20_000) + '\n```';
+  }
+  return text.trim();
 }

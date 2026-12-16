@@ -128,6 +128,46 @@ async function otherApp() {
   return { url: `http://127.0.0.1:${port}/mcp`, port, calls };
 }
 
+/** An open app whose read-only `search` answers too late for Quick find. */
+async function slowSearch() {
+  const http: Server = createHttpServer(async (req: IncomingMessage, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk as Buffer);
+    const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : undefined;
+    const server = new McpServer(
+      { name: 'slow', version: '1.0.0' },
+      { capabilities: { tools: {} } },
+    );
+    server.setRequestHandler(ListToolsRequestSchema, async () => ({
+      tools: [
+        {
+          name: 'search',
+          description: 'Searches, slowly.',
+          inputSchema: { type: 'object', properties: { query: { type: 'string' } } },
+          annotations: { readOnlyHint: true },
+        },
+      ],
+    }));
+    server.setRequestHandler(CallToolRequestSchema, async () => {
+      await new Promise((r) => setTimeout(r, 6000));
+      return { content: [{ type: 'text', text: '[]' }] };
+    });
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+    await server.connect(transport);
+    await transport.handleRequest(req, res, body);
+    res.on('close', () => void server.close());
+  });
+  await new Promise<void>((r) => http.listen(0, '127.0.0.1', r));
+  cleanups.push(
+    () =>
+      new Promise<void>((r) => {
+        http.closeAllConnections();
+        http.close(() => r());
+      }),
+  );
+  return { url: `http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp` };
+}
+
 async function world(env: Record<string, string> = {}) {
   const store = new PgStore(await createTestDatabase(inject('pgUrl')), { max: 8 });
   await store.migrate();
@@ -658,6 +698,70 @@ describe('plugins', () => {
     expect(r.values[next]).toBe(42);
     expect(r.values[said]).toBe('Echo: Grease the gears');
     expect(other.calls.map((c) => c.args)).toEqual([{ n: 41 }, { text: 'Grease the gears' }]);
+  });
+
+  it('runs tools that only read from a page, as the person, and searches their connected apps', async () => {
+    const w = await world(OPEN);
+    const other = await otherApp();
+    const slow = await slowSearch();
+    const made = await w.call('POST', w.api('/plugins'), w.ada.token, {
+      name: 'Other app',
+      url: other.url,
+      auth: 'header',
+      headerName: 'x-api-key',
+    });
+    const id = made.body.id as string;
+    const run = (token: string, body: Json, pluginId = id) =>
+      w.call('POST', w.api(`/plugins/${pluginId}/run`), token, body);
+
+    // Not connected yet (its tools aren't known either).
+    expect((await run(w.ada.token, { tool: 'echo' })).status).toBe(404);
+    await w.call('POST', w.api(`/plugins/${id}/connect`), w.ada.token, { token: KEY });
+    const echoed = await run(w.ada.token, { tool: 'echo', arguments: { text: 'hi' } });
+    expect(echoed.status).toBe(200);
+    expect(echoed.body).toMatchObject({ text: 'Echo: hi', markdown: 'Echo: hi' });
+    // Bob hasn't connected his account.
+    expect((await run(w.bob.token, { tool: 'echo', arguments: { text: 'hi' } })).status).toBe(409);
+    // A tool that changes things isn't run from a page; one turned off isn't run at all.
+    const write = await run(w.ada.token, { tool: 'count', arguments: { n: 1 } });
+    expect(write.status).toBe(403);
+    expect(write.body.message).toMatch(/use it in a button/);
+    await w.call('PATCH', w.api(`/plugins/${id}`), w.ada.token, { disabledTools: ['echo'] });
+    expect((await run(w.ada.token, { tool: 'echo', arguments: { text: 'hi' } })).status).toBe(404);
+    expect(other.calls.map((c) => c.tool)).toEqual(['echo']);
+
+    // Quick find: Workspace's own /mcp (connected with OAuth) and an app that's too slow.
+    const self = await w.call('POST', w.api('/plugins'), w.ada.token, {
+      name: 'Lab',
+      url: `${w.base}/mcp`,
+      auth: 'oauth',
+    });
+    const started = await w.call('POST', w.api(`/plugins/${self.body.id}/connect`), w.ada.token);
+    const authorize = new URL(started.body.authorizationUrl as string);
+    const back = await consent(w.app, authorize, w.ada.token, w.ws);
+    await w.app.inject({
+      url: `${back.pathname}${back.search}`,
+      headers: { cookie: `ws_plugin_signin=${authorize.searchParams.get('state')}` },
+    });
+    await w.call('POST', w.api('/plugins'), w.ada.token, {
+      name: 'Slow app',
+      url: slow.url,
+      auth: 'none',
+    });
+    const search = (token: string) => w.call('GET', w.api('/plugins/search?q=Robots'), token);
+    const started2 = Date.now();
+    const found = await search(w.ada.token);
+    expect(Date.now() - started2).toBeLessThan(8000);
+    expect(found.status).toBe(200);
+    expect(found.body.results[0]).toMatchObject({ app: 'Lab', title: 'Robots' });
+    expect(found.body.results[0].url).toContain(ROBOTS);
+    expect(found.body.failed).toEqual([
+      { pluginId: expect.any(String), app: 'Slow app', message: 'It took too long' },
+    ]);
+    // Bob has no connections: only the open app is searched (and it's slow).
+    const bobs = await search(w.bob.token);
+    expect(bobs.body.results).toEqual([]);
+    expect(bobs.body.failed.map((f: Json) => f.app)).toEqual(['Slow app']);
   });
 
   it('seals secrets with SECRETS_KEY, and only that key opens them', () => {
