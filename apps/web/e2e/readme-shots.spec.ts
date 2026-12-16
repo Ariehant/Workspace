@@ -185,7 +185,7 @@ test('README screenshots: AI apps over MCP', async ({ browser }) => {
   // A second app that may only read; both are listed in Settings → AI apps.
   (await connectApp(elsewhere, 'Lab assistant', 'read')).close();
   await ada.keyboard.press('Control+,');
-  await ada.getByRole('tab', { name: 'AI apps' }).click();
+  await ada.getByRole('tab', { name: 'Plugins' }).click();
   const panel = ada.getByTestId('ai-apps');
   await expect(panel.getByTestId('ai-app')).toHaveCount(2);
   await shot(ada, 'ai-apps');

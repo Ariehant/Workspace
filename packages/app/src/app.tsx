@@ -87,7 +87,7 @@ import { duplicatePage } from './page-actions';
 import { SyncDialog, useSyncInfo } from './sync-settings';
 import {
   Bell,
-  Bot,
+  Blocks,
   Info,
   Keyboard,
   Languages,
@@ -102,7 +102,7 @@ import {
   Users,
 } from 'lucide-react';
 import { EmailSetting, MembersDialog, ProfileDialog } from './members-dialog';
-import { AiAppsPanel } from './ai-apps-settings';
+import { PluginsPanel } from './plugins-settings';
 import { LocalAgentsPanel } from './local-agents-settings';
 import { useTeam } from './team';
 import { InboxButton, useInbox } from './inbox';
@@ -873,9 +873,9 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
       ? [
           {
             id: 'aiApps' as const,
-            label: 'AI apps',
-            icon: <Bot size={15} />,
-            content: <AiAppsPanel team={team} />,
+            label: 'Plugins',
+            icon: <Blocks size={15} />,
+            content: <PluginsPanel team={team} />,
           },
         ]
       : []),

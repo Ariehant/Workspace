@@ -15,7 +15,7 @@
 import type { MemberRole, Plugin } from '@workspace/storage-remote';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { fail, requireUser } from '../auth/context';
+import { authenticate, fail, requireUser } from '../auth/context';
 import type { ServerContext } from '../context';
 import { CALLBACK_PATH, PluginError, headerNameProblem } from './client';
 import { pluginUrlProblem } from './net';
@@ -26,6 +26,7 @@ const name = { type: 'string', minLength: 1, maxLength: 100 } as const;
 const usableBy = { type: 'string', enum: ['admins', 'members'] } as const;
 const headerValue = { type: 'string', minLength: 1, maxLength: 4096 } as const;
 const STATE_COOKIE = 'ws_plugin_signin';
+const START_PATH = '/api/plugins/oauth/start';
 const MAX_PLUGINS = 50;
 
 type Params = { id: string };
@@ -36,7 +37,7 @@ const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.char
 const digest = (s: string) => createHash('sha256').update(s).digest();
 
 /** What someone sees of a plugin. */
-function view(plugin: Plugin, manager: boolean, usable: boolean) {
+function view(plugin: Plugin, manager: boolean, usable: boolean, publicUrl = '') {
   return {
     id: plugin.id,
     name: plugin.name,
@@ -52,6 +53,11 @@ function view(plugin: Plugin, manager: boolean, usable: boolean) {
       headerName: plugin.headerName,
       lastError: plugin.lastError,
       createdAt: plugin.createdAt,
+      // Where to open the sign-in (in a browser signed in to Workspace).
+      ...(plugin.auth === 'oauth' &&
+        publicUrl && {
+          signInUrl: `${publicUrl}${START_PATH}?workspace=${plugin.workspaceId}&plugin=${plugin.id}`,
+        }),
     }),
   };
 }
@@ -95,7 +101,8 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
       const manager = manages(role);
       const plugins = await store.plugins.list(request.params.id);
       const shown = [];
-      for (const p of plugins) shown.push(view(p, manager, await mayUse(ctx, p, userId)));
+      for (const p of plugins)
+        shown.push(view(p, manager, await mayUse(ctx, p, userId), config.publicUrl));
       return { plugins: shown, canManage: manager, redirectUrl: ctx.plugins.redirectUrl };
     },
   );
@@ -163,7 +170,7 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
         await ctx.plugins.refresh(workspaceId, plugin.id).catch(() => {});
       }
       const saved = (await store.plugins.get(workspaceId, plugin.id))!;
-      return reply.code(201).send(view(saved, true, true));
+      return reply.code(201).send(view(saved, true, true, config.publicUrl));
     },
   );
 
@@ -234,37 +241,6 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
     },
   );
 
-  app.post<{ Params: PluginParams }>(
-    '/api/workspaces/:id/plugins/:pluginId/connect',
-    {
-      preHandler: signedIn,
-      schema: { params: { type: 'object', properties: { id: uuid, pluginId: uuid } } },
-    },
-    async (request, reply) => {
-      const { id: workspaceId, pluginId } = request.params;
-      const userId = request.auth!.user.id;
-      if (!(await roleIn(workspaceId, userId, reply, true))) return reply;
-      try {
-        const started = await ctx.plugins.startSignIn(workspaceId, pluginId, userId);
-        if ('authorizationUrl' in started) {
-          const state = new URL(started.authorizationUrl).searchParams.get('state') ?? '';
-          reply.setCookie(STATE_COOKIE, state, {
-            path: CALLBACK_PATH,
-            httpOnly: true,
-            // Sent on the sign-in's way back (a top-level navigation from the other site).
-            sameSite: 'lax',
-            secure: config.publicUrl.startsWith('https:'),
-            maxAge: 10 * 60,
-          });
-          return { authorizationUrl: started.authorizationUrl };
-        }
-        return view((await store.plugins.get(workspaceId, pluginId))!, true, true);
-      } catch (error) {
-        return pluginError(reply, error);
-      }
-    },
-  );
-
   /** The page the sign-in ends on (in the tab it opened). */
   const donePage = (reply: FastifyReply, status: number, title: string, text: string) =>
     reply
@@ -284,6 +260,91 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
           `<h1 style="font-size:1.3rem">${escapeHtml(title)}</h1><p>${escapeHtml(text)}</p>` +
           `<p><a href="${escapeHtml(config.publicUrl)}/">Back to Workspace</a></p>`,
       );
+
+  /** The sign-in's state, in this browser only (sent back with the callback). */
+  const bindState = (reply: FastifyReply, authorizationUrl: string) =>
+    reply.setCookie(STATE_COOKIE, new URL(authorizationUrl).searchParams.get('state') ?? '', {
+      path: CALLBACK_PATH,
+      httpOnly: true,
+      // Sent on the sign-in's way back (a top-level navigation from the other site).
+      sameSite: 'lax',
+      secure: config.publicUrl.startsWith('https:'),
+      maxAge: 10 * 60,
+    });
+
+  app.post<{ Params: PluginParams }>(
+    '/api/workspaces/:id/plugins/:pluginId/connect',
+    {
+      preHandler: signedIn,
+      schema: { params: { type: 'object', properties: { id: uuid, pluginId: uuid } } },
+    },
+    async (request, reply) => {
+      const { id: workspaceId, pluginId } = request.params;
+      const userId = request.auth!.user.id;
+      if (!(await roleIn(workspaceId, userId, reply, true))) return reply;
+      try {
+        const started = await ctx.plugins.startSignIn(workspaceId, pluginId, userId);
+        if ('authorizationUrl' in started) {
+          bindState(reply, started.authorizationUrl);
+          return { authorizationUrl: started.authorizationUrl };
+        }
+        return view((await store.plugins.get(workspaceId, pluginId))!, true, true);
+      } catch (error) {
+        return pluginError(reply, error);
+      }
+    },
+  );
+
+  /**
+   * Start an OAuth sign-in from a link opened in a browser (the apps open it there, the
+   * desktop app in the default browser): signed in to Workspace in that browser, as an owner
+   * or admin, it goes on to the other app's sign-in, and comes back to this browser.
+   */
+  app.get<{ Querystring: { workspace?: string; plugin?: string } }>(
+    START_PATH,
+    { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } },
+    async (request, reply) => {
+      const { workspace, plugin } = request.query;
+      const auth = await authenticate(ctx, request);
+      if (!auth || auth.via !== 'cookie') {
+        return donePage(
+          reply,
+          401,
+          'Sign in to Workspace first',
+          'Sign in to Workspace in this browser, then open the sign-in link again.',
+        );
+      }
+      const ids = /^[0-9a-f-]{36}$/;
+      const role =
+        workspace && plugin && ids.test(workspace) && ids.test(plugin)
+          ? await store.roleOf(workspace, auth.user.id)
+          : null;
+      if (!manages(role)) {
+        return donePage(
+          reply,
+          403,
+          'Sign-in not started',
+          'Only the workspace’s owners and admins sign plugins in.',
+        );
+      }
+      try {
+        const started = await ctx.plugins.startSignIn(workspace!, plugin!, auth.user.id);
+        if (!('authorizationUrl' in started)) {
+          return donePage(
+            reply,
+            200,
+            'Connected',
+            'You can close this tab and go back to Workspace.',
+          );
+        }
+        bindState(reply, started.authorizationUrl);
+        return reply.redirect(started.authorizationUrl, 302);
+      } catch (error) {
+        if (!(error instanceof PluginError)) throw error;
+        return donePage(reply, 400, 'Sign-in not started', error.message);
+      }
+    },
+  );
 
   app.get<{ Querystring: { code?: string; state?: string; error?: string } }>(
     CALLBACK_PATH,
