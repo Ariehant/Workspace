@@ -159,6 +159,8 @@ export interface Platform {
   sync?: SyncPlatform;
   /** AI apps on this computer, through the local hub (the desktop). */
   localAgents?: LocalAgentsPlatform;
+  /** The desktop app on this computer: the tray, start at login, quick capture. */
+  desktop?: DesktopPlatform;
   /** What this host can do; a missing feature means yes (the desktop has them all). */
   features?: Partial<Record<Feature, boolean>>;
   /** The signed-in account (the web app), shown in the workspace menu. */
@@ -542,6 +544,35 @@ export interface LocalAgentsInfo {
   command: string;
   script: string;
   env: Record<string, string>;
+}
+
+/** How the quick-capture shortcut stands (see the desktop's `ShortcutState`). */
+export type ShortcutState = 'works' | 'taken' | 'invalid' | 'off' | 'wayland';
+
+/** Settings → This computer. */
+export interface DesktopSettingsInfo {
+  keepInTray: boolean;
+  openAtLogin: boolean;
+  /** Why this build can't start itself at login (Snap, Flatpak); null when it can. */
+  loginUnsupported: string | null;
+  /** `HH:MM`, or null for off. */
+  morningSummary: string | null;
+  captureShortcut: string | null;
+  shortcutState: ShortcutState;
+  /** Opens quick capture, for a shortcut set in the system's own settings. */
+  captureCommand: string;
+}
+
+export type DesktopSettingsChange =
+  | { kind: 'keepInTray'; value: boolean }
+  | { kind: 'openAtLogin'; value: boolean }
+  | { kind: 'morningSummary'; value: string | null }
+  | { kind: 'captureShortcut'; value: string | null };
+
+export interface DesktopPlatform {
+  get(): Promise<DesktopSettingsInfo>;
+  set(change: DesktopSettingsChange): Promise<DesktopSettingsInfo>;
+  openCapture(): void;
 }
 
 export interface LocalAgentsPlatform {

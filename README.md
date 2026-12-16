@@ -27,7 +27,8 @@ with no AI built in: connect the AI app you already use, if you want one.**
 ## Why Workspace
 
 - **Offline first.** The desktop app is complete on its own. Everything is saved locally as you
-  type, in one SQLite file, and nothing needs an account.
+  type, in one SQLite file, and nothing needs an account. It stays in the tray with today's
+  events and reminders, and `Ctrl+Alt+N` captures a thought from any app.
 - **Your server, when you want one.** Add the self-hosted server (Docker Compose behind Caddy) to
   sync devices, work with others in real time, publish pages and use the web app. Edits made
   offline merge cleanly when you reconnect, because every page is a CRDT (Yjs).

@@ -11,6 +11,8 @@ import type {
 } from '@workspace/core';
 import {
   IPC,
+  type DesktopChange,
+  type DesktopInfo,
   type ExportRequest,
   type ExportStatus,
   type ImportStatus,
@@ -231,6 +233,12 @@ const api = {
     syncNow: (): Promise<Result> => ipcRenderer.invoke(IPC.syncNow),
     team: (request: TeamRequest): Promise<Result<unknown>> =>
       ipcRenderer.invoke(IPC.syncTeam, request),
+  },
+  desktop: {
+    get: (): Promise<DesktopInfo> => ipcRenderer.invoke(IPC.desktopGet),
+    set: (change: DesktopChange): Promise<DesktopInfo> =>
+      ipcRenderer.invoke(IPC.desktopSet, change),
+    openCapture: (): void => ipcRenderer.send(IPC.captureOpen),
   },
   agents: {
     status: (): Promise<LocalAgentsInfo | null> => ipcRenderer.invoke(IPC.agentsStatus),
