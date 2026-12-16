@@ -192,6 +192,9 @@ function restoreWorkspace(path: string): void {
   restoring = true;
   reminders.stop();
   automations.close();
+  // Before the database closes: every workspace syncs (with the local hub, at least), and a
+  // send from its outbox would read the closed database.
+  sync.stop();
   for (const window of BrowserWindow.getAllWindows()) window.destroy();
   manager.close();
   store.close();
@@ -218,6 +221,8 @@ function restoreWorkspace(path: string): void {
   }
   // Tests launch the app again themselves.
   if (!process.env.WORKSPACE_E2E) app.relaunch();
+  // `app.exit` skips will-quit, and with it the watchdog a quit starts.
+  endIfStuck();
   app.exit(0);
 }
 
@@ -245,6 +250,7 @@ function replaceWorkspace(settings: CarrySettings): void {
   }
   fresh.close();
   if (!process.env.WORKSPACE_E2E) app.relaunch();
+  endIfStuck();
   app.exit(0);
 }
 
