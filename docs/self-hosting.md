@@ -47,6 +47,8 @@ comments):
 | `SMTP_URL`, `SMTP_FROM`                       | Email for invites and notification digests (see [below](#email))                               |
 | `S3_*`                                        | Attachments in S3 (see [below](#attachments-in-s3))                                            |
 | `WEBHOOK_ALLOW_PRIVATE`, `WEBHOOK_ALLOW_HTTP` | Let webhooks reach private addresses or plain HTTP (see [below](#webhooks))                    |
+| `PLUGIN_ALLOW_PRIVATE`, `PLUGIN_ALLOW_HTTP`   | Let plugins reach MCP servers on private addresses or plain HTTP (see [below](#plugins))       |
+| `SECRETS_KEY`                                 | Seals plugins' API keys and sign-ins (at least 32 characters; see [below](#plugins))           |
 | `SOURCE_URL`                                  | Where your server's source is, if you changed it (About links there; AGPL)                     |
 | `UNSPLASH_ACCESS_KEY`                         | An Unsplash tab in the cover picker (searches go through the server)                           |
 | `TRUST_PROXY`                                 | The reverse proxies trusted to say the client's address (see [below](#behind-a-reverse-proxy)) |
@@ -132,6 +134,23 @@ Automations, buttons and integrations can send webhooks. By default they only go
 them) are refused after DNS resolution, and redirects aren't followed. To reach a service on
 your own network, set `WEBHOOK_ALLOW_PRIVATE=true` (and `WEBHOOK_ALLOW_HTTP=true` for plain
 HTTP).
+
+## Plugins
+
+Plugins (other apps' MCP servers, called from buttons and automations: see the
+[plugins guide](plugins.md)) follow the same network rules as webhooks. For an MCP server on
+your own network, set `PLUGIN_ALLOW_PRIVATE=true`, and `PLUGIN_ALLOW_HTTP=true` for plain
+HTTP.
+
+Set `SECRETS_KEY` to seal the API keys and OAuth tokens plugins sign in with:
+
+```sh
+echo "SECRETS_KEY=$(openssl rand -base64 32)" >> infra/.env
+```
+
+Keep it with your backups. Without it (or with a different one) plugins must be signed in
+again; without any key, they're stored as given, like webhook secrets. OAuth sign-ins come back
+to `https://<DOMAIN>/api/plugins/oauth/callback`, so `DOMAIN` must be the address people use.
 
 ## The admin CLI
 
