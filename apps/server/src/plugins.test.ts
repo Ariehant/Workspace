@@ -390,6 +390,33 @@ describe('plugins', () => {
     expect(found.status).toBe(200);
     expect(found.body.structured.results[0]).toMatchObject({ id: ROBOTS, title: 'Robots' });
 
+    // The link the apps open in a browser (the desktop app: the default browser): it needs
+    // Workspace signed in there, as an owner or admin; signed in already, it just connects.
+    const link = new URL(plugin.signInUrl as string);
+    const open = (cookie?: string) =>
+      w.app.inject({ url: `${link.pathname}${link.search}`, headers: cookie ? { cookie } : {} });
+    expect((await open()).statusCode).toBe(401);
+    expect((await open(`ws_session=${w.bob.token}`)).statusCode).toBe(403);
+    const reconnect = await open(`ws_session=${w.ada.token}`);
+    expect(reconnect.statusCode).toBe(200);
+    expect(reconnect.body).toContain('Connected');
+    const fresh = await w.call('POST', w.api('/plugins'), w.ada.token, {
+      name: 'Workspace again',
+      url: `${w.base}/mcp`,
+      auth: 'oauth',
+    });
+    const freshLink = new URL(fresh.body.signInUrl as string);
+    const redirected = await w.app.inject({
+      url: `${freshLink.pathname}${freshLink.search}`,
+      headers: { cookie: `ws_session=${w.ada.token}` },
+    });
+    expect(redirected.statusCode).toBe(302);
+    const to = new URL(redirected.headers.location as string);
+    expect(to.pathname).toBe('/oauth/authorize');
+    expect(String(redirected.headers['set-cookie'])).toContain(
+      `ws_plugin_signin=${to.searchParams.get('state')}`,
+    );
+
     // The sign-in is kept as given (no SECRETS_KEY): its tokens, its client.
     const kept = await w.store.plugins.withSecret(w.ws, id);
     expect(unseal<Json>(kept!.secret, null)!.oauth.tokens.access_token).toBeTruthy();

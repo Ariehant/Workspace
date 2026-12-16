@@ -178,6 +178,8 @@ export interface PluginInfo {
   headerName?: string | null;
   lastError?: string | null;
   createdAt?: number;
+  /** OAuth: where to sign it in (opened in a browser signed in to Workspace). */
+  signInUrl?: string;
 }
 
 export function teamApi(team: TeamPlatform) {
