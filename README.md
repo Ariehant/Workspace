@@ -86,7 +86,8 @@ with no AI built in: connect the AI app you already use, if you want one.**
 
 - Home: recent pages, upcoming reminders, recent edits
 - People: everyone in the workspace, and the pages each one made
-- Page tree with drag and drop, favorites, trash
+- Page tree with drag and drop, favorites, trash; tags on pages, and a filter for Private,
+  Shared or a tag
 - Quick find (`Ctrl+K`) with filters: titles only, section, last edited, created by
 - Tabs, several windows, back and forward, `workspace://` links
 - Backlinks, page history with restore, a templates gallery

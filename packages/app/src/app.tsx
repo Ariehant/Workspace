@@ -127,6 +127,7 @@ const SETTING = {
   sidebarOpen: 'ui.sidebarOpen',
   sidebarWidth: 'ui.sidebarWidth',
   favorites: 'ui.favorites',
+  sidebarFilter: 'ui.sidebarFilter',
   recent: 'ui.recent',
   onboarded: 'app.onboarded',
   region: REGION_SETTING,
@@ -140,6 +141,7 @@ interface Settings {
   sidebarOpen: boolean;
   sidebarWidth: number;
   favorites: PageId[];
+  sidebarFilter: string;
   recent: PageId[];
   onboarded: boolean;
   region: RegionSettings;
@@ -155,6 +157,7 @@ async function loadSettings(platform: Platform): Promise<Settings> {
     sidebarOpen,
     sidebarWidth,
     favorites,
+    sidebarFilter,
     recent,
     onboarded,
     region,
@@ -166,6 +169,7 @@ async function loadSettings(platform: Platform): Promise<Settings> {
     get<boolean>(SETTING.sidebarOpen),
     get<number>(SETTING.sidebarWidth),
     get<PageId[]>(SETTING.favorites),
+    get<string>(SETTING.sidebarFilter),
     get<PageId[]>(SETTING.recent),
     get<boolean>(SETTING.onboarded),
     get<RegionSettings>(SETTING.region),
@@ -180,6 +184,7 @@ async function loadSettings(platform: Platform): Promise<Settings> {
     sidebarOpen: sidebarOpen ?? true,
     sidebarWidth: sidebarWidth ?? SIDEBAR_WIDTH.default,
     favorites: favorites ?? [],
+    sidebarFilter: sidebarFilter ?? 'all',
     recent: recent ?? [],
     onboarded: onboarded ?? false,
     region: region ?? {},
@@ -324,6 +329,7 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
   );
   const [recent, setRecent] = useState<PageId[]>(initial.recent);
   const [favorites, setFavorites] = useState<PageId[]>(initial.favorites);
+  const [sidebarFilter, setSidebarFilter] = useState(initial.sidebarFilter);
   const [expanded, setExpanded] = useState<ReadonlySet<PageId>>(() => new Set(initial.expanded));
   const [sidebarOpen, setSidebarOpen] = useState(initial.sidebarOpen);
   const [sidebarWidth, setSidebarWidth] = useState(initial.sidebarWidth);
@@ -370,6 +376,10 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
   useEffect(() => platform.setSetting(SETTING.expanded, [...expanded]), [platform, expanded]);
   useEffect(() => platform.setSetting(SETTING.sidebarOpen, sidebarOpen), [platform, sidebarOpen]);
   useEffect(() => platform.setSetting(SETTING.favorites, favorites), [platform, favorites]);
+  useEffect(
+    () => platform.setSetting(SETTING.sidebarFilter, sidebarFilter),
+    [platform, sidebarFilter],
+  );
   useEffect(() => platform.setSetting(SETTING.recent, recent), [platform, recent]);
   useEffect(() => {
     // Resizing changes the width on every pointer move; save once it settles.
@@ -1016,6 +1026,8 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
               viewers={viewers}
               icons={teamspaceIcons}
               favorites={favorites}
+              filter={sidebarFilter}
+              onFilterChange={setSidebarFilter}
               width={sidebarWidth}
               currentPageId={screen ? null : currentPageId}
               expanded={expanded}

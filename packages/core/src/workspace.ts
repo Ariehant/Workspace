@@ -74,6 +74,7 @@ function getPageMap(tree: PageTree, id: PageId): PageMap {
 export function readPageMap(page: Y.Map<unknown>): PageMeta {
   const title = page.get(PageField.title);
   const createdBy = page.get(PageField.createdBy);
+  const tags = readPageTags(page.get(PageField.tags));
   return {
     id: page.get(PageField.id) as string,
     kind: (page.get(PageField.kind) as PageKind | undefined) ?? 'page',
@@ -93,7 +94,14 @@ export function readPageMap(page: Y.Map<unknown>): PageMeta {
     verified: readVerification(page.get(PageField.verified)),
     // Only when known (pages made before Phase 8 N4 don't say).
     ...(typeof createdBy === 'string' && { createdBy }),
+    ...(tags.length > 0 && { tags }),
   };
+}
+
+/** A page's tags as stored (ids), dropping anything malformed. */
+export function readPageTags(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.filter((v): v is string => typeof v === 'string' && v.length > 0))];
 }
 
 /** A stored verification, if it's well formed (anything else reads as none). */

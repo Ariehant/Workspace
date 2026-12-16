@@ -2,9 +2,12 @@ import { roleAllows, type Forest, type PageTreeNode, type TreeKind } from '@work
 
 /** A part of the sidebar: a teamspace, the pages shared with you, your private pages. */
 export interface SidebarSection {
-  /** The tree doc it shows (or `shared`, for pages shared with you from elsewhere). */
+  /**
+   * The tree doc it shows (or `shared`, for pages shared with you from elsewhere; `tag:<id>`,
+   * for the pages with a tag).
+   */
   id: string;
-  kind: TreeKind;
+  kind: TreeKind | 'tag';
   title: string;
   nodes: PageTreeNode[];
   /** The tree new top-level pages go to from here; `null` if they can't. */
@@ -79,4 +82,42 @@ export function buildSections(forest: Forest, tree: PageTreeNode[]): SidebarSect
       scope: null,
     })),
   ];
+}
+
+/** What the sidebar shows: every section, one kind of them, or the pages with a tag. */
+export type SidebarFilter = 'all' | 'private' | 'shared' | `tag:${string}`;
+
+/** A stored filter, or `all` when it isn't one (or its tag is gone). */
+export function parseSidebarFilter(value: unknown, tagIds: readonly string[]): SidebarFilter {
+  if (value === 'private' || value === 'shared') return value;
+  if (typeof value === 'string' && value.startsWith('tag:') && tagIds.includes(value.slice(4))) {
+    return value as SidebarFilter;
+  }
+  return 'all';
+}
+
+/**
+ * The sections the sidebar shows with `filter`: all of them; only Private, or only Shared; or
+ * one section of the pages with a tag, from every section, at any depth (each with its own
+ * pages inside; one under another that has the tag isn't repeated).
+ */
+export function filterSections(
+  sections: SidebarSection[],
+  filter: SidebarFilter,
+  tagName?: string,
+): SidebarSection[] {
+  if (filter === 'all') return sections;
+  if (filter === 'private' || filter === 'shared') {
+    return sections.filter((s) => s.kind === filter);
+  }
+  const tag = filter.slice(4);
+  const nodes: PageTreeNode[] = [];
+  const visit = (list: PageTreeNode[]) => {
+    for (const node of list) {
+      if (node.page.tags?.includes(tag)) nodes.push(node);
+      else visit(node.children);
+    }
+  };
+  for (const section of sections) visit(section.nodes);
+  return [{ id: filter, kind: 'tag', title: tagName ?? 'Tag', nodes, addTo: null, scope: null }];
 }

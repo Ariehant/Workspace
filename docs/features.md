@@ -155,6 +155,13 @@ Database" on an empty page).
   mouse at the window's left edge to peek at it over the page, and pin it open from there. It
   slides open and closed (not with reduced motion). On a server workspace: sections for teamspaces, pages shared with you and your private
   pages.
+- **Tags** on pages, the workspace's own (Research, Robotics…), each with a color. Put them on
+  from a page's ••• menu in the sidebar (**Tags**), several at once, or make one there. The
+  filter above the pages shows **All pages**, only **Private** or **Shared** (on a server), or
+  the pages with one tag, from every section and at any depth; it's remembered on each
+  computer. **Edit tags…** in the filter renames, recolors and deletes them. Everyone in the
+  workspace has the same tags (they sync, offline too); anyone who can edit a page can tag it,
+  and members (not guests) can make tags.
 - **Quick find** (`Ctrl+K` / `Ctrl+P`) over titles and content, with recent pages;
   `Ctrl+Enter` opens the result in a new window. Filters narrow it: titles only, a section
   (a teamspace, Shared or Private), when it was edited (today, past 7 or 30 days, past year)
