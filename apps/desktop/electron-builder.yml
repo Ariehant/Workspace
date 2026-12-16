@@ -54,6 +54,9 @@ deb:
         Exec: /opt/Workspace/workspace-app --capture
   packageCategory: editors
   artifactName: workspace-app_${version}_${arch}.${ext}
+  # The app lock's polkit action: unlock with your own password (src/main/lock-verify.ts).
+  fpm:
+    - build/linux/io.github.ariehant.workspace.policy=/usr/share/polkit-1/actions/io.github.ariehant.workspace.policy
   # Ubuntu 24.04 renamed several libraries with a t64 suffix; accept either name.
   depends:
     - libgtk-3-0t64 | libgtk-3-0

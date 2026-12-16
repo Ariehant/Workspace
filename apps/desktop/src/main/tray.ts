@@ -20,6 +20,9 @@ export interface TrayActions {
   quit(): void;
   /** The quick-capture shortcut, shown next to its item (null: none works). */
   captureAccelerator(): string | null;
+  /** The app lock: set up, and locked now. */
+  lockState(): { on: boolean; locked: boolean };
+  lockNow(): void;
 }
 
 /** What end-to-end tests read of the tray (Electron's menus can't be read back). */
@@ -57,32 +60,43 @@ export class TrayService {
   render(items: readonly TodayItem[], now: Date): void {
     this.last = { items, now };
     if (!this.tray) return;
-    const line = todayLine(items, now);
+    const lock = this.actions.lockState();
+    const line = lock.locked ? 'Workspace is locked' : todayLine(items, now);
     type Entry = Pick<MenuItemConstructorOptions, 'label' | 'enabled' | 'accelerator'> & {
       click?: () => void;
     };
-    const entries: (Entry | 'separator')[] = [
-      { label: line, enabled: false },
-      ...items.slice(0, MENU_ITEMS).map((item) => ({
-        label: `${item.time ?? 'All day'}  ${item.kind === 'reminder' ? '⏰ ' : ''}${item.title}`,
-        click: () => this.actions.openPage(item.pageId),
-      })),
-      ...(items.length > MENU_ITEMS
-        ? [{ label: `${items.length - MENU_ITEMS} more…`, click: () => this.actions.showApp() }]
-        : []),
-      'separator',
-      { label: 'Open Workspace', click: () => this.actions.showApp() },
-      {
-        label: 'Quick Capture…',
-        accelerator: this.actions.captureAccelerator() ?? undefined,
-        click: () => this.actions.quickCapture(),
-      },
-      ...(this.actions.syncing()
-        ? [{ label: 'Sync Now', click: () => this.actions.syncNow() }]
-        : []),
-      'separator',
-      { label: 'Quit Workspace', click: () => this.actions.quit() },
-    ];
+    // While locked, nothing of today's pages: only a way back in, and Quit.
+    const entries: (Entry | 'separator')[] = lock.locked
+      ? [
+          { label: line, enabled: false },
+          'separator',
+          { label: 'Unlock…', click: () => this.actions.showApp() },
+          'separator',
+          { label: 'Quit Workspace', click: () => this.actions.quit() },
+        ]
+      : [
+          { label: line, enabled: false },
+          ...items.slice(0, MENU_ITEMS).map((item) => ({
+            label: `${item.time ?? 'All day'}  ${item.kind === 'reminder' ? '⏰ ' : ''}${item.title}`,
+            click: () => this.actions.openPage(item.pageId),
+          })),
+          ...(items.length > MENU_ITEMS
+            ? [{ label: `${items.length - MENU_ITEMS} more…`, click: () => this.actions.showApp() }]
+            : []),
+          'separator',
+          { label: 'Open Workspace', click: () => this.actions.showApp() },
+          {
+            label: 'Quick Capture…',
+            accelerator: this.actions.captureAccelerator() ?? undefined,
+            click: () => this.actions.quickCapture(),
+          },
+          ...(this.actions.syncing()
+            ? [{ label: 'Sync Now', click: () => this.actions.syncNow() }]
+            : []),
+          ...(lock.on ? [{ label: 'Lock Workspace', click: () => this.actions.lockNow() }] : []),
+          'separator',
+          { label: 'Quit Workspace', click: () => this.actions.quit() },
+        ];
     const tooltip = `Workspace: ${line}`;
     this.tray.setToolTip(tooltip);
     this.tray.setContextMenu(

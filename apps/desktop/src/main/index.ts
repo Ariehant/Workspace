@@ -16,6 +16,7 @@ import { BrowserWindow, Menu, app, nativeTheme, powerMonitor, session, shell } f
 import type { ThemeSource } from '../shared/ipc';
 import { createAutomations } from './automations';
 import { CAPTURE_ARG, DesktopService, HIDDEN_ARG, registerDesktopIpc } from './desktop';
+import { LockService, registerLockIpc } from './lock';
 import { asideDir, registerExport } from './export';
 import { registerFileScheme, registerFiles } from './files';
 import { registerGoogle } from './google';
@@ -69,6 +70,8 @@ if (!app.requestSingleInstanceLock()) {
 
 const dbPath = join(dataDir, 'workspace.db');
 const store = new SqliteStore(dbPath);
+// Before any window: if the lock is on, the app starts locked.
+const lock = new LockService(store);
 const reminders = new ReminderScheduler(store);
 /** The tray, start at login, the morning summary and quick capture (set up once ready). */
 let desktop: DesktopService | undefined;
@@ -438,9 +441,15 @@ app.whenReady().then(() => {
     openPage: (pageId) => openPage(pageId),
     syncing: () => sync.syncedUser() !== null,
     syncNow: () => void sync.syncNow(),
+    lockState: () => ({ on: lock.isOn(), locked: lock.locked }),
+    lockNow: () => lock.lock(),
   });
   registerDesktopIpc(desktop);
-  if (!smokeTest) desktop.start();
+  registerLockIpc(lock);
+  if (!smokeTest) {
+    desktop.start();
+    lock.start();
+  }
   Menu.setApplicationMenu(
     buildMenu(
       () => createWindow(),
@@ -448,8 +457,16 @@ app.whenReady().then(() => {
       isDev,
       () => void sync.syncNow(),
       () => desktop?.openCapture(),
+      () => lock.lock(),
     ),
   );
+  const lockChanged = () => {
+    const item = Menu.getApplicationMenu()?.getMenuItemById('lock');
+    if (item) item.enabled = lock.isOn() && !lock.locked;
+    desktop?.refresh();
+  };
+  lock.onChange(lockChanged);
+  lockChanged();
   // Handle workspace:// links system-wide (the .deb also registers the MIME type).
   if (app.isPackaged) app.setAsDefaultProtocolClient(LINK_SCHEME);
   const startLink = process.argv.map(parsePageUrl).find((link) => link !== null);
@@ -492,6 +509,7 @@ app.on('will-quit', () => {
   quitStep('will-quit');
   reminders.stop();
   desktop?.stop();
+  lock.stop();
   automations.close();
   quitStep('automations closed');
   sync.stop();

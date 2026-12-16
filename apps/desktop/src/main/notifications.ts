@@ -8,6 +8,7 @@ import { getPage, type NotificationData, type NotificationKind } from '@workspac
 import type { DocManager, SqliteStore } from '@workspace/storage-local';
 import { BrowserWindow, Notification } from 'electron';
 import { IPC } from '../shared/ipc';
+import { lockedNotice } from './lock-state';
 import { appWindows, type ReminderScheduler } from './reminders';
 import type { SyncService } from './sync/service';
 
@@ -75,7 +76,7 @@ export function registerNotifications(
     // The title here now (the server's may lag behind a page just made).
     const local = n.pageId ? getPage(manager.forest, n.pageId)?.title : undefined;
     const page = local || n.title || 'Untitled';
-    const title =
+    const full =
       n.kind === 'reminder'
         ? `⏰ ${page}`
         : n.kind === 'access'
@@ -87,7 +88,8 @@ export function registerNotifications(
               : n.kind === 'request'
                 ? `${actor ?? 'Someone'} ${VERBS.request} ${page}`
                 : `${actor} ${VERBS[n.kind]} in ${page}`;
-    const body = n.text || page;
+    // While locked, it says nothing of the page or who.
+    const { title, body } = lockedNotice({ title: full, body: n.text || page });
     if (process.env.WORKSPACE_E2E) {
       // Lets end-to-end tests observe notifications without a notification daemon.
       ((globalThis as { __notifications?: unknown[] }).__notifications ??= []).push({

@@ -122,7 +122,7 @@ function processTree(root: number): string {
   }
 }
 
-/** Start the built app on `dataDir` and wait for its sidebar. */
+/** Start the built app on `dataDir` and wait for its sidebar (or its lock screen). */
 export async function launchApp(
   dataDir: string,
   env: Record<string, string> = {},
@@ -192,8 +192,10 @@ export async function launchApp(
   const started = (async () => {
     const window = await app.firstWindow({ timeout: START_TIMEOUT_MS });
     window.on('pageerror', (error) => console.error(`[renderer] ${error.stack ?? error}`));
+    // The sidebar, or the lock screen when the app lock is on.
     await window
       .getByRole('navigation', { name: 'Sidebar' })
+      .or(window.getByTestId('lock-screen'))
       .waitFor({ timeout: START_TIMEOUT_MS });
     return window;
   })();

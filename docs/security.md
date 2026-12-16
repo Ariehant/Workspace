@@ -98,7 +98,7 @@ automations ([integrations guide](integrations.md)).
 - **Known limit:** an answer is another app's text. Added to a page, it's an ordinary edit (in
   page history), but an AI app reading the page later may follow instructions in it.
 
-## The desktop: linked files and webhooks
+## The desktop: linked files, webhooks and the app lock
 
 - **Linked files** are read only if they were chosen on this computer (picked, or inside a
   linked folder), after following symlinks; a path in a shared page isn't permission. Programs
@@ -106,6 +106,16 @@ automations ([integrations guide](integrations.md)).
 - **Webhooks** from automations and buttons go only to addresses allowed on that computer; one
   that came with a document is held until someone allows it
   ([features](features.md#automations-and-forms)).
+- **The app lock** (off until turned on) hides Workspace behind a lock screen until you unlock
+  it with the computer's sign-in (Windows Hello; your Linux password through polkit, with the
+  `.deb`) or Workspace's own PIN. The PIN is kept as a salted scrypt hash. After 5 wrong tries,
+  each further try waits 30 seconds, then twice as long each time, across restarts. Changing or
+  turning off the lock needs an unlock first. While locked, the window holds only the lock
+  screen, not the page, and notifications and the tray show no titles.
+  - **What it doesn't do:** it doesn't encrypt the database or files on disk (use the system's
+    disk encryption). Someone with your account can still read them.
+  - AI apps set up on this computer keep their access through the local hub.
+  - Details are in [the desktop guide](desktop.md#lock-workspace).
 
 ## Dependencies
 

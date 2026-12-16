@@ -14,6 +14,7 @@ export function buildMenu(
   isDev: boolean,
   syncNow: () => void,
   quickCapture: () => void,
+  lockNow: () => void,
 ): Menu {
   const send = (command: string) => (_item: unknown, window: BaseWindow | undefined) => {
     if (window instanceof BrowserWindow) window.webContents.send(IPC.command, command);
@@ -38,6 +39,8 @@ export function buildMenu(
           click: () => createWindow(),
         },
         { label: 'Quick Capture…', click: () => quickCapture() },
+        // Enabled while the lock is set up (index.ts).
+        { id: 'lock', label: 'Lock Workspace', enabled: false, click: () => lockNow() },
         { type: 'separator' },
         // A workspace on a server: send and get changes now (like saving a file). The renderer
         // handles Ctrl+S itself, so the menu only shows it.

@@ -13,6 +13,10 @@ import {
   IPC,
   type DesktopChange,
   type DesktopInfo,
+  type LockConfigure,
+  type LockInfo,
+  type LockProof,
+  type LockResult,
   type ExportRequest,
   type ExportStatus,
   type ImportStatus,
@@ -239,6 +243,14 @@ const api = {
     set: (change: DesktopChange): Promise<DesktopInfo> =>
       ipcRenderer.invoke(IPC.desktopSet, change),
     openCapture: (): void => ipcRenderer.send(IPC.captureOpen),
+  },
+  lock: {
+    info: (): Promise<LockInfo> => ipcRenderer.invoke(IPC.lockInfo),
+    onChange: (listener: (locked: boolean) => void): Unsubscribe => on(IPC.lockChanged, listener),
+    unlock: (proof: LockProof): Promise<LockResult> => ipcRenderer.invoke(IPC.lockUnlock, proof),
+    lockNow: (): void => ipcRenderer.send(IPC.lockNow),
+    configure: (change: LockConfigure, proof: LockProof | null): Promise<LockResult> =>
+      ipcRenderer.invoke(IPC.lockConfigure, change, proof),
   },
   agents: {
     status: (): Promise<LocalAgentsInfo | null> => ipcRenderer.invoke(IPC.agentsStatus),

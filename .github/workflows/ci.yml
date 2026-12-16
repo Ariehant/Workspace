@@ -205,6 +205,15 @@ jobs:
         run: sudo apt-get install -y ./apps/desktop/dist/workspace-app_*_amd64.deb
       - name: Smoke-test installed app
         run: xvfb-run -a workspace-app --smoke-test
+      # The app lock's polkit action, and Quick capture on the launcher, came with the package.
+      - name: Check the .deb's polkit action and launcher action
+        run: |
+          test -f /usr/share/polkit-1/actions/io.github.ariehant.workspace.policy
+          if command -v pkaction >/dev/null; then
+            pkaction --action-id io.github.ariehant.workspace.unlock --verbose
+          fi
+          grep -qx 'Actions=capture;' /usr/share/applications/workspace-app.desktop
+          grep -qx 'Exec=/opt/Workspace/workspace-app --capture' /usr/share/applications/workspace-app.desktop
       - name: Smoke-test AppImage
         env:
           APPIMAGE_EXTRACT_AND_RUN: '1'
