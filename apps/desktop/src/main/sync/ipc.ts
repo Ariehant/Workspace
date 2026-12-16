@@ -88,6 +88,7 @@ const TEAM_ROUTES: [RegExp, TeamRequest['method'][]][] = [
   // Inside pages: a tool that only reads (`/`), and Quick find in one's connected apps.
   [new RegExp(`^plugins/${UUID}/run$`), ['POST']],
   [/^plugins\/search\?q=[^&#]{1,180}$/, ['GET']],
+  [/^plugins\/preview$/, ['POST']],
   // AI apps connected to Workspace (Phase 9): one's own, and the workspace's switch.
   [/^agents$/, ['GET', 'PUT']],
   [/^agents\/connections$/, ['GET']],

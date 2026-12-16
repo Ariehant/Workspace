@@ -758,6 +758,21 @@ describe('plugins', () => {
     expect(found.body.failed).toEqual([
       { pluginId: expect.any(String), app: 'Slow app', message: 'It took too long' },
     ]);
+    // A link to a page there: its preview, read by the app it belongs to (as Ada).
+    const preview = (token: string, url: string) =>
+      w.call('POST', w.api('/plugins/preview'), token, { url });
+    const pageLink = `${w.base}/w/${w.ws}#page=${ROBOTS}`;
+    expect((await preview(w.ada.token, pageLink)).body.preview).toEqual({
+      url: pageLink,
+      title: 'Robots',
+      description: 'Arms and grippers.',
+      image: null,
+      icon: null,
+      siteName: 'Lab',
+    });
+    expect((await preview(w.ada.token, 'https://example.com/a')).body.preview).toBe(null);
+    expect((await preview(w.bob.token, pageLink)).body.preview).toBe(null);
+
     // Bob has no connections: only the open app is searched (and it's slow).
     const bobs = await search(w.bob.token);
     expect(bobs.body.results).toEqual([]);

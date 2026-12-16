@@ -18,11 +18,15 @@
  *   integration" item): its answer, and as Markdown for the page.
  * - `GET /search?q=`: Quick find in one's connected apps that can search, at once (each
  *   given a few seconds).
+ * - `POST /preview`: a link's preview (an issue, a page) read by the connected app it
+ *   belongs to, with a tool that only reads; null when none of them can.
  */
 import {
   answerMarkdown,
   catalogApp,
   foundItems,
+  previewCallFor,
+  previewFrom,
   searchToolFor,
   storedAuth,
   tokenHeaderValue,
@@ -51,8 +55,9 @@ const oauthClient = {
   },
 } as const;
 const STATE_COOKIE = 'ws_plugin_signin';
-/** How long Quick find waits for each app's search. */
+/** How long Quick find waits for each app's search (and a link preview, for its app). */
 const SEARCH_TIMEOUT_MS = 4000;
+const PREVIEW_TIMEOUT_MS = 5000;
 const START_PATH = '/api/plugins/oauth/start';
 const MAX_PLUGINS = 50;
 
@@ -509,6 +514,62 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
         }
       }
       return { results, failed };
+    },
+  );
+
+  app.post<{ Params: Params; Body: { url: string } }>(
+    '/api/workspaces/:id/plugins/preview',
+    {
+      preHandler: signedIn,
+      schema: {
+        params: { type: 'object', properties: { id: uuid } },
+        body: {
+          type: 'object',
+          required: ['url'],
+          additionalProperties: false,
+          properties: { url: { type: 'string', minLength: 1, maxLength: 2048 } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const workspaceId = request.params.id;
+      const userId = request.auth!.user.id;
+      if (!(await roleIn(workspaceId, userId, reply, false))) return reply;
+      const { url } = request.body;
+      if (!/^https?:\/\//i.test(url)) return { preview: null };
+      const mine = new Map(
+        (await store.plugins.connectionsFor(workspaceId, userId)).map((c) => [c.pluginId, c]),
+      );
+      for (const p of await store.plugins.list(workspaceId)) {
+        const connected =
+          p.auth === 'none' ? p.status === 'connected' : mine.get(p.id)?.status === 'connected';
+        if (!connected) continue;
+        const how = previewCallFor(catalogApp(p.catalogKey), p.url, url, p.tools, p.disabledTools);
+        if (!how || !(await mayUse(ctx, p, userId))) continue;
+        if (limited(reply, searchLimit, userId)) return reply;
+        try {
+          const answer = await Promise.race([
+            ctx.plugins.call(workspaceId, p.id, userId, how.tool, how.args),
+            new Promise<never>((_, reject) =>
+              setTimeout(
+                () => reject(new PluginError('It took too long', 'failing')),
+                PREVIEW_TIMEOUT_MS,
+              ).unref(),
+            ),
+          ]);
+          const read = answer.isError ? null : previewFrom(answer.structured, answer.text);
+          if (read) {
+            return {
+              preview: { url, ...read, image: null, icon: null, siteName: p.name },
+            };
+          }
+        } catch (error) {
+          if (!(error instanceof PluginError)) throw error;
+        }
+        // That app couldn't: the plain web preview instead.
+        return { preview: null };
+      }
+      return { preview: null };
     },
   );
 

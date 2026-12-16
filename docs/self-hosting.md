@@ -37,23 +37,23 @@ The first account created becomes the server admin.
 Set these in `infra/.env` ([`.env.example`](../infra/.env.example) has them all, with
 comments):
 
-| Variable                                      | What it does                                                                                   |
-| --------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `DOMAIN`                                      | The address people reach the server at                                                         |
-| `POSTGRES_PASSWORD`                           | The database password (use a long random value)                                                |
-| `SIGNUP`                                      | Who can create accounts: `open`, `invite` (default) or `disabled`                              |
-| `FORMATS_REGION`                              | Dates and numbers on published pages and forms, e.g. `GB` (default `US`)                       |
-| `OIDC_*`                                      | Single sign-on providers (see [below](#single-sign-on))                                        |
-| `SMTP_URL`, `SMTP_FROM`                       | Email for invites and notification digests (see [below](#email))                               |
-| `S3_*`                                        | Attachments in S3 (see [below](#attachments-in-s3))                                            |
-| `WEBHOOK_ALLOW_PRIVATE`, `WEBHOOK_ALLOW_HTTP` | Let webhooks reach private addresses or plain HTTP (see [below](#webhooks))                    |
-| `PLUGIN_ALLOW_PRIVATE`, `PLUGIN_ALLOW_HTTP`   | Let plugins reach MCP servers on private addresses or plain HTTP (see [below](#plugins))       |
-| `SECRETS_KEY`                                 | Seals plugins' API keys and sign-ins (at least 32 characters; see [below](#plugins))           |
-| `SOURCE_URL`                                  | Where your server's source is, if you changed it (About links there; AGPL)                     |
-| `UNSPLASH_ACCESS_KEY`                         | An Unsplash tab in the cover picker (searches go through the server)                           |
-| `TRUST_PROXY`                                 | The reverse proxies trusted to say the client's address (see [below](#behind-a-reverse-proxy)) |
-| `MAX_FILE_MB`                                 | The largest attachment (default 512)                                                           |
-| `LOG_LEVEL`                                   | `info` (default), or `trace`, `debug`, `warn`, `error`, `fatal`, `silent`                      |
+| Variable                                      | What it does                                                                                       |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `DOMAIN`                                      | The address people reach the server at                                                             |
+| `POSTGRES_PASSWORD`                           | The database password (use a long random value)                                                    |
+| `SIGNUP`                                      | Who can create accounts: `open`, `invite` (default) or `disabled`                                  |
+| `FORMATS_REGION`                              | Dates and numbers on published pages and forms, e.g. `GB` (default `US`)                           |
+| `OIDC_*`                                      | Single sign-on providers (see [below](#single-sign-on))                                            |
+| `SMTP_URL`, `SMTP_FROM`                       | Email for invites and notification digests (see [below](#email))                                   |
+| `S3_*`                                        | Attachments in S3 (see [below](#attachments-in-s3))                                                |
+| `WEBHOOK_ALLOW_PRIVATE`, `WEBHOOK_ALLOW_HTTP` | Let webhooks reach private addresses or plain HTTP (see [below](#webhooks))                        |
+| `PLUGIN_ALLOW_PRIVATE`, `PLUGIN_ALLOW_HTTP`   | Let integrations reach MCP servers on private addresses or plain HTTP (see [below](#integrations)) |
+| `SECRETS_KEY`                                 | Seals integrations' tokens and sign-ins (at least 32 characters; see [below](#integrations))       |
+| `SOURCE_URL`                                  | Where your server's source is, if you changed it (About links there; AGPL)                         |
+| `UNSPLASH_ACCESS_KEY`                         | An Unsplash tab in the cover picker (searches go through the server)                               |
+| `TRUST_PROXY`                                 | The reverse proxies trusted to say the client's address (see [below](#behind-a-reverse-proxy))     |
+| `MAX_FILE_MB`                                 | The largest attachment (default 512)                                                               |
+| `LOG_LEVEL`                                   | `info` (default), or `trace`, `debug`, `warn`, `error`, `fatal`, `silent`                          |
 
 ## Behind a reverse proxy
 
@@ -135,22 +135,33 @@ them) are refused after DNS resolution, and redirects aren't followed. To reach 
 your own network, set `WEBHOOK_ALLOW_PRIVATE=true` (and `WEBHOOK_ALLOW_HTTP=true` for plain
 HTTP).
 
-## Plugins
+## Integrations
 
-Plugins (other apps' MCP servers, called from buttons and automations: see the
-[plugins guide](plugins.md)) follow the same network rules as webhooks. For an MCP server on
-your own network, set `PLUGIN_ALLOW_PRIVATE=true`, and `PLUGIN_ALLOW_HTTP=true` for plain
-HTTP.
+Integrations (other apps' MCP servers: see the [integrations guide](integrations.md)) follow the
+same network rules as webhooks. The server must reach the apps you turn on (`mcp.linear.app`,
+`mcp.notion.com`, `mcp.slack.com`, `api.githubcopilot.com`…). For an MCP server on your own
+network, set `PLUGIN_ALLOW_PRIVATE=true`, and `PLUGIN_ALLOW_HTTP=true` for plain HTTP.
 
-Set `SECRETS_KEY` to seal the API keys and OAuth tokens plugins sign in with:
+Set `SECRETS_KEY` to seal the tokens and OAuth clients integrations sign in with:
 
 ```sh
 echo "SECRETS_KEY=$(openssl rand -base64 32)" >> infra/.env
 ```
 
-Keep it with your backups. Without it (or with a different one) plugins must be signed in
-again; without any key, they're stored as given, like webhook secrets. OAuth sign-ins come back
-to `https://<DOMAIN>/api/plugins/oauth/callback`, so `DOMAIN` must be the address people use.
+Keep it with your backups. Without it (or with a different one) people must connect again;
+without any key, they're stored as given, like webhook secrets.
+
+OAuth sign-ins come back to `https://<DOMAIN>/api/plugins/oauth/callback`, so `DOMAIN` must be
+the address people use. Slack and Google Drive need that address registered with them once:
+
+- **Slack:** at api.slack.com/apps, create an app, add the address under _OAuth & Permissions_ →
+  _Redirect URLs_, and paste its client ID and secret in Settings → Integrations → Slack's
+  settings.
+- **Google Drive:** in Google Cloud → APIs & Services → Credentials, create an OAuth client ID
+  (a web application) with the address as an authorized redirect URI, and paste its ID and
+  secret the same way.
+
+Other apps in the directory register themselves when someone first connects.
 
 ## The admin CLI
 

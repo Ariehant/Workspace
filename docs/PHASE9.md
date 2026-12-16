@@ -1,7 +1,9 @@
-# Phase 9: Plugins, both ways
+# Phase 9: Plugins, then Integrations
 
-**Status:** built in three pull requests: P1 (the server), P2 (Settings → Plugins) and P3 (docs
-and screenshots).
+**Status:** built in two rounds of three pull requests. First Plugins: P1 (the server), P2
+(Settings → Plugins) and P3 (docs and screenshots). Then [Integrations](#integrations-i1i3),
+which replaced them: I1 (the directory and per-person connections), I2 (`/` insert and Quick
+find) and I3 (link previews, docs and screenshots).
 
 ## Context
 
@@ -62,8 +64,8 @@ Choices, made with the owner:
 
 ## P3: Docs and screenshots
 
-- A [plugins guide](plugins.md). Sections on plugins in [security](security.md#plugins-other-apps-mcp-servers),
-  [self-hosting](self-hosting.md#plugins) and [features](features.md#plugins), and in the README.
+- A plugins guide, and sections on plugins in security, self-hosting and features, and in the
+  README. (Integrations later replaced all of them.)
 - **Screenshots:**
   - Settings → Plugins, with a stand-in issue tracker (an API key) and a second Workspace
     (OAuth);
@@ -74,8 +76,80 @@ Choices, made with the owner:
 - **Registration wording:** the add form said an app might ask you to register Workspace by
   hand. Only dynamic client registration is supported, so the form and the guide now say that.
 
+## Integrations (I1–I3)
+
+### Why Plugins became Integrations
+
+Plugins weren't what the owner meant. They were for admins only: one shared sign-in for the whole
+workspace, pasted MCP addresses, and tools used only from a step in buttons and automations, with
+every argument mapped by hand. The owner wanted **connectors like ChatGPT's or Claude's**: a
+directory of apps, each person connecting their own account, and the apps showing up where you
+work. Choices, made with the owner:
+
+- **Both directions,** still on one page: AI apps connecting to Workspace (`/mcp`), and Workspace
+  connecting to other apps.
+- **Per person:** admins choose which apps are on; each member connects their own account.
+- **Four places in Workspace:** link previews, `/` insert, Quick find, and buttons and
+  automations.
+- **The name:** Integrations. Settings → Integrations also took in the API integrations (tokens
+  and webhooks) from Members, under _For developers_, so there's one place for all of it.
+
+Internal names (the `plugins` table, `/api/workspaces/:id/plugins`, `PLUGIN_ALLOW_*`) stayed, to
+keep the change small.
+
+### I1: The directory and per-person connections
+
+- **Storage:** migration 24. `plugins` gains `catalog_key` and a sealed `oauth_client`; a new
+  `plugin_connections` table holds each person's sealed sign-in, status, last error, last use and
+  pending sign-in (hashed state, expiry), keyed by app and person. A plugin's existing sign-in
+  moved to the person who added it.
+- **The directory** (`packages/core/src/integrations.ts`): GitHub (a token per person), Slack and
+  Google Drive (an admin-registered OAuth client, as neither allows dynamic registration),
+  Linear, Notion, Jira & Confluence, Asana, Sentry (OAuth with dynamic registration), and another
+  Workspace (its address asked for). Vendors' addresses are prefilled and editable. Figma was left
+  out: it only lets approved clients connect.
+- **The client:** sessions keyed by app and person. OAuth uses the admin's client when there is
+  one, else the client the connection registered for itself. A 401 marks that person's
+  connection as needing a new sign-in. A call with no connection fails with _Connect your …
+  account in Settings → Integrations_.
+- **Settings → Integrations:** _Your apps_ (Connect, Disconnect, a token field, and for admins
+  who may use it, the address, the OAuth client with its redirect address, and tools), the
+  directory to turn apps on, adding any app by its MCP address, the AI apps panel, and _For
+  developers_.
+- **Fixes on the way:** the desktop's IPC allowlist lacked the plugin and AI-app routes, so those
+  screens failed on the desktop; they're allowed now.
+
+### I2: `/` insert and Quick find
+
+- `POST /plugins/:id/run` runs one **read-only** tool as you (anything else is refused) and
+  returns its answer as Markdown: a list of links when it's a list of items.
+- `GET /plugins/search?q=` searches each of your connected apps that has a search tool (the
+  directory's, or a read-only `search(query)`), 4 seconds each, and merges what they find.
+- `/` **From an integration** opens a dialog (an app, a tool, a form from its arguments, Run,
+  Insert). Quick find shows **In your apps** under your pages.
+- Both are rate limited per person.
+
+### I3: Link previews, docs and screenshots
+
+- `POST /plugins/preview` reads a link through the first connected app with a recipe for it:
+  GitHub issues and pull requests, Linear and Jira issues, Notion pages, Sentry issues, and
+  another Workspace's pages (`/w/<workspace>#page=<id>` on the app's own server, read with
+  `fetch`). Only a read-only tool the app lists is used, within 5 seconds; otherwise the plain
+  web preview. The app's own link preview tries it first.
+- Quick find's directory search tools must also say they only read.
+- An [integrations guide](integrations.md), and sections in
+  [security](security.md#integrations-other-apps-mcp-servers),
+  [self-hosting](self-hosting.md#integrations) (registering Slack and Google clients) and
+  [features](features.md#integrations), and the README.
+- **Screenshots,** with a stand-in issue tracker and a second Workspace: Settings →
+  Integrations, a button's _Call an integration_ step and its answer, `/` insert, Quick find and
+  a link preview.
+
 ## Not done yet
 
-- Plugin calls from a desktop with no server (through the local hub).
-- Apps whose OAuth needs a client registered by hand (a client id and secret typed in).
-- Plugin tools as automation **triggers** (MCP has no standard events yet).
+- Integration calls from a desktop with no server (through the local hub).
+- Integration tools as automation **triggers** (MCP has no standard events yet).
+- Testing against the real vendors' servers: the tests use stand-ins, and the directory's search
+  and preview tool names follow the vendors' published servers, so they're only used when an app
+  lists them.
+- Logos for the directory's apps (they're shown as a coloured letter).

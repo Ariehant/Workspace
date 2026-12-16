@@ -105,7 +105,10 @@ export function useEditorServices(
       uploadFile: (file) => platform.importFile(file),
       fileUrl: (id) => platform.fileUrl(id),
       openFile: (id) => platform.openFile(id),
-      linkPreview: (url) => platform.linkPreview(url),
+      // The connected app a link belongs to reads it first (an issue, a page); else the web's.
+      linkPreview: async (url) =>
+        (team ? (await team.integrationPreview(url).catch(() => null))?.preview : null) ??
+        platform.linkPreview(url),
       integrations: team ? { insert: insertFromIntegration } : undefined,
       drive: platform.google && {
         pick: async () => {
