@@ -59,6 +59,11 @@ the parts about other people need the [server](self-hosting.md).
 
 ## Bringing your documents in
 
+**Import from Notion** in the sidebar moves a Notion workspace across through Notion's API:
+pages with their layout and files, and databases with their formulas, relations, status groups
+and rows. You make an integration in Notion, share your pages with it and paste its secret; the
+[desktop guide](desktop.md#from-notion-connected) has the steps.
+
 **Import** in the sidebar takes a Notion export, Word and Google Docs files (`.docx`), Evernote
 notebooks, Trello boards, Asana and Jira CSV exports, monday.com boards (Excel), Confluence
 spaces, and Markdown, HTML, CSV and text files. A report

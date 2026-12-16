@@ -155,6 +155,8 @@ export interface Platform {
   startImport(tree?: string): Promise<boolean>;
   cancelImport(): void;
   onImportStatus(listener: (status: ImportStatus) => void): () => void;
+  /** Move a Notion workspace across through Notion's API (the desktop). */
+  notion?: NotionImportPlatform;
   /** Sync with a server (the desktop; the web app is always on its server). */
   sync?: SyncPlatform;
   /** AI apps on this computer, through the local hub (the desktop). */
@@ -415,6 +417,21 @@ export interface ImportReport {
   rows: number;
   files: number;
   warnings: string[];
+}
+
+/** What a Notion integration's token can see, before importing (or why it can't be used). */
+export type NotionCheck =
+  | { ok: true; workspace: string | null; pages: number; databases: number }
+  | { ok: false; error: string };
+
+/**
+ * Importing from Notion with an integration's token. The token is used for that import only:
+ * it isn't stored. How the import goes comes through `onImportStatus`, like any import.
+ */
+export interface NotionImportPlatform {
+  check(token: string): Promise<NotionCheck>;
+  /** Start; the pages go under a new top-level page, in page tree `tree`. */
+  start(token: string, tree?: string): Promise<boolean>;
 }
 
 export type ImportStatus =

@@ -1,6 +1,6 @@
 /**
- * Runs an import off the main thread: unpacks the files, builds the new pages' docs, then
- * stores the attachments. The main thread applies the resulting updates, so open windows
+ * Runs an import off the main thread: unpacks the files (or reads a Notion workspace through
+ * Notion's API), builds the new pages' docs, then stores the attachments. The main thread applies the resulting updates, so open windows
  * and the search index see them like any other edit.
  *
  * Archives are unpacked within `IMPORT_LIMITS` (total and per-entry size, entry count, zips in
@@ -22,7 +22,9 @@ import {
   unpackArchive,
   type ArchiveFile,
   type ImportReport,
+  type ImportTarget,
 } from '@workspace/importers';
+import { NotionClient, importNotionApi } from '@workspace/importers/notion-api';
 import { FileStore, SqliteStore, fileIdFor } from '@workspace/storage-local';
 import * as Y from 'yjs';
 
@@ -33,6 +35,11 @@ export interface ImportJob {
   title: string;
   /** The page tree the import goes into (the workspace doc, or a scope's tree). */
   tree: string;
+  /**
+   * Move a Notion workspace across through Notion's API instead of reading files. The token
+   * lives only in this job (memory): it isn't stored anywhere.
+   */
+  notion?: { token: string; base?: string };
 }
 
 export type ImportWorkerMessage =
@@ -61,10 +68,9 @@ function readFiles(paths: string[]): ArchiveFile[] {
   });
 }
 
-function run(): void {
+async function run(): Promise<void> {
   const store = new SqliteStore(job.dbPath);
   try {
-    const files = readFiles(job.paths);
     const workspace = new Y.Doc();
     const updates = store.getUpdates(job.tree);
     if (updates.length) Y.applyUpdate(workspace, Y.mergeUpdates(updates));
@@ -72,25 +78,33 @@ function run(): void {
     const docs = new Map<string, Y.Doc>();
     // Attachments wait until the pages are built: an import that fails leaves none behind.
     const attachments: { bytes: Uint8Array; name: string; mime: string }[] = [];
-    const report = importFiles(
-      files,
-      {
-        workspace,
-        doc: (id) => {
-          let doc = docs.get(id);
-          if (!doc) docs.set(id, (doc = new Y.Doc()));
-          return doc;
-        },
-        storeFile: (bytes, name, mime) => {
-          attachments.push({ bytes, name, mime });
-          return fileIdFor(bytes, name);
-        },
+    let attachmentBytes = 0;
+    const target: ImportTarget = {
+      workspace,
+      doc: (id) => {
+        let doc = docs.get(id);
+        if (!doc) docs.set(id, (doc = new Y.Doc()));
+        return doc;
       },
-      {
-        title: job.title,
-        onProgress: (done, total) => post({ type: 'progress', done, total }),
+      storeFile: (bytes, name, mime) => {
+        // Held until the end: within what an import may bring in.
+        if (attachmentBytes + bytes.length > IMPORT_LIMITS.totalBytes) return null;
+        attachmentBytes += bytes.length;
+        attachments.push({ bytes, name, mime });
+        return fileIdFor(bytes, name);
       },
-    );
+    };
+    const options = {
+      title: job.title,
+      onProgress: (done: number, total: number) => post({ type: 'progress', done, total }),
+    };
+    const report = job.notion
+      ? await importNotionApi(
+          new NotionClient({ token: job.notion.token, base: job.notion.base }),
+          target,
+          { ...options, maxFileBytes: IMPORT_LIMITS.entryBytes },
+        )
+      : importFiles(readFiles(job.paths), target, options);
     const fileStore = new FileStore(job.dataDir, store);
     for (const { bytes, name, mime } of attachments) fileStore.import(bytes, name, mime);
     const pages = getPagesMap(workspace);
@@ -111,4 +125,4 @@ function run(): void {
   }
 }
 
-run();
+void run();

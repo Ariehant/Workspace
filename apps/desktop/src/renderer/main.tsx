@@ -97,6 +97,10 @@ const platform: Platform = {
   startImport: (tree) => api.imports.start(tree),
   cancelImport: () => api.imports.cancel(),
   onImportStatus: (listener) => api.imports.onStatus(listener),
+  notion: {
+    check: (token) => api.imports.notionCheck(token),
+    start: (token, tree) => api.imports.notionStart(token, tree),
+  },
   sync: api.sync,
   localAgents: api.agents,
   desktop: api.desktop,
