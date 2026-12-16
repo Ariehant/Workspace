@@ -39,9 +39,11 @@ with no AI built in: connect the AI app you already use, if you want one.**
   MCP apps can connect when you allow them: with your sign-in, to the workspace you pick, and
   read only or read and edit. Apps on your computer connect through the desktop app, without a
   server.
-- **Plugins, both ways.** The other way round, Workspace connects to any app with an MCP server
-  (GitHub, Slack, an issue tracker, an AI app, another Workspace), and buttons and automations
-  call its tools. Both directions are on one page: Settings → Plugins.
+- **Integrations, like ChatGPT's and Claude's connectors.** The other way round, Workspace
+  connects to GitHub, Slack, Google Drive, Linear, Notion, Jira, Asana, Sentry, another Workspace
+  or any MCP server. Admins turn an app on and each person connects their own account; then links
+  preview through it, `/` inserts from it, Quick find searches it, and buttons and automations
+  call it. Both directions are on one page: Settings → Integrations.
 - **No lock-in.** Export everything as Markdown, CSV, HTML or PDF, or back up the whole
   workspace to a `.zip`.
 
@@ -118,17 +120,19 @@ with no AI built in: connect the AI app you already use, if you want one.**
 <tr>
 <td valign="top">
 
-**AI apps and plugins, if you want them**
+**AI apps and integrations, if you want them**
 
 - One address (`/mcp`) for ChatGPT, Claude, Gemini, Grok and other MCP apps
 - They sign in as you (password or single sign-on); you pick the workspace and Read only or
   Read and edit
 - Search, read pages and databases; create pages and rows, edit content, comment
-- Every connected app listed in Settings → Plugins, with Disconnect; owners can turn them off
+- Every connected app listed in Settings → Integrations, with Disconnect; owners can turn them off
 - Without a server: Claude Desktop, Claude Code, Cursor, Gemini CLI and Codex through the
   desktop app's local hub
-- Plugins: add another app's MCP server (OAuth sign-in or an API key), choose its tools, and
-  call them from a button or an automation, with the answer added to the page or a property
+- Integrations: a directory of apps (GitHub, Slack, Drive, Linear, Notion, Jira, Asana, Sentry)
+  or any MCP server; each person connects their own account
+- Connected apps in your pages: link previews, `/` insert, Quick find "In your apps", and a step
+  in buttons and automations, with the answer added to the page or a property
 
 </td>
 <td valign="top">
@@ -151,19 +155,20 @@ The full inventory, block by block, is in [docs/features.md](docs/features.md).
 
 ## Screenshots
 
-|                                                                                                                                                                                                                               |                                                                                                                                                                                                           |
-| :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------: | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------: |
-|                                                    <img src="docs/images/board.png" alt="A board view grouped by status" width="440"><br>**Board view**, grouped by status                                                    |                                 <img src="docs/images/timeline.png" alt="A timeline of projects above a table of tasks" width="440"><br>**Timeline** and a related table                                  |
-|                                                  <img src="docs/images/calendar.png" alt="A calendar view of a habit tracker" width="440"><br>**Calendar** of database pages                                                  |                                  <img src="docs/images/slash-menu.png" alt="The slash menu open under a code block" width="440"><br>**Slash menu** for every block type                                   |
-|                                              <img src="docs/images/comments.png" alt="A comment thread on highlighted text" width="440"><br>**Comments** on text, with mentions                                               |                          <img src="docs/images/automations.png" alt="An automation that sets a date, notifies and calls a webhook" width="440"><br>**Automations** with webhooks                          |
-|                             <img src="docs/images/quick-find.png" alt="Quick find with filters for when a page was edited and how results are sorted" width="440"><br>**Quick find** with filters                             |                        <img src="docs/images/bulk-edit.png" alt="Three tasks selected in a table, with the bar to edit them together" width="440"><br>**Bulk edit** selected rows                         |
-|               <img src="docs/images/row-layout.png" alt="A project page with its properties pinned under the title and its tasks listed as a section" width="440"><br>**Row page layouts**, with related pages                |              <img src="docs/images/word-import.png" alt="A Word document imported as a page, with headings, lists, a table and a picture" width="440"><br>**Word and Google Docs** imported               |
-|                                 <img src="docs/images/api.png" alt="Blocks and a comment added through the API, shown in the app" width="440"><br>Content and comments **from the API**, live                                 |                                                   <img src="docs/images/dark.png" alt="The same page in the dark theme" width="440"><br>**Dark theme**                                                    |
-|             <img src="docs/images/ai-consent.png" alt="Workspace asking whether Research agent may connect, with Read only or Read and edit" width="440"><br>An AI app **asks to connect**: you choose the access             |            <img src="docs/images/ai-agent-web.png" alt="A literature review page with a table, written by an AI app over MCP" width="440"><br>A page **an AI app wrote**, live in the web app             |
-|                                <img src="docs/images/ai-apps.png" alt="Settings, Plugins: the MCP address and two connected apps" width="440"><br>**Connected AI apps**, each with Disconnect                                 | <img src="docs/images/ai-apps-local.png" alt="Settings, AI apps on this computer: Claude Desktop set up to read and edit, with its config" width="440"><br>**AI apps on this computer**, no server needed |
-| <img src="docs/images/plugins.png" alt="Settings, Plugins: an issue tracker and another Workspace, connected, with the tracker's tools and one turned off" width="440"><br>**Plugins**: other apps' MCP servers, tool by tool |      <img src="docs/images/plugin-step.png" alt="A button's step: Call a plugin, Issue tracker, Create an issue, from the page's title and content" width="440"><br>A button that **calls a plugin**      |
-|                 <img src="docs/images/plugin-answer.png" alt="A page filed as an issue, with the tracker's answer added below: Filed as issue #42" width="440"><br>The **plugin's answer**, added to the page                 |                                                                                                                                                                                                           |
-|       <img src="docs/images/linked-files.png" alt="A page of linked files: a STEP model, a PDF, an image preview, and one not linked on this computer" width="440"><br>**Linked files** from a folder on this computer        |                  <img src="docs/images/webhook-held.png" alt="A button's webhook held until someone allows its address" width="440"><br>Webhooks from a document **held until allowed**                   |
+|                                                                                                                                                                                                                                   |                                                                                                                                                                                                           |
+| :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------: | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------: |
+|                                                      <img src="docs/images/board.png" alt="A board view grouped by status" width="440"><br>**Board view**, grouped by status                                                      |                                 <img src="docs/images/timeline.png" alt="A timeline of projects above a table of tasks" width="440"><br>**Timeline** and a related table                                  |
+|                                                    <img src="docs/images/calendar.png" alt="A calendar view of a habit tracker" width="440"><br>**Calendar** of database pages                                                    |                                  <img src="docs/images/slash-menu.png" alt="The slash menu open under a code block" width="440"><br>**Slash menu** for every block type                                   |
+|                                                <img src="docs/images/comments.png" alt="A comment thread on highlighted text" width="440"><br>**Comments** on text, with mentions                                                 |                          <img src="docs/images/automations.png" alt="An automation that sets a date, notifies and calls a webhook" width="440"><br>**Automations** with webhooks                          |
+|                               <img src="docs/images/quick-find.png" alt="Quick find with filters for when a page was edited and how results are sorted" width="440"><br>**Quick find** with filters                               |                        <img src="docs/images/bulk-edit.png" alt="Three tasks selected in a table, with the bar to edit them together" width="440"><br>**Bulk edit** selected rows                         |
+|                 <img src="docs/images/row-layout.png" alt="A project page with its properties pinned under the title and its tasks listed as a section" width="440"><br>**Row page layouts**, with related pages                  |              <img src="docs/images/word-import.png" alt="A Word document imported as a page, with headings, lists, a table and a picture" width="440"><br>**Word and Google Docs** imported               |
+|                                   <img src="docs/images/api.png" alt="Blocks and a comment added through the API, shown in the app" width="440"><br>Content and comments **from the API**, live                                   |                                                   <img src="docs/images/dark.png" alt="The same page in the dark theme" width="440"><br>**Dark theme**                                                    |
+|               <img src="docs/images/ai-consent.png" alt="Workspace asking whether Research agent may connect, with Read only or Read and edit" width="440"><br>An AI app **asks to connect**: you choose the access               |            <img src="docs/images/ai-agent-web.png" alt="A literature review page with a table, written by an AI app over MCP" width="440"><br>A page **an AI app wrote**, live in the web app             |
+|                              <img src="docs/images/ai-apps.png" alt="Settings, Integrations: the MCP address and two connected AI apps" width="440"><br>**Connected AI apps**, each with Disconnect                               | <img src="docs/images/ai-apps-local.png" alt="Settings, AI apps on this computer: Claude Desktop set up to read and edit, with its config" width="440"><br>**AI apps on this computer**, no server needed |
+|          <img src="docs/images/integrations.png" alt="Settings, Integrations: apps connected, one to connect, and the directory of apps to turn on" width="440"><br>**Integrations**: turn apps on, connect your account          |    <img src="docs/images/integration-preview.png" alt="A link to another Workspace's page shown as a preview card read through that app" width="440"><br>**Link previews** through your connected apps    |
+| <img src="docs/images/integration-insert.png" alt="Insert from an integration: an issue tracker's search for gripper, with the answer ready to insert" width="440"><br>**`/` From an integration**: run a tool, insert its answer |    <img src="docs/images/integration-quick-find.png" alt="Quick find for gripper, with issues and a page from connected apps under In your apps" width="440"><br>**Quick find** searches your apps too    |
+|         <img src="docs/images/integration-step.png" alt="A button's step: Call an integration, Issue tracker, Create an issue, from the page's title and content" width="440"><br>A button that **calls an integration**          |         <img src="docs/images/integration-answer.png" alt="A page filed as an issue, with the tracker's answer added below: Filed as issue #42" width="440"><br>The **answer**, added to the page         |
+|         <img src="docs/images/linked-files.png" alt="A page of linked files: a STEP model, a PDF, an image preview, and one not linked on this computer" width="440"><br>**Linked files** from a folder on this computer          |                  <img src="docs/images/webhook-held.png" alt="A button's webhook held until someone allows its address" width="440"><br>Webhooks from a document **held until allowed**                   |
 
 ## Install
 
@@ -270,17 +275,18 @@ Endpoints, versions, webhooks and the differences from Notion are in the [API gu
 ### Connect an AI app
 
 In ChatGPT, Claude, Gemini or another MCP app, add a connector with your server's address and
-`/mcp` (Settings → **Plugins** shows it), sign in, and choose the workspace and **Read only** or
+`/mcp` (Settings → **Integrations** shows it), sign in, and choose the workspace and **Read only** or
 **Read and edit**. On a desktop without a server: Settings → **AI apps on this computer**, pick
 the app, and paste the config it shows. Both are in the [AI agents guide](docs/agents.md).
 
-### Add a plugin
+### Connect your other apps
 
-The other way round: Settings → **Plugins** → **Add a plugin**, with another app's MCP server
-address, and sign in to it (or give an API key). Then a button or an automation gets a step,
-**Call a plugin**: choose the tool, what to send (text, the page's title or content, a property)
-and where its answer goes. It runs on the server, as the person who pressed the button or made
-the automation. See the [plugins guide](docs/plugins.md).
+The other way round: an owner or admin turns an app on in Settings → **Integrations** (Slack and
+Google Drive also need a client ID and secret registered with them), and each person presses
+**Connect** to sign in with their own account, or pastes a token for GitHub. Then links to that
+app preview through it, `/` **From an integration** runs one of its tools and inserts the answer,
+Quick find lists what it finds, and buttons and automations get a step, **Call an integration**.
+See the [integrations guide](docs/integrations.md).
 
 ## Development
 
@@ -328,7 +334,7 @@ flowchart LR
   browser["Web app"] <--> caddy
   integrations["Integrations<br/>(Notion SDK)"] --> caddy
   ai["AI apps over MCP<br/>(your sign-in)"] --> caddy
-  api -- "plugins (MCP)" --> apps["Other apps' MCP servers"]
+  api -- "integrations (MCP)" --> apps["Other apps' MCP servers"]
 ```
 
 - **Every page and database is a Yjs document.** Concurrent and offline edits always merge, so
@@ -342,8 +348,8 @@ flowchart LR
   each workspace, syncs it with the server, and serves the API and MCP to local apps.
 - **AI apps work as a person.** `/mcp` takes OAuth sign-in (or an integration token) and goes
   through the same access checks as the API, so an app sees and changes only what its person
-  may. Plugins are the same protocol outbound: the server calls other apps' MCP servers for
-  buttons and automations, as the person who set them off.
+  may. Integrations are the same protocol outbound: the server calls other apps' MCP servers
+  with each person's own connection, for previews, `/`, Quick find, buttons and automations.
 - **One UI, two hosts.** `packages/app` reaches its host only through a `Platform` interface, so
   the desktop and the web app share every screen.
 

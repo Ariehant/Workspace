@@ -40,7 +40,21 @@ export interface CatalogApp {
    * go in. Without one, a read-only tool named `search` taking a `query` is used.
    */
   search?: { tool: string; queryArg: string };
+  /**
+   * Link previews: a link of the app's (an issue, a page) read with one of its tools, when
+   * the app lists that tool and it only reads. The first that applies is used.
+   */
+  previews?: PreviewRecipe[];
 }
+
+export interface PreviewRecipe {
+  pattern: RegExp;
+  tool: string;
+  args(match: RegExpMatchArray, url: string): Record<string, unknown>;
+}
+
+const GITHUB_ISSUE = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/issues\/(\d+)(?:[/?#]|$)/;
+const GITHUB_PULL = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)(?:[/?#]|$)/;
 
 export const INTEGRATION_CATALOG: readonly CatalogApp[] = [
   {
@@ -58,6 +72,28 @@ export const INTEGRATION_CATALOG: readonly CatalogApp[] = [
     },
     docs: 'https://github.com/github/github-mcp-server',
     search: { tool: 'search_issues', queryArg: 'query' },
+    previews: [
+      {
+        pattern: GITHUB_ISSUE,
+        tool: 'issue_read',
+        args: (m) => ({ method: 'get', owner: m[1], repo: m[2], issue_number: Number(m[3]) }),
+      },
+      {
+        pattern: GITHUB_ISSUE,
+        tool: 'get_issue',
+        args: (m) => ({ owner: m[1], repo: m[2], issue_number: Number(m[3]) }),
+      },
+      {
+        pattern: GITHUB_PULL,
+        tool: 'pull_request_read',
+        args: (m) => ({ method: 'get', owner: m[1], repo: m[2], pullNumber: Number(m[3]) }),
+      },
+      {
+        pattern: GITHUB_PULL,
+        tool: 'get_pull_request',
+        args: (m) => ({ owner: m[1], repo: m[2], pullNumber: Number(m[3]) }),
+      },
+    ],
   },
   {
     key: 'slack',
@@ -93,6 +129,13 @@ export const INTEGRATION_CATALOG: readonly CatalogApp[] = [
     signIn: 'oauth',
     docs: 'https://linear.app/docs/mcp',
     search: { tool: 'list_issues', queryArg: 'query' },
+    previews: [
+      {
+        pattern: /^https:\/\/linear\.app\/[\w-]+\/issue\/([A-Za-z0-9]+-\d+)(?:[/?#]|$)/,
+        tool: 'get_issue',
+        args: (m) => ({ id: m[1] }),
+      },
+    ],
   },
   {
     key: 'notion',
@@ -103,6 +146,13 @@ export const INTEGRATION_CATALOG: readonly CatalogApp[] = [
     url: 'https://mcp.notion.com/mcp',
     signIn: 'oauth',
     docs: 'https://developers.notion.com/docs/mcp',
+    previews: [
+      {
+        pattern: /^https:\/\/(?:www\.)?notion\.(?:so|site)\/./,
+        tool: 'fetch',
+        args: (_m, url) => ({ id: url }),
+      },
+    ],
   },
   {
     key: 'atlassian',
@@ -113,6 +163,13 @@ export const INTEGRATION_CATALOG: readonly CatalogApp[] = [
     url: 'https://mcp.atlassian.com/v1/mcp',
     signIn: 'oauth',
     docs: 'https://support.atlassian.com/rovo/docs/getting-started-with-the-atlassian-remote-mcp-server/',
+    previews: [
+      {
+        pattern: /^https:\/\/([\w-]+\.atlassian\.net)\/browse\/([A-Z][A-Z0-9]+-\d+)(?:[/?#]|$)/,
+        tool: 'getJiraIssue',
+        args: (m) => ({ cloudId: m[1], issueIdOrKey: m[2] }),
+      },
+    ],
   },
   {
     key: 'asana',
@@ -133,6 +190,13 @@ export const INTEGRATION_CATALOG: readonly CatalogApp[] = [
     url: 'https://mcp.sentry.dev/mcp',
     signIn: 'oauth',
     docs: 'https://docs.sentry.io/product/sentry-mcp/',
+    previews: [
+      {
+        pattern: /^https:\/\/[\w-]+\.sentry\.io\/issues\/\d+/,
+        tool: 'get_issue_details',
+        args: (_m, url) => ({ issueUrl: url }),
+      },
+    ],
   },
   {
     key: 'workspace',
@@ -178,7 +242,7 @@ export function searchToolFor(
   disabled: readonly string[] = [],
 ): { tool: string; queryArg: string } | null {
   const on = tools.filter((t) => !disabled.includes(t.name));
-  if (app?.search && on.some((t) => t.name === app.search!.tool)) return app.search;
+  if (app?.search && on.some((t) => t.name === app.search!.tool && t.readOnly)) return app.search;
   const generic = on.find((t) => t.name === 'search' && t.readOnly);
   const query = (generic?.inputSchema.properties as Record<string, { type?: unknown }> | undefined)
     ?.query;
@@ -263,4 +327,82 @@ export function answerMarkdown(structured: unknown, text: string): string {
     return '```json\n' + JSON.stringify(json, null, 2).slice(0, 20_000) + '\n```';
   }
   return text.trim();
+}
+
+/** A Workspace page's link (`…/w/<workspace>#page=<id>`): its page id. */
+const WORKSPACE_PAGE = /\/w\/[0-9a-f-]{36}#page=([\w-]{1,128})$/;
+
+/**
+ * How an app reads a link for its preview: a directory recipe whose tool it lists (only
+ * reading, and on); or, for a link to the app's own server that's a Workspace page, its
+ * `fetch`. Null when it can't.
+ */
+export function previewCallFor(
+  app: CatalogApp | null,
+  serverUrl: string,
+  link: string,
+  tools: readonly ToolSummary[],
+  disabled: readonly string[] = [],
+): { tool: string; args: Record<string, unknown> } | null {
+  const reads = (name: string) =>
+    tools.some((t) => t.name === name && t.readOnly) && !disabled.includes(name);
+  for (const recipe of app?.previews ?? []) {
+    const match = link.match(recipe.pattern);
+    if (match && reads(recipe.tool)) return { tool: recipe.tool, args: recipe.args(match, link) };
+  }
+  let sameServer: boolean;
+  try {
+    sameServer = new URL(link).origin === new URL(serverUrl).origin;
+  } catch {
+    return null;
+  }
+  const page = sameServer ? link.match(WORKSPACE_PAGE) : null;
+  return page && reads('fetch') ? { tool: 'fetch', args: { id: page[1] } } : null;
+}
+
+const plain = (markdown: string) =>
+  markdown
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/[*_`>]/g, '')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+/**
+ * A link's preview from what a tool read (an issue, a page): its title (with its key, as
+ * "ENG-12: …") and a line of its text. Null when there's no title in it.
+ */
+export function previewFrom(
+  structured: unknown,
+  text: string,
+): { title: string; description: string } | null {
+  const value = structured ?? parseJson(text);
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const o = value as Record<string, unknown>;
+    const fields = (o.fields && typeof o.fields === 'object' ? o.fields : {}) as Record<
+      string,
+      unknown
+    >;
+    const name = str(o.title) ?? str(fields.summary) ?? str(o.name);
+    const key = str(o.identifier) ?? str(o.key);
+    const title = name && key && !name.includes(key) ? `${key}: ${name}` : (name ?? key);
+    if (title) {
+      const body =
+        str(o.description) ?? str(o.body) ?? str(o.text) ?? str(fields.description) ?? '';
+      let description = plain(body);
+      if (description.startsWith(title)) description = description.slice(title.length).trim();
+      else if (name && description.startsWith(name))
+        description = description.slice(name.length).trim();
+      return { title: title.slice(0, 300), description: description.slice(0, 300) };
+    }
+  }
+  const lines = text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (!lines[0] || value !== undefined) return null;
+  return {
+    title: plain(lines[0]).slice(0, 300),
+    description: plain(lines.slice(1).join(' ')).slice(0, 300),
+  };
 }

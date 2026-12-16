@@ -325,7 +325,7 @@ The [API guide](api.md) has the details.
 - **Tools:** search, fetch (pages and rows as Markdown, databases with their rows), query
   databases, list people; with Read and edit, create pages and rows, update properties, add or
   replace content, and comment.
-- **Settings → Plugins:** the address with a copy button, every connected app with its workspace,
+- **Settings → Integrations:** the address with a copy button, every connected app with its workspace,
   access and last use, and Disconnect. Owners can turn AI apps off for a workspace.
 - **On a desktop, without a server:** Settings → **AI apps on this computer** sets up Claude
   Desktop, Claude Code, Cursor, Gemini CLI, Codex or another MCP app, each Read only or Read and
@@ -334,19 +334,28 @@ The [API guide](api.md) has the details.
 No AI is built in: nothing is sent to an AI service unless you connect one. The
 [AI agents guide](agents.md) has the details.
 
-## Plugins
+## Integrations
 
-- **Other apps' MCP servers,** the other way round: GitHub, Slack, an issue tracker, an AI app or
-  another Workspace. Owners and admins add one in Settings → **Plugins** with its address and
-  its own sign-in (OAuth, in a new tab or the desktop's browser), an API key, or nothing. Its
-  tools are listed, each can be turned off, and it's for owners and admins or members too.
-- **Call a plugin**, a step in buttons and automations: a tool, with each argument from text, the
-  page's title, content (Markdown) or link, or a property of the row; its answer is dropped,
-  added to the page, or put in a property. It runs on the server, as the person who pressed the
-  button or made the automation. Desktop-only workspaces skip it.
-- **Status** for each plugin (connected, needs signing in, can't reach it), refreshed on demand.
+- **A directory of apps,** like ChatGPT's and Claude's connectors: GitHub, Slack, Google Drive,
+  Linear, Notion, Jira & Confluence, Asana, Sentry and another Workspace, each with its MCP
+  address filled in, or any other MCP server by its address. Owners and admins turn an app on,
+  choose who may use it (members, or owners and admins), and turn off tools they don't want used.
+  Slack and Google Drive need a client ID and secret registered with them once.
+- **Each person connects their own account:** Connect (OAuth, in a new tab or the desktop's
+  browser) or a token of their own (GitHub); Disconnect any time. Status for each: connected,
+  needs connecting again, can't reach it.
+- **Link previews:** links to GitHub issues and pull requests, Linear issues, Notion pages, Jira
+  issues, Sentry issues and another Workspace's pages are read through the app you've connected,
+  private ones too. Otherwise, the plain web preview.
+- **`/` From an integration:** pick an app and a read-only tool, fill in its arguments, see the
+  answer, and insert it as Markdown.
+- **Quick find, "In your apps":** your connected apps are searched along with your pages.
+- **Call an integration**, a step in buttons and automations: a tool, with each argument from
+  text, the page's title, content (Markdown) or link, or a property of the row; its answer is
+  dropped, added to the page, or put in a property. It runs on the server with the connection of
+  the person who pressed the button or made the automation. Desktop-only workspaces skip it.
 
-The [plugins guide](plugins.md) has the details.
+The [integrations guide](integrations.md) has the details.
 
 ## Packaging
 

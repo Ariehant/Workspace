@@ -60,35 +60,43 @@ The local hub on a desktop listens on `127.0.0.1` only and checks its token befo
   to `/mcp`, refresh tokens rotated (one used twice ends the connection). The person picks the
   workspace and Read only or Read and edit on a consent page, and the app then goes through the
   same access checks as that person. Owners can turn AI apps off for a workspace; every
-  connection is listed in Settings → Plugins and can be disconnected.
+  connection is listed in Settings → Integrations and can be disconnected.
 - **On a desktop,** AI apps reach the local hub through a stdio bridge. Off until turned on;
   the hub, not the app's config, decides each app's access, from the list in Settings.
 - **Known limit:** prompt injection. An app reading a page may follow instructions someone wrote
   in it. The consent page says so; Read only limits what such instructions can do.
 
-## Plugins (other apps' MCP servers)
+## Integrations (other apps' MCP servers)
 
-The server calls other apps' MCP servers for buttons and automations ([plugins guide](plugins.md)).
+The server calls other apps' MCP servers for link previews, `/` insert, Quick find, buttons and
+automations ([integrations guide](integrations.md)).
 
 - **Network.** The same rules as webhooks: https only; every address a name resolves to is
   checked and the connection goes to the one checked (no DNS rebinding); loopback, private,
   link-local and metadata addresses refused, on every redirect hop too; timeouts and a 10 MB cap
   on what's read. `PLUGIN_ALLOW_PRIVATE` and `PLUGIN_ALLOW_HTTP` relax this for your own network.
-- **Who runs a call.** Only owners and admins add, change or sign in plugins. A button's call
-  runs as the person pressing it, who must be able to edit the page and be allowed the plugin
-  (owners and admins, or members too if the plugin says so; guests never). An automation's runs
-  as its maker, checked again on each run. A turned-off tool, or one the server no longer
-  lists, isn't called. What a call reads from the page is read with that person's access.
-- **Stored sign-ins.** API keys and OAuth tokens are sealed with AES-256-GCM when `SECRETS_KEY`
-  is set, and never sent to the browser; members don't see a plugin's address or how it signs
-  in.
+- **One connection per person.** Only owners and admins turn apps on, change them or give an
+  OAuth client. Each person connects their own account (OAuth or a token), and a call always
+  uses the connection of the person it runs as: yours for previews, `/` and Quick find; the
+  presser's for a button, who must be able to edit the page and be allowed the app (owners and
+  admins, or members too if the app says so; guests never); the maker's for an automation,
+  checked again on each run. Nobody can use someone else's connection, admins included. A
+  turned-off tool, or one the server no longer lists, isn't called.
+- **Read-only where nobody presses anything.** Link previews, `/` insert and Quick find only call
+  tools the app marks as read-only (and that are on); `/` refuses anything else. Only buttons and
+  automations call tools that write. Previews and searches time out (5 and 4 seconds) and are
+  rate limited per person.
+- **Stored secrets.** Tokens, OAuth tokens and admins' OAuth clients are sealed with AES-256-GCM
+  when `SECRETS_KEY` is set, and never sent to the browser; an OAuth client's secret isn't shown
+  again. Members don't see an app's address or how it signs in. Turning an app off deletes
+  everyone's connection to it; deleting a user deletes theirs.
 - **OAuth sign-in.** PKCE, and a state bound to the browser that started it: a cookie scoped to
   the callback, compared in constant time, used once, within 10 minutes; the state is stored
-  hashed. So a sign-in link someone else opens can't attach their account to your plugin. The
-  app's sign-in page must be https. From the desktop app, a start link opens the default
-  browser, which must be signed in to Workspace as an owner or admin.
-- **Known limit:** a tool's answer is another app's text. Added to a page, it's an ordinary
-  edit (in page history), but an AI app reading the page later may follow instructions in it.
+  hashed, with the person it belongs to. So a sign-in link someone else opens can't attach their
+  account to yours. The app's sign-in page must be https. From the desktop app, a start link
+  opens the default browser, which must be signed in to Workspace as someone allowed the app.
+- **Known limit:** an answer is another app's text. Added to a page, it's an ordinary edit (in
+  page history), but an AI app reading the page later may follow instructions in it.
 
 ## The desktop: linked files and webhooks
 

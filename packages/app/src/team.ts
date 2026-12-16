@@ -3,6 +3,7 @@
  * invites, groups, and the signed-in account's profile.
  */
 import type { PluginCall, WorkspaceRole } from '@workspace/core';
+import type { LinkPreview } from '@workspace/editor';
 import { useMemo } from 'react';
 import type { AutomationRun, Platform, SyncInfo, TeamPlatform } from './platform';
 
@@ -400,6 +401,9 @@ export function teamApi(team: TeamPlatform) {
         tool,
         arguments: args,
       }),
+    /** A link's preview from the connected app it belongs to (null when none can read it). */
+    integrationPreview: (url: string) =>
+      r<{ preview: LinkPreview | null }>('POST', 'plugins/preview', { url }),
     /** Quick find in one's connected apps (those that can search). */
     searchIntegrations: (q: string) =>
       r<{

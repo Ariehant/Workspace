@@ -4,6 +4,8 @@ import {
   answerMarkdown,
   catalogApp,
   foundItems,
+  previewCallFor,
+  previewFrom,
   searchToolFor,
   tokenHeaderValue,
 } from './integrations';
@@ -35,8 +37,13 @@ describe('integrations', () => {
 
   it('finds the tool to search with: the recipe, else a read-only search(query)', () => {
     const github = catalogApp('github');
-    expect(searchToolFor(github, [tool('search_issues', false), tool('search')])).toEqual({
+    expect(searchToolFor(github, [tool('search_issues'), tool('search')])).toEqual({
       tool: 'search_issues',
+      queryArg: 'query',
+    });
+    // The recipe's tool doesn't say it only reads: not used for searching.
+    expect(searchToolFor(github, [tool('search_issues', false), tool('search')])).toEqual({
+      tool: 'search',
       queryArg: 'query',
     });
     // The recipe's tool turned off: the generic one.
@@ -79,5 +86,61 @@ describe('integrations', () => {
     );
     expect(answerMarkdown(null, '{"count": 2}')).toBe('```json\n{\n  "count": 2\n}\n```');
     expect(answerMarkdown(null, '# Report\n\nAll good.')).toBe('# Report\n\nAll good.');
+  });
+
+  it('reads a link with the app’s tool, only one that reads', () => {
+    const github = catalogApp('github');
+    const issue = 'https://github.com/ada/arm/issues/12';
+    const tools = [tool('issue_read'), tool('get_pull_request'), tool('create_issue', false)];
+    expect(previewCallFor(github, 'https://api.githubcopilot.com/mcp/', issue, tools)).toEqual({
+      tool: 'issue_read',
+      args: { method: 'get', owner: 'ada', repo: 'arm', issue_number: 12 },
+    });
+    expect(
+      previewCallFor(
+        github,
+        'https://api.githubcopilot.com/mcp/',
+        'https://github.com/ada/arm/pull/3',
+        tools,
+      ),
+    ).toEqual({ tool: 'get_pull_request', args: { owner: 'ada', repo: 'arm', pullNumber: 3 } });
+    // Its tool not listed, or turned off, or one that writes: nothing.
+    expect(previewCallFor(github, 'https://x/mcp', issue, [tool('issue_read', false)])).toBe(null);
+    expect(previewCallFor(github, 'https://x/mcp', issue, tools, ['issue_read'])).toBe(null);
+    expect(previewCallFor(github, 'https://x/mcp', 'https://github.com/ada', tools)).toBe(null);
+    // Another Workspace: a page link on its own server, read with fetch.
+    const page = 'https://lab.example.com/w/0e1f2a3b-0000-4000-8000-0000000000b1#page=p-1';
+    expect(previewCallFor(null, 'https://lab.example.com/mcp', page, [tool('fetch')])).toEqual({
+      tool: 'fetch',
+      args: { id: 'p-1' },
+    });
+    expect(previewCallFor(null, 'https://other.example.com/mcp', page, [tool('fetch')])).toBe(null);
+  });
+
+  it('makes a preview from what was read', () => {
+    expect(
+      previewFrom({ title: 'Robots', text: '# Robots\n\nArms and **grippers**.' }, ''),
+    ).toEqual({
+      title: 'Robots',
+      description: 'Arms and grippers.',
+    });
+    expect(
+      previewFrom(null, '{"identifier":"ENG-12","title":"Gripper slips","description":"It slips"}'),
+    ).toEqual({
+      title: 'ENG-12: Gripper slips',
+      description: 'It slips',
+    });
+    expect(
+      previewFrom(null, JSON.stringify({ key: 'LAB-3', fields: { summary: 'Calibrate' } })),
+    ).toEqual({
+      title: 'LAB-3: Calibrate',
+      description: '',
+    });
+    expect(previewFrom(null, '# Issue 42\nTimeout in the arm controller')).toEqual({
+      title: 'Issue 42',
+      description: 'Timeout in the arm controller',
+    });
+    expect(previewFrom(null, '{"count": 1}')).toBe(null);
+    expect(previewFrom(null, '')).toBe(null);
   });
 });
