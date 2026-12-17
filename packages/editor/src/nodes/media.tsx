@@ -493,23 +493,32 @@ function BookmarkView({ node, updateAttributes, editor, selected }: ReactNodeVie
   const url = node.attrs.url as string | null;
   const title = node.attrs.title as string | null;
 
-  // Fetch the preview once for a new bookmark (cached by the host afterwards).
+  // Fetch the preview once for a new bookmark (cached by the host afterwards). A link of an
+  // app one has connected (an issue, a Doc) is read again each time the page opens, so its
+  // card says what it is now: a renamed Doc, a closed issue.
+  const live = !!url && !!services.integrations?.owns?.(url);
   useEffect(() => {
-    if (!url || title) return;
+    if (!url || (title && !live)) return;
     let active = true;
     void services.linkPreview(url).then((preview) => {
       if (!active || !preview || !editor.isEditable) return;
-      updateAttributes({
+      const next = {
         title: preview.title,
         description: preview.description,
         image: preview.image,
         icon: preview.icon,
-      });
+      };
+      const changed = (Object.keys(next) as (keyof typeof next)[]).some(
+        (k) => (node.attrs[k] ?? null) !== (next[k] ?? null),
+      );
+      if (changed) updateAttributes(next);
     });
     return () => {
       active = false;
     };
-  }, [url, title, services, editor, updateAttributes]);
+    // Once per link (not again for the update it makes).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [url, live, services, editor]);
 
   if (!url) {
     return (

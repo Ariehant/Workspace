@@ -22,6 +22,7 @@ import { editButton } from './buttons/button-dialog';
 import { runButton } from './buttons/run-button';
 import { openSettings } from './settings/open';
 import { insertFromIntegration } from './integrations-insert';
+import { connectedApps } from './connected-apps';
 
 /** Loaded when a preview is first opened (it brings the document readers). */
 const FilePreview = lazy(() => import('./file-preview'));
@@ -108,7 +109,12 @@ export function useEditorServices(
       linkPreview: async (url) =>
         (team ? (await team.integrationPreview(url).catch(() => null))?.preview : null) ??
         platform.linkPreview(url),
-      integrations: team ? { insert: insertFromIntegration } : undefined,
+      integrations: team
+        ? {
+            insert: insertFromIntegration,
+            owns: (url: string) => connectedApps(team).owns(url),
+          }
+        : undefined,
       renderFilePreview: (source) => (
         <Suspense fallback={<p className="text-sm text-muted">Opening the preview…</p>}>
           <FilePreview {...source} />

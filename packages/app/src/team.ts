@@ -405,11 +405,14 @@ export function teamApi(team: TeamPlatform) {
     integrationPreview: (url: string) =>
       r<{ preview: LinkPreview | null }>('POST', 'plugins/preview', { url }),
     /** Quick find in one's connected apps (those that can search). */
-    searchIntegrations: (q: string) =>
+    searchIntegrations: (q: string, pluginId?: string) =>
       r<{
         results: IntegrationHit[];
         failed: { pluginId: string; app: string; message: string }[];
-      }>('GET', `plugins/search?q=${encodeURIComponent(q)}`),
+      }>(
+        'GET',
+        `plugins/search?q=${encodeURIComponent(q)}${pluginId ? `&plugin=${encodeURIComponent(pluginId)}` : ''}`,
+      ),
     // AI apps over MCP: where they connect, one's own connections, and the workspace's switch.
     mcpUrl: async () => (await r<{ mcpUrl?: string }>('GET', 'config')).mcpUrl ?? null,
     agentConnections: () => r<{ connections: AgentConnectionInfo[] }>('GET', 'agents/connections'),

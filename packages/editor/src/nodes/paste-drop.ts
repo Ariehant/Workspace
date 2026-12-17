@@ -1,5 +1,6 @@
 import { Extension } from '@tiptap/core';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { pasteAsCard } from '../paste-url-menu';
 import { isUrl } from './embeds';
 import { insertFiles } from './media';
 
@@ -35,7 +36,15 @@ export const PasteAndDrop = Extension.create({
             view.dispatch(
               view.state.tr.replaceWith(from, to, view.state.schema.text(text, [link])),
             );
-            editor.storage.uiBridge.ref.current.pastedUrl?.(text, from, from + text.length);
+            const bridge = editor.storage.uiBridge.ref.current;
+            const pasted = { url: text, from, to: from + text.length };
+            // A link of an app one has connected: its card straight away (a mention, inside
+            // text), as Google Docs shows a pasted Sheet. Undo keeps it a plain link.
+            if (bridge.services?.integrations?.owns?.(text)) {
+              queueMicrotask(() => pasteAsCard(editor, pasted));
+            } else {
+              bridge.pastedUrl?.(pasted.url, pasted.from, pasted.to);
+            }
             return true;
           },
 

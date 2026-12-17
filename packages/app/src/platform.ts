@@ -356,6 +356,34 @@ export interface SyncServerInfo {
 
 export type SyncResult<T = true> = { ok: T } | { error: string };
 
+/** A server on this computer, in Docker (the desktop). */
+export interface LocalServerInfo {
+  /**
+   * ready: this account can use Docker; missing: not installed; not-running: installed, not
+   * started; no-access: running, but this account may not use it (Linux).
+   */
+  docker: 'ready' | 'missing' | 'not-running' | 'no-access';
+  /** Docker can be installed or started here with the person's password (Linux). */
+  canInstall: boolean;
+  /** The server set up here before (`null`: never), and whether it answers now. */
+  url: string | null;
+  running: boolean;
+}
+
+export interface LocalServerProgress {
+  step: 'docker' | 'download' | 'start' | 'ready';
+  /** The latest line from Docker or the install script. */
+  detail?: string;
+}
+
+/** "Set up a server on this computer": the server and its database, in Docker. */
+export interface LocalServerPlatform {
+  check(): Promise<LocalServerInfo>;
+  /** Set it up, or start it again; its address once it answers. */
+  setup(): Promise<SyncResult<{ url: string }>>;
+  onProgress(listener: (progress: LocalServerProgress) => void): () => void;
+}
+
 export interface SyncPlatform {
   status(): Promise<SyncInfo>;
   onChange(listener: (info: SyncInfo) => void): () => void;
@@ -386,6 +414,8 @@ export interface SyncPlatform {
   retry(): void;
   /** Send and get changes now (a workspace that syncs by hand; see `SyncInfo.manual`). */
   syncNow?(): Promise<SyncResult>;
+  /** A server on this computer (the desktop). */
+  localServer?: LocalServerPlatform;
 }
 
 export interface ImportReport {

@@ -20,7 +20,7 @@ cleanup() {
 trap cleanup EXIT
 
 age-keygen -o "$work/key.txt" 2> /dev/null
-printf 'DOMAIN=localhost\nSIGNUP=open\nPOSTGRES_PASSWORD=drill-password\nBACKUP_AGE_RECIPIENT=%s\n' \
+printf 'SERVER_IMAGE=workspace-server:latest\nDOMAIN=localhost\nSIGNUP=open\nPOSTGRES_PASSWORD=drill-password\nBACKUP_AGE_RECIPIENT=%s\n' \
   "$(age-keygen -y "$work/key.txt")" > "$ENV_FILE"
 
 start() {

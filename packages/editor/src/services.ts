@@ -46,6 +46,16 @@ export interface LinkPreview {
  * and breadcrumbs, navigation, and creating sub-pages. Provided by the app, so the
  * editor package has no dependency on how pages are stored.
  */
+/** A link to show as a card, with what's already known about it (from a search). */
+export interface LinkCard {
+  url: string;
+  title?: string | null;
+  description?: string | null;
+}
+
+/** What "From an integration" brings in: links (shown as cards) or Markdown. */
+export type IntegrationInsert = { links: LinkCard[] } | { markdown: string };
+
 export interface EditorServices {
   /** The page being edited. */
   pageId: string;
@@ -102,11 +112,14 @@ export interface EditorServices {
   linkPreview(url: string): Promise<LinkPreview | null>;
   /**
    * Integrations (other apps' MCP servers, connected with one's own account): where the
-   * workspace is on a server. `insert` asks for an app's tool that reads, runs it and gives
-   * its answer as Markdown (null when cancelled).
+   * workspace is on a server. `insert` asks what to bring in (links to show as cards, found
+   * through an app's search or pasted; or a tool's answer as Markdown), null when cancelled.
+   * `owns` says whether a link belongs to an app one has connected: pasted, it becomes a
+   * card (or a mention, inside text), and its card keeps itself up to date.
    */
   integrations?: {
-    insert(): Promise<string | null>;
+    insert(): Promise<IntegrationInsert | null>;
+    owns?(url: string): boolean;
   };
   /**
    * Linked files (Phase 8 N9): pointers to files on this computer instead of copies. Only

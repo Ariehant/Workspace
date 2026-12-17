@@ -91,6 +91,12 @@ export const IPC = {
   syncDisable: 'sync:disable',
   syncRetry: 'sync:retry',
   syncNow: 'sync:now',
+  /** A server on this computer (Settings → Sync): is Docker there, is one running. */
+  localServerCheck: 'local-server:check',
+  /** Set it up (or start it again); progress comes as localServerProgress. */
+  localServerSetup: 'local-server:setup',
+  /** main -> renderer: a step of the setup. */
+  localServerProgress: 'local-server:progress',
   /** The "This computer" settings: the tray, start at login, the morning summary, capture. */
   desktopGet: 'desktop:get',
   desktopSet: 'desktop:set',
@@ -203,6 +209,28 @@ export type SyncEnable =
 
 /** IPC results that can fail with a message for the user. */
 export type Result<T = true> = { ok: T } | { error: string };
+
+/** A server on this computer, in Docker (src/main/server-setup.ts). */
+export interface LocalServerInfo {
+  /**
+   * ready: this account can use Docker; missing: not installed; not-running: installed, not
+   * started; no-access: running, but this account may not use it (Linux).
+   */
+  docker: 'ready' | 'missing' | 'not-running' | 'no-access';
+  /** Docker can be installed or started here with the person's password (Linux, pkexec). */
+  canInstall: boolean;
+  /** The server set up here before (`null`: never), and whether it answers now. */
+  url: string | null;
+  running: boolean;
+}
+
+export type LocalServerStep = 'docker' | 'download' | 'start' | 'ready';
+
+export interface LocalServerProgress {
+  step: LocalServerStep;
+  /** The latest line from Docker or the install script. */
+  detail?: string;
+}
 
 export type ExportFormat = 'markdown' | 'html' | 'pdf' | 'backup';
 

@@ -81,9 +81,9 @@ These need a Workspace server: yours, or one someone runs for you
 ([self-hosting](self-hosting.md)).
 
 1. **Connect:** click the sync line in the sidebar (**Sync is off**), or File → Sync…, and
-   enter the server's address. Sign up (the
-   first account on a server is its admin) and choose a workspace, or make one from what's on
-   this computer.
+   enter the server's address, or choose **Set up a server on this computer** to run one here.
+   Sign up (the first account on a server is its admin) and choose a workspace, or make one
+   from what's on this computer.
 2. **Invite:** **Members…** in the workspace menu: people by email, as members or guests, and
    groups. Teamspaces give each team its own section of the sidebar.
 3. **Share a page:** **Share** at the top of a page, with full access, edit, comment or view;

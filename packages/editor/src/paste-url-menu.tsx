@@ -1,4 +1,6 @@
 import { computePosition, flip, offset, shift } from '@floating-ui/dom';
+import type { Editor as CoreEditor } from '@tiptap/core';
+import { yUndoPluginKey } from '@tiptap/y-tiptap';
 import type { Editor } from '@tiptap/react';
 import { AtSign, Bookmark, Code2, Link } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef } from 'react';
@@ -12,7 +14,7 @@ export interface PastedUrl {
 }
 
 /** Replace the pasted link with a block: in place of its paragraph if that holds only the link. */
-function convert(editor: Editor, { url, from, to }: PastedUrl, type: 'bookmark' | 'embed') {
+function convert(editor: CoreEditor, { url, from, to }: PastedUrl, type: 'bookmark' | 'embed') {
   const { doc } = editor.state;
   if (doc.textBetween(from, to) !== url) return; // the text changed meanwhile
   const $from = doc.resolve(from);
@@ -33,7 +35,7 @@ function convert(editor: Editor, { url, from, to }: PastedUrl, type: 'bookmark' 
 }
 
 /** Replace the pasted link with a link mention (its title and icon are looked up). */
-function mention(editor: Editor, { url, from, to }: PastedUrl) {
+function mention(editor: CoreEditor, { url, from, to }: PastedUrl) {
   if (editor.state.doc.textBetween(from, to) !== url) return;
   editor
     .chain()
@@ -43,6 +45,26 @@ function mention(editor: Editor, { url, from, to }: PastedUrl) {
       { type: 'text', text: ' ' },
     ])
     .run();
+}
+
+/**
+ * A link of a connected app, pasted: a card on a line of its own, else (inside text) a
+ * mention, both showing what the app says it is.
+ */
+export function pasteAsCard(editor: CoreEditor, pasted: PastedUrl): void {
+  const { doc } = editor.state;
+  if (pasted.to > doc.content.size || doc.textBetween(pasted.from, pasted.to) !== pasted.url) {
+    return;
+  }
+  // Its own step in the (Yjs) history: Undo takes it back to the plain link.
+  const undo = yUndoPluginKey.getState(editor.state) as
+    { undoManager?: { stopCapturing(): void } } | undefined;
+  undo?.undoManager?.stopCapturing();
+  if (doc.resolve(pasted.from).parent.textContent === pasted.url) {
+    convert(editor, pasted, 'bookmark');
+  } else {
+    mention(editor, pasted);
+  }
 }
 
 /** Small menu after pasting a link: keep it as a link, or make a mention, bookmark or embed. */

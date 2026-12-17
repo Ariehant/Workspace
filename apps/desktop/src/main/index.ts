@@ -12,8 +12,17 @@ import {
 } from '@workspace/storage-local';
 import { unzipSync } from 'fflate';
 import { limitPermissions } from '@workspace/hub/permissions';
-import { BrowserWindow, Menu, app, nativeTheme, powerMonitor, session, shell } from 'electron';
-import type { ThemeSource } from '../shared/ipc';
+import {
+  BrowserWindow,
+  Menu,
+  app,
+  ipcMain,
+  nativeTheme,
+  powerMonitor,
+  session,
+  shell,
+} from 'electron';
+import { IPC, type ThemeSource } from '../shared/ipc';
 import { createAutomations } from './automations';
 import { CAPTURE_ARG, DesktopService, HIDDEN_ARG, registerDesktopIpc } from './desktop';
 import { LockService, registerLockIpc } from './lock';
@@ -21,6 +30,7 @@ import { asideDir, registerExport } from './export';
 import { registerFileScheme, registerFiles } from './files';
 import { registerLinkedFiles } from './linked-files';
 import { registerImport } from './import';
+import { LocalServer } from './server-setup';
 import { registerIpc } from './ipc';
 import { registerNotifications } from './notifications';
 import { registerPresence } from './presence';
@@ -407,6 +417,20 @@ registerImport({
     : undefined,
 });
 registerSyncIpc(sync);
+// Settings → Sync: "Set up a server on this computer".
+const localServer = new LocalServer({
+  dir: join(dataDir, 'server'),
+  version: app.getVersion(),
+  docker: process.env.WORKSPACE_DOCKER,
+  owner: process.getuid && process.getgid ? `${process.getuid()}:${process.getgid()}` : undefined,
+  emit: (progress) => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (!window.isDestroyed()) window.webContents.send(IPC.localServerProgress, progress);
+    }
+  },
+});
+ipcMain.handle(IPC.localServerCheck, () => localServer.check());
+ipcMain.handle(IPC.localServerSetup, () => localServer.setup());
 registerPresence(sync);
 registerNotifications(sync, store, manager, reminders);
 registerUpdates(store);
