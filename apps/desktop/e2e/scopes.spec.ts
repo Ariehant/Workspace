@@ -284,7 +284,7 @@ test('people: the owner sees everyone with their roles; a guest sees names only'
   const person = (name: string) => people.getByTestId('person').filter({ hasText: name });
   await expect(person('Ada')).toContainText('(you)');
   await expect(person('Ada').getByTestId('person-role')).toHaveText('Owner', { timeout: 10_000 });
-  await expect(person('Bob').getByTestId('person-role')).toHaveText('Member');
+  await expect(person('Bob').getByTestId('person-role')).toHaveText('Editor');
   await expect(person('Gus').getByTestId('person-role')).toHaveText('Guest');
   await expect(person('Bob')).toContainText('bob@lab.io');
   // Her pages (the teamspace's and her private ones).
