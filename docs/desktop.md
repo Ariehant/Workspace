@@ -162,27 +162,38 @@ What comes across:
   and who made them. A database on a page stays there, inline; a view of another database on
   a page becomes a linked view of it.
 - **Formulas** whose Notion functions work here come across as formulas (Notion's references
-  to other properties become `prop("Name")`); the others come across as text holding their
-  results, and the report names them.
+  to other properties become `prop("Name")`), those reading related pages too
+  (`prop("Tasks").filter(current.prop("Done"))`), and rollups of formulas; the others come
+  across as text holding their results, and the report names them.
+- **Sub-items and dependencies**: a database's "Parent item"/"Sub-item" and "Blocked
+  by"/"Blocking" pairs work as they do here. Unique ids keep their prefix, and numbers keep
+  Notion's currencies.
 - **Views** of each database, and of each database shown on a page: tables, boards, lists,
   galleries, calendars, timelines, charts and dashboards, with their filters (relative dates
-  too), sorts, grouping, which properties show and how wide, and a gallery's card covers and
-  size. A dashboard keeps the views it shows from its own database.
-- **Templates** of each database, with their properties and content; Notion's default stays the
-  default, so **New** starts from it.
+  too, and "me" in a person filter: whoever is looking), sorts, grouping, which properties
+  show and how wide, and a gallery's card covers and size. A dashboard keeps the views it
+  shows from its own database.
+- **Templates** of each database, with their properties and content, views of other databases
+  in them too; Notion's default stays the default, so **New** starts from it.
 - **Synced blocks**: the original and its copies stay one block, edited in one place.
 - **Comments** on pages, rows and row properties, with who wrote them and when. Someone the
   integration can't see is shown as "Someone in Notion".
 - **Custom emoji** in your Notion workspace, added to this workspace's own emoji.
 - **People** in the workspace, with person properties and mentions pointing at them.
 
+A workspace made from Notion's gallery templates comes across whole, as added and still empty:
+Projects & Tasks, habit trackers, reading lists, finance dashboards, meeting notes, planners.
+Filled in here, their formulas, rollups and views work as they did.
+
 <img src="images/notion-dashboard.png" alt="The Dashboard moved across: Quick Adds with a note where its button was, Navigation, and the Current Courses gallery showing only ongoing courses with their covers" width="720">
 
 What can't come across: Notion doesn't share what a **button** does, so a button block becomes
 a note saying where it was (make it again with `/button`), and a button property keeps its name
 without actions. Map and form views come across as tables. A relation to a database that wasn't
-shared with the integration comes across as text. Comments need the integration's **Read
-comments** capability; without it the rest comes across and the report says so.
+shared with the integration comes across as text. A view in a template filtered to "this page"
+loses that filter (set it on each new page), and a rollup Notion counts per group shows the
+related values instead. Comments need the integration's **Read comments** capability; without
+it the rest comes across and the report says so.
 
 The secret is used for that import only and isn't saved. Notion lets an integration make about
 three requests a second, so a big workspace takes a while; an import from Notion may run for

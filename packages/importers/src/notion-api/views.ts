@@ -7,6 +7,7 @@
 import { newId } from '@workspace/core';
 import {
   DEFAULT_VIEW_CONFIG,
+  ME,
   effectiveType,
   type ChartConfig,
   type DateBucket,
@@ -42,6 +43,8 @@ export interface ViewContext {
   property(key: string): Property | null;
   /** Our user id for a Notion user. */
   userOf(id: string): string | null;
+  /** A page's title, for a relation filter on it (null: not known, or a template's own page). */
+  pageTitle?(id: string): string | null;
   warn(message: string): void;
   /** Where the view is, for the report. */
   where: string;
@@ -148,7 +151,7 @@ function conditionRule(
   raw: Record<string, unknown>,
   ctx: ViewContext,
   kind?: PropertyType,
-) {
+): FilterRule | null | false {
   const [op, value] = Object.entries(raw)[0] ?? [];
   if (!op) return null;
   if (op === 'is_empty') return rule(property.id, 'isEmpty');
@@ -191,12 +194,28 @@ function conditionRule(
     case 'person':
     case 'createdBy':
     case 'lastEditedBy': {
-      const user = typeof value === 'string' ? ctx.userOf(value) : null;
+      // "me" stays "me": whoever is looking (a "My tasks" view).
+      const user = value === 'me' ? ME : typeof value === 'string' ? ctx.userOf(value) : null;
       if (!user) return null;
       return op === 'contains'
         ? rule(property.id, 'contains', [user])
         : op === 'does_not_contain'
           ? rule(property.id, 'doesNotContain', [user])
+          : null;
+    }
+    case 'relation': {
+      // Ours matches the linked pages' titles; Notion's names the page.
+      const title = typeof value === 'string' ? ctx.pageTitle?.(value) : null;
+      if (!title) {
+        ctx.warn(
+          `A filter on “${property.name}” in “${ctx.where}” names a page that didn't come across, or the template's own page, so it was left out: set it on each new page`,
+        );
+        return false;
+      }
+      return op === 'contains'
+        ? rule(property.id, 'contains', title)
+        : op === 'does_not_contain'
+          ? rule(property.id, 'doesNotContain', title)
           : null;
     }
     case 'date':
@@ -235,6 +254,8 @@ function leafRule(raw: Record<string, unknown>, ctx: ViewContext): FilterRule | 
     break;
   }
   const made = condition ? conditionRule(property, condition, ctx, kind) : null;
+  // false: it didn't map, and conditionRule said why.
+  if (made === false) return null;
   if (!made) {
     ctx.warn(
       `A filter on “${property.name}” in “${ctx.where}” couldn't be made here, so it was left out`,

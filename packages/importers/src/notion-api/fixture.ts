@@ -275,16 +275,20 @@ const childrenOf: Record<string, unknown[]> = {
   ],
   [TEMPLATE]: [block(nid(3101), 'heading_2', { rich_text: [text('Syllabus')] })],
 };
-// Nested children, flattened for lookup.
-const walk = (list: unknown[]) => {
-  for (const b of list as { id: string; _children?: unknown[] }[]) {
-    if (b._children) {
-      childrenOf[b.id] = b._children;
-      walk(b._children);
+/** Nested children (`_children`), flattened for lookup by block id. */
+export function flattenChildren(top: Record<string, unknown[]>): Record<string, unknown[]> {
+  const out = { ...top };
+  const walk = (list: unknown[]) => {
+    for (const b of list as { id: string; _children?: unknown[] }[]) {
+      if (b._children) {
+        out[b.id] = b._children;
+        walk(b._children);
+      }
     }
-  }
-};
-walk(Object.values(childrenOf).flat());
+  };
+  walk(Object.values(top).flat());
+  return out;
+}
 
 const view = (id: string, name: string, type: string, extra: Record<string, unknown>) => ({
   object: 'view',
@@ -407,69 +411,121 @@ const one = (data: unknown): FakeAnswer =>
     ? { status: 200, json: data }
     : { status: 404, json: { object: 'error', code: 'object_not_found', message: 'Not found' } };
 
-/** How the fake answers `path` (after `/v1/`, or `files/…`), with files at `base`. */
-export function fakeNotionAnswer(
-  path: string,
-  options: { base: string; usersForbidden?: boolean; viewsForbidden?: boolean },
-): FakeAnswer {
-  const fill = (data: unknown) =>
-    JSON.parse(JSON.stringify(data).replaceAll('{{base}}', options.base)) as unknown;
-  const query = new URLSearchParams(path.split('?')[1] ?? '');
-  path = path.replace(/^\/+/, '').replace(/^v1\//, '').replace(/\?.*$/, '');
-  const forbidden: FakeAnswer = {
-    status: 403,
-    json: { code: 'restricted_resource', message: 'Insufficient permissions' },
-  };
-  if (path === 'views') {
-    if (options.viewsForbidden) return forbidden;
-    const of = views[notionId(query.get('database_id') ?? '')] ?? [];
-    return list(of.map((v) => ({ object: 'view', id: v.id })));
-  }
-  if (path === 'comments') return list(comments[notionId(query.get('block_id') ?? '')] ?? []);
-  if (path === 'custom_emojis')
-    return list(fill([{ id: EMOJI, name: 'party', url: `${FILES}/party.png` }]) as unknown[]);
-  let v = /^views\/([^/]+)$/.exec(path);
-  if (v)
-    return one(
-      Object.values(views)
-        .flat()
-        .find((x) => x.id === v![1]),
-    );
-  v = /^data_sources\/([^/]+)\/templates$/.exec(path);
-  if (v)
-    return {
-      status: 200,
-      json: {
-        object: 'list',
-        templates: templates[v[1]!] ?? [],
-        has_more: false,
-        next_cursor: null,
-      },
-    };
-  if (path.startsWith('files/'))
-    return { status: 200, bytes: new Uint8Array([255, 216, 255, 224]) };
-  if (path === 'users/me')
-    return one({ object: 'user', id: 'bot', type: 'bot', bot: { workspace_name: 'Study' } });
-  if (path === 'users')
-    return options.usersForbidden
-      ? forbidden
-      : list([{ object: 'user', id: ALICE, type: 'person', name: 'Alice' }]);
-  if (path === 'search')
-    // Rows come in search too: they're found through their data source instead.
-    return list(
-      fill([...Object.values(pages), ...Object.values(sources), ...rows[COURSES]!]) as unknown[],
-    );
-  let m = /^data_sources\/([^/]+)(\/query)?$/.exec(path);
-  if (m) return m[2] ? list(fill(rows[m[1]!] ?? []) as unknown[]) : one(sources[m[1]!]);
-  m = /^databases\/([^/]+)$/.exec(path);
-  if (m) return one(databases[m[1]!]);
-  m = /^blocks\/([^/]+)\/children$/.exec(path);
-  if (m)
-    return list((childrenOf[m[1]!] ?? []).map((b) => ({ ...(b as object), _children: undefined })));
-  m = /^pages\/([^/]+)$/.exec(path);
-  if (m) {
-    const page = pages[m[1]!] ?? templatePages[m[1]!];
-    return one(page && fill(page));
-  }
-  return one(null);
+/** A fake Notion workspace: what each endpoint answers. */
+export interface FakeWorkspace {
+  name: string;
+  pages: Record<string, unknown>;
+  databases: Record<string, unknown>;
+  sources: Record<string, unknown>;
+  rows: Record<string, unknown[]>;
+  /** Block children by parent id (nested ones under `_children`). */
+  children: Record<string, unknown[]>;
+  /** Views by the id of the database (or linked view block) they belong to. */
+  views: Record<string, { id: string }[]>;
+  templates: Record<string, unknown[]>;
+  templatePages: Record<string, unknown>;
+  comments: Record<string, unknown[]>;
+  users: unknown[];
+  emoji: unknown[];
+  /** More of what search finds (rows come in search too). */
+  searchExtras?: unknown[];
 }
+
+export interface FakeOptions {
+  base: string;
+  usersForbidden?: boolean;
+  viewsForbidden?: boolean;
+}
+
+/** How a fake workspace answers `path` (after `/v1/`, or `files/…`), with files at `base`. */
+export function fakeWorkspace(
+  ws: FakeWorkspace,
+): (path: string, options: FakeOptions) => FakeAnswer {
+  const childrenOf = flattenChildren(ws.children);
+  return (path, options) => {
+    const fill = (data: unknown) =>
+      JSON.parse(JSON.stringify(data).replaceAll('{{base}}', options.base)) as unknown;
+    const query = new URLSearchParams(path.split('?')[1] ?? '');
+    path = path.replace(/^\/+/, '').replace(/^v1\//, '').replace(/\?.*$/, '');
+    const forbidden: FakeAnswer = {
+      status: 403,
+      json: { code: 'restricted_resource', message: 'Insufficient permissions' },
+    };
+    if (path === 'views') {
+      if (options.viewsForbidden) return forbidden;
+      const key = notionId(query.get('database_id') ?? query.get('data_source_id') ?? '');
+      return list((ws.views[key] ?? []).map((v) => ({ object: 'view', id: v.id })));
+    }
+    if (path === 'comments') return list(ws.comments[notionId(query.get('block_id') ?? '')] ?? []);
+    if (path === 'custom_emojis') return list(fill(ws.emoji) as unknown[]);
+    let v = /^views\/([^/]+)$/.exec(path);
+    if (v)
+      return one(
+        Object.values(ws.views)
+          .flat()
+          .find((x) => x.id === v![1]),
+      );
+    v = /^data_sources\/([^/]+)\/templates$/.exec(path);
+    if (v)
+      return {
+        status: 200,
+        json: {
+          object: 'list',
+          templates: ws.templates[v[1]!] ?? [],
+          has_more: false,
+          next_cursor: null,
+        },
+      };
+    if (path.startsWith('files/'))
+      return { status: 200, bytes: new Uint8Array([255, 216, 255, 224]) };
+    if (path === 'users/me')
+      return one({ object: 'user', id: 'bot', type: 'bot', bot: { workspace_name: ws.name } });
+    if (path === 'users') return options.usersForbidden ? forbidden : list(ws.users);
+    if (path === 'search')
+      return list(
+        fill([
+          ...Object.values(ws.pages),
+          ...Object.values(ws.sources),
+          ...(ws.searchExtras ?? []),
+        ]) as unknown[],
+      );
+    let m = /^data_sources\/([^/]+)(\/query)?$/.exec(path);
+    if (m) return m[2] ? list(fill(ws.rows[m[1]!] ?? []) as unknown[]) : one(ws.sources[m[1]!]);
+    m = /^databases\/([^/]+)$/.exec(path);
+    if (m) return one(ws.databases[m[1]!]);
+    m = /^blocks\/([^/]+)\/children$/.exec(path);
+    if (m)
+      return list(
+        fill(
+          (childrenOf[m[1]!] ?? []).map((b) => ({ ...(b as object), _children: undefined })),
+        ) as unknown[],
+      );
+    m = /^pages\/([^/]+)$/.exec(path);
+    if (m) {
+      const page = ws.pages[m[1]!] ?? ws.templatePages[m[1]!];
+      return one(page && fill(page));
+    }
+    return one(null);
+  };
+}
+
+/** The owner's study workspace. */
+const STUDY: FakeWorkspace = {
+  name: 'Study',
+  pages,
+  databases,
+  sources,
+  rows,
+  children: childrenOf,
+  views,
+  templates,
+  templatePages,
+  comments,
+  users: [{ object: 'user', id: ALICE, type: 'person', name: 'Alice' }],
+  emoji: [{ id: EMOJI, name: 'party', url: `${FILES}/party.png` }],
+  // Rows come in search too: they're found through their data source instead.
+  searchExtras: rows[COURSES],
+};
+
+/** How the study workspace's fake answers `path`. */
+export const fakeNotionAnswer = fakeWorkspace(STUDY);

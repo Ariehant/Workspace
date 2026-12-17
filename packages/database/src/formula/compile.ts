@@ -5,6 +5,7 @@ import {
   T,
   assignable,
   elementType,
+  isPage,
   typeName,
   unify,
   type FType,
@@ -79,6 +80,11 @@ const paramAt = (fn: FnDef, i: number): Param => {
 export interface CheckEnv {
   /** Type of a property by name; `undefined` if there is none. */
   prop(name: string): FType | undefined;
+  /**
+   * Type of a property of a page in database `databaseId`: `undefined` when that database
+   * isn't known here (any type goes), `null` when it is and has no such property.
+   */
+  pageProp?(databaseId: string | undefined, name: string): FType | null | undefined;
 }
 
 /** Infer the type of a formula, or throw a `FormulaError` at the offending part. */
@@ -182,6 +188,26 @@ export function check(node: Node, env: CheckEnv, vars = new Map<string, FType>()
   };
 
   const inferCall = (n: Extract<Node, { type: 'call' }>, scope: Map<string, FType>): FType => {
+    if (n.name === 'prop' && n.args.length === 2) {
+      // A related page's property: `current.prop("Done")`, `prop(page, "Done")`.
+      const receiver = infer(n.args[0]!, scope);
+      const arg = n.args[1]!;
+      if (arg.type !== 'string') {
+        throw new FormulaError('prop() takes the name of a property in quotes', arg.span);
+      }
+      if (receiver.kind === 'any' || receiver.kind === 'empty') return T.any;
+      if (receiver.kind !== 'page') {
+        throw new FormulaError(
+          `prop() reads a property of a page, not of ${typeName(receiver)}`,
+          n.args[0]!.span,
+        );
+      }
+      const t = env.pageProp?.(receiver.databaseId, arg.value);
+      if (t === null) {
+        throw new FormulaError(`No property named "${arg.value}" in that database`, arg.span);
+      }
+      return t ?? T.any;
+    }
     if (n.name === 'prop') {
       const arg = n.args[0];
       if (n.args.length !== 1 || arg?.type !== 'string') {
@@ -238,6 +264,8 @@ export function check(node: Node, env: CheckEnv, vars = new Map<string, FType>()
 
 export interface EvalEnv {
   prop(name: string): FValue;
+  /** A related page's property, by the page's id and the property's name. */
+  pageProp?(pageId: string, name: string): FValue;
   page: { id: string; title: string };
   now: number;
 }
@@ -310,6 +338,11 @@ export function evaluate(node: Node, env: EvalEnv, vars = new Map<string, FValue
   };
 
   const call = (n: Extract<Node, { type: 'call' }>, scope: Map<string, FValue>): FValue => {
+    if (n.name === 'prop' && n.args.length === 2) {
+      const page = ev(n.args[0]!, scope);
+      const name = (n.args[1] as { value: string }).value;
+      return isPage(page) ? (env.pageProp?.(page.id, name) ?? null) : null;
+    }
     if (n.name === 'prop') return env.prop((n.args[0] as { value: string }).value);
     if (n.name === 'let' || n.name === 'lets') {
       const inner = new Map(scope);

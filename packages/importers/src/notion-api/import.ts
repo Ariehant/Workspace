@@ -37,6 +37,8 @@ import {
   deleteView,
   getRowMap,
   RowField,
+  readMeta,
+  rollupConfig,
   setMeta,
   updateView,
   deleteProperty,
@@ -216,7 +218,9 @@ export async function importNotionApi(
       for (const s of db.data_sources ?? []) sourceIds.add(notionId(s.id));
     }
   }
-  const total = () => pagesById.size + [...sources.values()].reduce((n, s) => n + s.rows.length, 0);
+  // Each page and row, then each database's views and its templates.
+  const total = () =>
+    pagesById.size + [...sources.values()].reduce((n, s) => n + s.rows.length + 2, 0);
   let done = 0;
   const progress = () => options.onProgress?.(done, Math.max(total(), done));
 
@@ -346,6 +350,8 @@ export async function importNotionApi(
    * own set of views (`viewSet`), filled from Notion's views of that block.
    */
   const linkedViews = new Map<string, { source: string; viewSet: string }>();
+  /** Templates' own pages (Notion ids), which a view inside one may filter by. */
+  const templatePages = new Set<string>();
   /** Notion's views of a database (or a linked block), read once; null: views can't be read. */
   const viewLists = new Map<string, NotionView[] | null>();
   let viewsUnreadable = false;
@@ -696,69 +702,162 @@ export async function importNotionApi(
     setPropertyConfig(pair.item.doc!, pair.id, { ...property.config, syncedPropertyId: other.id });
   }
 
-  // Rollups: through a relation of this database, to a property of the related one.
-  for (const item of sources.values()) {
-    for (const planned of pendingOf(item, 'rollup')) {
-      const raw = planned.raw ?? {};
-      const relationSchema = Object.values(item.source.properties).find(
-        (s) => s.id === raw.relation_property_id || s.name === raw.relation_property_name,
-      );
-      const relation = relationSchema ? item.props.get(relationSchema.id) : undefined;
-      const relationProperty = relation
-        ? readDatabase(item.doc!).properties.find((p) => p.id === relation.id)
-        : undefined;
-      const targetItem = [...sources.values()].find(
-        (s) => s.id === relationProperty?.config.databaseId,
-      );
-      const targetSchema = targetItem
-        ? Object.values(targetItem.source.properties).find(
-            (s) => s.id === raw.rollup_property_id || s.name === raw.rollup_property_name,
-          )
-        : undefined;
-      const targetProperty = targetSchema ? targetItem!.props.get(targetSchema.id) : undefined;
-      if (!relationProperty || relationProperty.type !== 'relation' || !targetProperty) {
-        asText(item, planned, "its relation or the property it reads didn't come across");
-        continue;
-      }
-      const id = addProperty(item.doc!, {
-        name: planned.name,
-        type: 'rollup',
-        config: {
-          relationId: relationProperty.id,
-          targetPropertyId: targetProperty.id,
-          calculation: rollupCalculation(raw.function),
-        },
-      });
-      item.props.set(planned.notionId, { id, mode: 'value', planned });
+  // Sub-items and dependencies: Notion's self-relation pairs, named as Notion names them.
+  for (const pair of pairs) {
+    if (pair.target !== pair.item) continue;
+    const doc = pair.item.doc!;
+    const properties = readDatabase(doc).properties;
+    const one = properties.find((p) => p.id === pair.id);
+    const other = properties.find((p) => p.id === one?.config.syncedPropertyId);
+    if (!one || !other) continue;
+    const meta = readMeta(doc);
+    const parent = /^parent( item| task)?s?$/i;
+    const children = /^sub[- ]?(items?|tasks?)$/i;
+    if (!meta.subItems && parent.test(one.name) && children.test(other.name)) {
+      setMeta(doc, { subItems: { parentId: one.id, childrenId: other.id } });
+      setPropertyConfig(doc, one.id, { ...one.config, limitOne: true });
+    }
+    if (!meta.dependencies && /^blocked by$/i.test(one.name) && /^blocking$/i.test(other.name)) {
+      setMeta(doc, { dependencies: { blockedById: one.id, blockingId: other.id } });
     }
   }
 
-  // Formulas last: they may read any property, formulas included (in Notion's order).
+  // Rollups read a property of the related database, which may be a formula or another
+  // rollup: those that can be made now are, the rest once formulas exist (below).
+  type PendingRollup = { item: DataSourceItem; planned: PlannedProperty };
+  const addRollup = ({ item, planned }: PendingRollup): 'added' | 'later' | 'never' => {
+    const raw = planned.raw ?? {};
+    const relationSchema = Object.values(item.source.properties).find(
+      (s) => s.id === raw.relation_property_id || s.name === raw.relation_property_name,
+    );
+    const relation = relationSchema ? item.props.get(relationSchema.id) : undefined;
+    const relationProperty = relation
+      ? readDatabase(item.doc!).properties.find((p) => p.id === relation.id)
+      : undefined;
+    const targetItem = [...sources.values()].find(
+      (s) => s.id === relationProperty?.config.databaseId,
+    );
+    const targetSchema = targetItem
+      ? Object.values(targetItem.source.properties).find(
+          (s) => s.id === raw.rollup_property_id || s.name === raw.rollup_property_name,
+        )
+      : undefined;
+    const targetProperty = targetSchema ? targetItem!.props.get(targetSchema.id) : undefined;
+    if (!relationProperty || relationProperty.type !== 'relation' || !targetSchema) return 'never';
+    if (!targetProperty) {
+      return ['formula', 'rollup'].includes(targetSchema.type) ? 'later' : 'never';
+    }
+    let calculation = rollupCalculation(raw.function);
+    if (!calculation) {
+      warn(
+        `The rollup “${planned.name}” in “${item.title}” (${String(raw.function)}) shows the related values instead`,
+      );
+      calculation = 'showOriginal';
+    }
+    const id = addProperty(item.doc!, {
+      name: planned.name,
+      type: 'rollup',
+      config: {
+        relationId: relationProperty.id,
+        targetPropertyId: targetProperty.id,
+        calculation,
+      },
+    });
+    item.props.set(planned.notionId, { id, mode: 'value', planned });
+    return 'added';
+  };
+  /** Adds what it can, over and over (a rollup of a rollup); returns what's left. */
+  const addRollups = (list: PendingRollup[]): PendingRollup[] => {
+    let left = list;
+    for (;;) {
+      const next = left.filter((r) => addRollup(r) === 'later');
+      if (next.length === left.length) return next;
+      left = next;
+    }
+  };
+  const rollupFailed = (r: PendingRollup) =>
+    asText(r.item, r.planned, "its relation or the property it reads didn't come across");
+  let laterRollups: PendingRollup[] = [];
   for (const item of sources.values()) {
-    const nameOf = (propertyId: string) => {
-      const schema = Object.values(item.source.properties).find((s) => s.id === propertyId);
-      return schema?.name.trim() || null;
-    };
-    const formulas = pendingOf(item, 'formula');
+    for (const planned of pendingOf(item, 'rollup')) {
+      const result = addRollup({ item, planned });
+      if (result === 'later') laterRollups.push({ item, planned });
+      else if (result === 'never') rollupFailed({ item, planned });
+    }
+  }
+  laterRollups = addRollups(laterRollups);
+
+  /**
+   * A property's name in a formula token (`{{notion:block_property:<id>:…}}`). After a dot
+   * (`current.prop("Done")`) it's a property of a related database: the token's other parts
+   * may name that data source; else the related databases are searched.
+   */
+  const tokenName = (item: DataSourceItem, propertyId: string, related: boolean, rest: string) => {
+    const named = (source: DataSourceItem) =>
+      Object.values(source.source.properties)
+        .find((s) => s.id === propertyId)
+        ?.name.trim() || null;
+    if (!related) return named(item);
+    const parts = rest.split(':').map((x) => notionId(x));
+    const bySegment = [...sources.values()].find((s) =>
+      parts.some(
+        (x) => x === notionId(s.source.id) || (s.database && x === notionId(s.database.id)),
+      ),
+    );
+    if (bySegment) return named(bySegment);
+    const targets = readDatabase(item.doc!)
+      .properties.filter((p) => p.type === 'relation')
+      .map((p) => [...sources.values()].find((s) => s.id === p.config.databaseId))
+      .filter((s): s is DataSourceItem => s !== undefined);
+    for (const target of targets) {
+      const name = named(target);
+      if (name) return name;
+    }
+    return named(item);
+  };
+
+  // Formulas: they may read any property, formulas and rollups included (in Notion's order).
+  const formulasAdded: {
+    item: DataSourceItem;
+    planned: PlannedProperty;
+    id: string;
+    source: string;
+  }[] = [];
+  for (const item of sources.values()) {
     // A formula can read one declared after it: add them all, then check each.
-    const added: { planned: PlannedProperty; id: string; source: string }[] = [];
-    for (const planned of formulas) {
-      const source = formulaSource(String(planned.raw?.expression ?? ''), nameOf);
+    for (const planned of pendingOf(item, 'formula')) {
+      const source = formulaSource(String(planned.raw?.expression ?? ''), (id, related, rest) =>
+        tokenName(item, id, related, rest),
+      );
       const id = addProperty(item.doc!, {
         name: planned.name,
         type: 'formula',
         config: { expression: source },
       });
       item.props.set(planned.notionId, { id, mode: 'value', planned });
-      added.push({ planned, id, source });
+      formulasAdded.push({ item, planned, id, source });
     }
-    for (const { planned, id, source } of added) {
-      const properties: Property[] = readDatabase(item.doc!).properties;
-      if (checkedFormula(source, properties, id)) continue;
-      // Not one our formulas read: kept as its results, with the expression noted.
-      deleteProperty(item.doc!, id);
-      item.props.delete(planned.notionId);
-      asText(item, planned, `its formula needs changing to work here (${source.slice(0, 120)})`);
+  }
+  // Rollups of formulas (and of those rollups) can be made now.
+  for (const r of addRollups(laterRollups)) rollupFailed(r);
+  // Rollups' result types follow from their calculation, so formulas can be checked with them.
+  const checkable = (item: DataSourceItem): Property[] =>
+    readDatabase(item.doc!).properties.map((p) =>
+      p.type === 'rollup' ? { ...p, config: rollupConfig(p, undefined) } : p,
+    );
+  for (const { item, planned, id, source } of formulasAdded) {
+    if (checkedFormula(source, checkable(item), id)) continue;
+    // Not one our formulas read: kept as its results, with the expression noted.
+    deleteProperty(item.doc!, id);
+    item.props.delete(planned.notionId);
+    asText(item, planned, `its formula needs changing to work here (${source.slice(0, 120)})`);
+    // A rollup that read it reads its results instead.
+    const now = item.props.get(planned.notionId)!.id;
+    for (const other of sources.values()) {
+      for (const p of readDatabase(other.doc!).properties) {
+        if (p.type === 'rollup' && p.config.targetPropertyId === id)
+          setPropertyConfig(other.doc!, p.id, { ...p.config, targetPropertyId: now });
+      }
     }
   }
 
@@ -766,9 +865,9 @@ export async function importNotionApi(
 
   /** How a view finds our properties: by Notion's id or name, or a timestamp's type. */
   const viewContext = (item: DataSourceItem, where: string): ViewContext => {
-    const properties = readDatabase(item.doc!).properties;
     return {
       property: (key) => {
+        const properties = readDatabase(item.doc!).properties;
         const schema = Object.values(item.source.properties).find(
           (s) => s.id === key || s.name === key || (key === 'title' && s.type === 'title'),
         );
@@ -780,9 +879,27 @@ export async function importNotionApi(
             : key === 'last_edited_time'
               ? 'lastEditedTime'
               : null;
-        return timestamp ? (properties.find((p) => p.type === timestamp) ?? null) : null;
+        if (!timestamp) return null;
+        const found = properties.find((p) => p.type === timestamp);
+        if (found) return found;
+        // A view sorts or filters by when pages were made or edited: that needs the property.
+        const id = addProperty(item.doc!, {
+          name: timestamp === 'createdTime' ? 'Created time' : 'Last edited time',
+          type: timestamp,
+          config: {},
+        });
+        return readDatabase(item.doc!).properties.find((p) => p.id === id) ?? null;
       },
       userOf,
+      pageTitle: (id) => {
+        const page = notionId(id);
+        // A template's own page ("this page") is a different page in each copy: nothing to match.
+        if (templatePages.has(page)) return null;
+        const found =
+          pagesById.get(page) ??
+          [...sources.values()].flatMap((s) => s.rows).find((r) => notionId(r.id) === page);
+        return found ? titleOf(found) || 'Untitled' : null;
+      },
       warn,
       where,
     };
@@ -827,12 +944,22 @@ export async function importNotionApi(
     if (views && addViews(item, views, item.id, item.title) > 0) {
       for (const id of before) deleteView(doc, id);
     }
+    done++;
+    progress();
   }
-  for (const [blockId, linked] of linkedViews) {
-    const item = sources.get(linked.source);
-    const views = item ? await viewsOf({ database_id: blockId }) : null;
-    if (item && views) addViews(item, views, linked.viewSet, `a view of ${item.title}`);
-  }
+  /** Views for linked blocks found so far (pages now; rows' and templates' content later). */
+  const linkedDone = new Set<string>();
+  const addLinkedViews = async () => {
+    for (const [blockId, linked] of linkedViews) {
+      if (linkedDone.has(blockId)) continue;
+      linkedDone.add(blockId);
+      stopped();
+      const item = sources.get(linked.source);
+      const views = item ? await viewsOf({ database_id: blockId }) : null;
+      if (item && views) addViews(item, views, linked.viewSet, `a view of ${item.title}`);
+    }
+  };
+  await addLinkedViews();
 
   // --- 4. Rows ---------------------------------------------------------------------------
 
@@ -903,6 +1030,8 @@ export async function importNotionApi(
     }
   }
 
+  await addLinkedViews();
+
   // --- 5. Templates ------------------------------------------------------------------------
 
   for (const item of sources.values()) {
@@ -925,6 +1054,7 @@ export async function importNotionApi(
         warn(`The template “${t.name ?? 'Untitled'}” in “${item.title}” couldn't be read`);
         continue;
       }
+      templatePages.add(notionId(page.id));
       const id = newId();
       const { values, rich } = await valuesOf(item, page);
       addRow(doc, { actor: null, id, title: titleOf(page) || t.name || '', values, rich });
@@ -933,7 +1063,13 @@ export async function importNotionApi(
       templates++;
       await rowPage(item, page, id);
     }
+    done++;
+    progress();
   }
+
+  await addLinkedViews();
+  done = Math.max(done, total());
+  progress();
 
   // The import's page lists what came across at the top.
   write(

@@ -57,6 +57,35 @@ const NUMBER_FORMATS: Record<string, NumberFormat> = {
   won: 'won',
   real: 'real',
   franc: 'franc',
+  australian_dollar: 'australianDollar',
+  canadian_dollar: 'canadianDollar',
+  singapore_dollar: 'singaporeDollar',
+  hong_kong_dollar: 'hongKongDollar',
+  new_zealand_dollar: 'newZealandDollar',
+  new_taiwan_dollar: 'newTaiwanDollar',
+  ruble: 'ruble',
+  lira: 'lira',
+  rupiah: 'rupiah',
+  krona: 'krona',
+  norwegian_krone: 'norwegianKrone',
+  danish_krone: 'danishKrone',
+  mexican_peso: 'mexicanPeso',
+  rand: 'rand',
+  zloty: 'zloty',
+  baht: 'baht',
+  forint: 'forint',
+  koruna: 'koruna',
+  shekel: 'shekel',
+  chilean_peso: 'chileanPeso',
+  philippine_peso: 'philippinePeso',
+  dirham: 'dirham',
+  colombian_peso: 'colombianPeso',
+  riyal: 'riyal',
+  ringgit: 'ringgit',
+  leu: 'leu',
+  argentine_peso: 'argentinePeso',
+  uruguayan_peso: 'uruguayanPeso',
+  peruvian_sol: 'peruvianSol',
 };
 
 const ROLLUP_FUNCTIONS: Record<string, RollupCalculation> = {
@@ -205,21 +234,29 @@ export function planProperty(
   }
 }
 
-/** Notion's property ids in a formula (`{{notion:block_property:<id>:…}}`) → `prop("Name")`. */
+/**
+ * Notion's property ids in a formula (`{{notion:block_property:<id>:…}}`) → `prop("Name")`.
+ * `nameOf` is told whether the token follows a dot (`current.prop("Done")`: a property of a
+ * related page) and gets the token's other parts.
+ */
 export function formulaSource(
   expression: string,
-  nameOf: (notionPropertyId: string) => string | null,
+  nameOf: (notionPropertyId: string, related: boolean, rest: string) => string | null,
 ): string {
-  return expression.replace(/\{\{notion:block_property:([^:}]+)(?::[^}]*)?\}\}/g, (all, id) => {
-    let key = String(id);
-    try {
-      key = decodeURIComponent(key);
-    } catch {
-      // as it is
-    }
-    const name = nameOf(key) ?? nameOf(String(id));
-    return name ? `prop(${JSON.stringify(name)})` : all;
-  });
+  return expression.replace(
+    /(\.\s*)?\{\{notion:block_property:([^:}]+)((?::[^}]*)?)\}\}/g,
+    (all, dot: string | undefined, id: string, rest: string) => {
+      let key = id;
+      try {
+        key = decodeURIComponent(key);
+      } catch {
+        // as it is
+      }
+      const related = dot !== undefined;
+      const name = nameOf(key, related, rest) ?? nameOf(id, related, rest);
+      return name ? `${dot ?? ''}prop(${JSON.stringify(name)})` : all;
+    },
+  );
 }
 
 /** A formula as ours, if our engine takes it: else null (it becomes text). */
@@ -232,8 +269,9 @@ export function checkedFormula(
   return checkFormula(source, properties, selfId).error ? null : source;
 }
 
-export const rollupCalculation = (fn: unknown): RollupCalculation =>
-  ROLLUP_FUNCTIONS[String(fn ?? 'show_original')] ?? 'showOriginal';
+/** Notion's rollup function → ours; null when we have none like it (per-group counts). */
+export const rollupCalculation = (fn: unknown): RollupCalculation | null =>
+  ROLLUP_FUNCTIONS[String(fn ?? 'show_original')] ?? null;
 
 // --- Values -------------------------------------------------------------------------
 

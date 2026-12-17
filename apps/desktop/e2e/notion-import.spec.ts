@@ -2,6 +2,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { ElectronApplication } from '@playwright/test';
 import { fakeNotionAnswer } from '@workspace/importers/notion-api/fixture';
+import { fakeTemplatesAnswer } from '@workspace/importers/notion-api/fixture-templates';
 import { cell, header, table, titles } from './db';
 import { editor, expect, launchApp, test } from './helpers';
 
@@ -13,10 +14,12 @@ import { editor, expect, launchApp, test } from './helpers';
 let server: Server;
 let base: string;
 const asked: { path: string; auth: string | undefined }[] = [];
+/** Which fake workspace answers: the study Dashboard, or Notion's gallery templates. */
+let answerOf = fakeNotionAnswer;
 test.beforeAll(async () => {
   server = createServer((req, res) => {
     asked.push({ path: req.url ?? '', auth: req.headers.authorization });
-    const answer = fakeNotionAnswer(req.url ?? '', { base });
+    const answer = answerOf(req.url ?? '', { base });
     if (answer.bytes) {
       res.writeHead(answer.status, { 'content-type': 'image/jpeg' });
       res.end(Buffer.from(answer.bytes));
@@ -34,6 +37,7 @@ let apps: ElectronApplication[] = [];
 test.afterEach(async () => {
   await Promise.all(apps.map((app) => app.close().catch(() => {})));
   apps = [];
+  answerOf = fakeNotionAnswer;
 });
 
 const TOKEN = `ntn_${'a1'.repeat(24)}`;
@@ -146,6 +150,55 @@ test('a Notion workspace comes across: the Dashboard, its databases, views, temp
   await expect(await cell(window, 'Robotics', 'Teacher')).toContainText('Alice');
   await expect(await cell(window, 'Robotics', 'Exams')).toContainText('Midterm');
   await expect(await cell(window, 'Robotics', 'Exam count')).toHaveText('1');
+});
+
+test('Notion’s gallery templates, blank, come across and work', async ({ dataDir }) => {
+  // About 110 requests, at Notion's pace (3 a second).
+  test.setTimeout(180_000);
+  answerOf = fakeTemplatesAnswer;
+  const { app, window } = await launchApp(dataDir, { WORKSPACE_NOTION_API_BASE: base });
+  apps.push(app);
+  await window.getByTestId('import-notion').click();
+  const dialog = window.getByTestId('notion-import');
+  await dialog.getByLabel('Notion integration secret').fill(TOKEN);
+  await dialog.getByTestId('notion-import-go').click();
+  await expect(dialog.getByTestId('notion-import-found')).toContainText('In “Templates”');
+  await dialog.getByTestId('notion-import-go').click();
+  const report = window.getByTestId('import-report');
+  await expect(report.getByTestId('import-counts')).toContainText('7 databases with 0 rows', {
+    timeout: 120_000,
+  });
+  await expect(report.getByTestId('import-extras')).toHaveText('Also 27 views and 7 templates.');
+  await report.getByRole('button', { name: 'Done' }).click();
+
+  // Projects & Tasks: "My tasks" in place, and the databases.
+  await editor(window).getByTestId('page-link').filter({ hasText: 'Projects & Tasks' }).click();
+  await expect(window.getByLabel('Page title')).toHaveValue('Projects & Tasks');
+  const page = editor(window);
+  await expect(
+    window.getByTestId('linked-database-block').getByRole('tab', { name: 'My tasks' }),
+  ).toBeVisible();
+  await page.getByTestId('page-link').filter({ hasText: 'Projects' }).click();
+  await expect(window.getByLabel('Page title')).toHaveValue('Projects');
+  // "All projects" shows the columns Notion's view does: Progress (a formula over the
+  // project's tasks) among them, and it checks (not marked as an error).
+  for (const name of ['Status', 'Progress']) await expect(header(window, name)).toBeVisible();
+  await expect(table(window).getByLabel('Formula error')).toHaveCount(0);
+
+  // "New" starts from Notion's default template, with its view of the project's tasks.
+  await window.getByRole('button', { name: 'Choose a template' }).click();
+  const templates = window.getByTestId('templates-menu');
+  await expect(templates.getByTestId('template-item').first()).toContainText('New project');
+  await expect(templates.getByTestId('template-item').first()).toContainText('Default');
+  await templates.getByRole('button', { name: 'New project Default' }).click();
+  const peek = window.getByTestId('row-peek');
+  await expect(peek.getByLabel('Page title')).toHaveValue('New project');
+  await expect(
+    peek.getByTestId('linked-database-block').getByRole('tab', { name: 'Tasks' }),
+  ).toBeVisible();
+  await peek.getByLabel('Page title').fill('Gripper v2');
+  await peek.getByRole('button', { name: 'Close' }).click();
+  await expect(titles(window)).toHaveText(['Gripper v2']);
 });
 
 test('when Notion can’t be reached, the dialog says so and nothing is imported', async ({

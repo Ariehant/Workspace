@@ -183,13 +183,16 @@ describe('Notion API import', () => {
   it('moves pages, databases, rows and people across', async () => {
     const { client } = fakeNotion();
     const { t, docs, page, stored } = target();
-    const progress: number[] = [];
+    const progress: [number, number][] = [];
     const report = await importNotionApi(client, t, {
       title: 'Notion',
-      onProgress: (done) => progress.push(done),
+      onProgress: (done, total) => progress.push([done, total]),
     });
     expect(report).toMatchObject({ pages: 2, databases: 2, rows: 3, views: 4, templates: 1 });
-    expect(progress.at(-1)).toBe(5);
+    // Pages and rows, then each database's views and templates: full only at the end.
+    expect(progress.at(-1)).toEqual([9, 9]);
+    const full = progress.findIndex(([done, total]) => done >= total);
+    expect(progress.slice(full)).toEqual(progress.slice(full).map(() => [9, 9]));
 
     // The tree: Dashboard (with its icon and cover) holds Courses and Notes.
     const root = page('Notion');

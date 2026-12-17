@@ -1,6 +1,8 @@
 /** Static types of formula values. */
 export type FType =
-  | { kind: 'number' | 'text' | 'boolean' | 'date' | 'person' | 'page' | 'empty' | 'any' }
+  | { kind: 'number' | 'text' | 'boolean' | 'date' | 'person' | 'empty' | 'any' }
+  /** A page; through a relation, of a known database (so `page.prop("Name")` has a type). */
+  | { kind: 'page'; databaseId?: string }
   | { kind: 'list'; of: FType };
 
 export const T = {
