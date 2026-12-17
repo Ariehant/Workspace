@@ -17,6 +17,7 @@
 
 | Document                                        | What's in it                                                                |
 | ----------------------------------------------- | --------------------------------------------------------------------------- |
+| [Developing Workspace](development.md)          | Building and testing, the architecture, the packages and the roadmap        |
 | [Plan](PLAN.md)                                 | The architecture, the feature inventory, the roadmap and the main risks     |
 | [Phase 1](PHASE1.md)                            | The editor and navigation                                                   |
 | [Phase 2](PHASE2.md)                            | Databases: properties, views, formulas, relations                           |
