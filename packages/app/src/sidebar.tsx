@@ -124,8 +124,6 @@ export interface SidebarProps {
   onSearch(): void;
   onTemplates(): void;
   onImport(): void;
-  /** Import from Notion through its API (the desktop). */
-  onImportNotion?(): void;
   onExportAll(): void;
   onBackup(): void;
   onRestore(): void;
@@ -493,21 +491,11 @@ export function Sidebar(props: SidebarProps) {
           <button
             type="button"
             onClick={props.onImport}
+            data-testid="sidebar-import"
             className="flex h-7 w-full items-center gap-2 rounded-md px-2 text-sm text-muted hover:bg-hover"
           >
             <FileInput size={16} />
             Import
-          </button>
-        )}
-        {props.can.import && props.onImportNotion && (
-          <button
-            type="button"
-            onClick={props.onImportNotion}
-            data-testid="import-notion"
-            className="flex h-7 w-full items-center gap-2 rounded-md px-2 text-sm text-muted hover:bg-hover"
-          >
-            <FileInput size={16} />
-            Import from Notion
           </button>
         )}
         <Trash workspace={workspace} fileUrl={fileUrl} onOpen={onSelect}>

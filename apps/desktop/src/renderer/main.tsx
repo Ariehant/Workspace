@@ -89,7 +89,7 @@ const platform: Platform = {
   provideDiagrams: (render) => api.exports.onMermaid(render),
   restoreBackup: () => api.exports.restoreBackup(),
   printReady: () => api.exports.printReady(),
-  startImport: (tree) => api.imports.start(tree),
+  startImport: (tree, source) => api.imports.start(tree, source),
   cancelImport: () => api.imports.cancel(),
   onImportStatus: (listener) => api.imports.onStatus(listener),
   notion: {

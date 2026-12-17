@@ -10,7 +10,8 @@
     "./zip": "./src/zip.ts",
     "./notion-api": "./src/notion-api/index.ts",
     "./notion-api/fixture": "./src/notion-api/fixture.ts",
-    "./notion-api/fixture-templates": "./src/notion-api/fixture-templates.ts"
+    "./notion-api/fixture-templates": "./src/notion-api/fixture-templates.ts",
+    "./sources": "./src/sources.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { addProperty, addRow, cell, header, newDatabase, popover, rows, table, titles } from './db';
-import { expect, quit, test } from './helpers';
+import { expect, importFrom, quit, test } from './helpers';
 
 const db = (window: Page) => window.getByTestId('database-view');
 const toolbar = (window: Page, name: string) =>
@@ -401,7 +401,7 @@ test('freeze columns, and a load limit with "Load more"', async ({ launch }) => 
   await app.evaluate(({ dialog }, file) => {
     dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [file] })) as never;
   }, csv);
-  await window.getByRole('button', { name: 'Import', exact: true }).click();
+  await importFrom(window);
   const report = window.getByTestId('import-report');
   await expect(report.getByTestId('import-counts')).toContainText('60 rows', { timeout: 20_000 });
   await report.getByRole('button', { name: 'Done' }).click();

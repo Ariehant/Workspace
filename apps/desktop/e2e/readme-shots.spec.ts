@@ -17,7 +17,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import type { Page } from '@playwright/test';
 import { fakeNotionAnswer } from '@workspace/importers/notion-api/fixture';
-import { editor, expect, launchApp, test } from './helpers';
+import { editor, expect, importFrom, launchApp, openNotionConnect, test } from './helpers';
 
 const out = process.env.README_SHOTS ? resolve(process.env.README_SHOTS) : null;
 
@@ -229,7 +229,7 @@ test('README screenshots', async ({ launch }) => {
   await app.evaluate(({ dialog }, path) => {
     dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [path] })) as never;
   }, docx);
-  await window.getByRole('button', { name: 'Import', exact: true }).click();
+  await importFrom(window, 'word');
   await window.getByTestId('import-report').getByRole('button', { name: 'Done' }).click();
   await expect(window.getByLabel('Page title')).toHaveValue('Gripper design review');
   await window.mouse.click(1300, 860);
@@ -510,8 +510,7 @@ test('README screenshots: a Notion workspace moved across', async ({ dataDir }) 
     pictures.set('party.png', await cover(window, '#a1c4fd', '#c2e9fb'));
 
     // The dialog, after Check.
-    await window.getByTestId('import-notion').click();
-    const dialog = window.getByTestId('notion-import');
+    const dialog = await openNotionConnect(window);
     await dialog.getByLabel('Notion integration secret').fill(`ntn_${'a1'.repeat(24)}`);
     await dialog.getByTestId('notion-import-go').click();
     await expect(dialog.getByTestId('notion-import-found')).toBeVisible();

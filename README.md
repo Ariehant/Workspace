@@ -129,7 +129,7 @@ Every feature, block by block, is in [the feature list](docs/features.md).
 
 ## Coming from Notion
 
-**Import from Notion** in the sidebar moves your whole Notion workspace across: paste an
+**Import** → **Notion** in the sidebar moves your whole Notion workspace across: paste an
 integration's secret and it brings pages, databases with their formulas, relations and rollups,
 every view (dashboards and linked views too), templates, synced blocks, comments, custom emoji
 and people. Notion's gallery templates come across ready to fill in. A report says exactly what
@@ -202,8 +202,8 @@ The [getting started guide](docs/getting-started.md) is a short tour. In brief:
 1. **Write.** **New page** (`Ctrl+N`), then type. `/` opens every block and command.
 2. **Organise.** Nest pages in the sidebar, star favorites, and start a database with
    `/database` or from a template in the **Templates** gallery.
-3. **Bring your work.** **Import from Notion** moves a Notion workspace across; **Import** takes
-   exports and documents from other apps.
+3. **Bring your work.** **Import** asks where it's from: Notion (your whole workspace, through
+   its API, or its export), other apps' exports, or any Markdown, HTML and CSV files.
 4. **Find anything** with `Ctrl+K`.
 5. **Work together.** Connect to your server, invite people from **Members…**, and share pages.
 6. **Keep it yours.** Export or back up from the `•••` menu and Settings, any time.
