@@ -34,8 +34,9 @@ export function propertyFType(property: Property): FType {
     case 'lastEditedBy':
       return T.person;
     case 'relation':
-      return T.list(T.page);
+      return T.list({ kind: 'page', databaseId: property.config.databaseId ?? undefined });
     case 'rollup':
+    case 'formula':
       switch (property.config.resultType) {
         case 'number':
           return T.number;
@@ -99,6 +100,7 @@ export function propertyFValue(row: Row, property: Property, ctx: DisplayContext
         title: ctx.pages?.get(id)?.title ?? '',
       }));
     case 'rollup':
+    case 'formula':
       switch (property.config.resultType) {
         case 'number':
           return typeof value === 'number' ? value : null;
@@ -175,8 +177,31 @@ export interface CompiledFormulas {
   usesNow: boolean;
 }
 
+/** The databases a formula's relations point at: their properties and their rows' values. */
+export interface RelatedAccess {
+  /** A related database's properties (formulas with their result types), if it's known. */
+  schemaOf(databaseId: string): readonly Property[] | undefined;
+  /** A related page's property value, by the page's id and the property's name. */
+  valueOf(pageId: string, name: string): FValue;
+}
+
+/** The type of `page.prop(name)` for a page of `databaseId` (see `CheckEnv.pageProp`). */
+function relatedPropType(
+  related: RelatedAccess | undefined,
+  databaseId: string | undefined,
+  name: string,
+): FType | null | undefined {
+  const schema = databaseId ? related?.schemaOf(databaseId) : undefined;
+  if (!schema) return undefined;
+  const p = schema.find((x) => x.name === name);
+  return p ? propertyFType(p) : null;
+}
+
 /** Parse, order and type-check every formula property of a database. */
-export function compileFormulas(properties: readonly Property[]): CompiledFormulas {
+export function compileFormulas(
+  properties: readonly Property[],
+  related?: RelatedAccess,
+): CompiledFormulas {
   const byName = new Map<string, Property>();
   for (const p of properties) if (!byName.has(p.name)) byName.set(p.name, p);
   const formulas = properties.filter((p) => p.type === 'formula');
@@ -238,6 +263,7 @@ export function compileFormulas(properties: readonly Property[]): CompiledFormul
           const other = compiled.get(p.id)!;
           return other.error ? T.any : other.type;
         },
+        pageProp: (databaseId, name) => relatedPropType(related, databaseId, name),
       });
     } catch (error) {
       entry.error = error instanceof FormulaError ? error.message : String(error);
@@ -252,6 +278,7 @@ export function evaluateRow(
   compiled: CompiledFormulas,
   properties: readonly Property[],
   ctx: DisplayContext,
+  related?: RelatedAccess,
 ): Map<string, FValue> {
   const byName = new Map<string, Property>();
   for (const p of properties) if (!byName.has(p.name)) byName.set(p.name, p);
@@ -262,6 +289,7 @@ export function evaluateRow(
       if (!p) return null;
       return p.type === 'formula' ? (results.get(p.id) ?? null) : propertyFValue(row, p, ctx);
     },
+    pageProp: (pageId: string, name: string): FValue => related?.valueOf(pageId, name) ?? null,
     page: { id: row.id, title: row.title },
     now: ctx.now ?? Date.now(),
   };
@@ -292,10 +320,14 @@ export class FormulaCache {
   private key = '';
 
   /** The snapshot with formula values in `row.values` and result types in configs. */
-  apply(snapshot: DatabaseSnapshot, ctx: DisplayContext): DatabaseSnapshot {
+  apply(
+    snapshot: DatabaseSnapshot,
+    ctx: DisplayContext,
+    related?: RelatedAccess,
+  ): DatabaseSnapshot {
     if (!snapshot.properties.some((p) => p.type === 'formula')) return snapshot;
     if (this.properties !== snapshot.properties) {
-      const compiled = compileFormulas(snapshot.properties);
+      const compiled = compileFormulas(snapshot.properties, related);
       this.properties = snapshot.properties;
       this.compiled = compiled;
       this.key = '';
@@ -329,7 +361,7 @@ export class FormulaCache {
       let out = this.rows.get(row);
       if (!out) {
         const values = { ...row.values };
-        for (const [id, value] of evaluateRow(row, compiled, snapshot.properties, ctx)) {
+        for (const [id, value] of evaluateRow(row, compiled, snapshot.properties, ctx, related)) {
           values[id] = toCellValue(value, types.get(id) ?? 'text');
         }
         out = { ...row, values };
@@ -346,11 +378,12 @@ export function checkFormula(
   source: string,
   properties: readonly Property[],
   selfId?: string,
+  related?: RelatedAccess,
 ): { type: FType; error: null } | { type: null; error: FormulaError } {
   try {
     const node = parse(source);
     const others = properties.filter((p) => p.id !== selfId);
-    const compiled = compileFormulas(others);
+    const compiled = compileFormulas(others, related);
     const byName = new Map<string, Property>();
     for (const p of others) if (!byName.has(p.name)) byName.set(p.name, p);
     const self = properties.find((p) => p.id === selfId);
@@ -376,6 +409,7 @@ export function checkFormula(
         const entry = compiled.byId.get(p.id);
         return entry && !entry.error ? entry.type : T.any;
       },
+      pageProp: (databaseId, name) => relatedPropType(related, databaseId, name),
     });
     return { type, error: null };
   } catch (error) {

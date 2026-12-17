@@ -119,7 +119,8 @@ Database" on an empty page).
   links or delete them.
 - **Formulas:** Notion's Formula 2.0 language, with an editor that highlights, autocompletes,
   documents functions, previews live and points at errors. Results sort, filter and group by
-  type.
+  type. A formula can read related pages' properties, their formulas too
+  (`prop("Tasks").map(current.prop("Done"))`).
 - **Relations and rollups:** one-way or two-way, across databases or within one, with a page
   picker; rollups with Notion's calculations; sub-items nested in the table; dependencies on
   the timeline.
@@ -208,9 +209,12 @@ Database" on an empty page).
 - **Import from Notion, connected** (sidebar → Import from Notion): the whole workspace an
   integration can see, through Notion's API: the page tree with icons, covers, columns and
   files; databases with their property types, colours, status groups, formulas, relations and
-  rollups; rows with their values and content; views of other databases as linked views; and
-  people. Buttons, which Notion doesn't describe, are marked to be made again. See the
-  [desktop guide](desktop.md#from-notion-connected).
+  rollups; rows with their values and content; each database's views (filters, sorts,
+  grouping, gallery covers, charts and dashboards), also on linked views; templates with
+  Notion's default; synced blocks; comments; custom emoji; and people. Notion's gallery
+  templates (Projects & Tasks, habit trackers, finance, meeting notes…) come across whole and
+  work once filled in. Buttons, which Notion doesn't describe, are marked to be made again;
+  map and form views become tables. See the [desktop guide](desktop.md#from-notion-connected).
 - **Import** (sidebar → Import): a Notion export zip (Markdown & CSV, or HTML), and Markdown,
   HTML, CSV and text files. Pages, databases with inferred types and relations, links and
   attachments come across.

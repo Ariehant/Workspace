@@ -74,6 +74,12 @@ export interface ImportReport {
   databases: number;
   rows: number;
   files: number;
+  /** Database views and templates (imports that bring them: Notion, connected). */
+  views?: number;
+  templates?: number;
+  /** Comment threads, and custom emoji added to the workspace. */
+  comments?: number;
+  emoji?: number;
   /** What couldn't be brought over exactly (deduplicated). */
   warnings: string[];
 }

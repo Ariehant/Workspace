@@ -416,6 +416,11 @@ export interface ImportReport {
   databases: number;
   rows: number;
   files: number;
+  /** Database views, templates, comment threads and custom emoji (from Notion, connected). */
+  views?: number;
+  templates?: number;
+  comments?: number;
+  emoji?: number;
   warnings: string[];
 }
 

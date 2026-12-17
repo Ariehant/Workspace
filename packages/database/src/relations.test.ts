@@ -343,6 +343,58 @@ describe('computed snapshots', () => {
     expect(alpha().values[total]).toBe(10);
   });
 
+  it('formulas read related pages’ properties (current.prop), formulas too', () => {
+    const { projects, tasks, propertyId, pts, snap } = computed();
+    const done = addProperty(tasks, { name: 'Done', type: 'checkbox' });
+    addProperty(tasks, {
+      name: 'Double',
+      type: 'formula',
+      config: { expression: 'prop("Points") * 2' },
+    });
+    setCell(tasks, 'design', done, true, null);
+    const progress = addProperty(projects, {
+      name: 'Progress',
+      type: 'formula',
+      config: {
+        expression:
+          'prop("Tasks").filter(current.prop("Done")).length() / max(prop("Tasks").length(), 1)',
+      },
+    });
+    const doubles = addProperty(projects, {
+      name: 'Doubles',
+      type: 'formula',
+      config: { expression: 'prop("Tasks").map(current.prop("Double")).sum()' },
+    });
+    const first = addProperty(projects, {
+      name: 'First',
+      type: 'formula',
+      config: { expression: 'prop("Tasks").first().prop("Name")' },
+    });
+    let s = snap('projects');
+    const alpha = () => s.rows.find((r) => r.id === 'alpha')!;
+    const typeOf = (id: string) => s.properties.find((p) => p.id === id)!.config;
+    expect(alpha().values[progress]).toBe(0.5);
+    expect(typeOf(progress).resultType).toBe('number');
+    expect(alpha().values[doubles]).toBe(16);
+    expect(alpha().values[first]).toBe('Design');
+    expect(typeOf(first).formulaError).toBeUndefined();
+    // A change on the other side shows here.
+    setCell(tasks, 'build', done, true, null);
+    setCell(tasks, 'build', pts, 1, null);
+    s = snap('projects');
+    expect(alpha().values[progress]).toBe(1);
+    expect(alpha().values[doubles]).toBe(8);
+    // A property the related database doesn't have is an error.
+    const bad = addProperty(projects, {
+      name: 'Bad',
+      type: 'formula',
+      config: { expression: 'prop("Tasks").map(current.prop("Nope"))' },
+    });
+    s = snap('projects');
+    expect(typeOf(bad).formulaError).toMatch(/No property named "Nope"/);
+    expect(propertyId).toBeTruthy();
+  });
+
   it('reuses rows that did not change', () => {
     const { projects, snap } = computed();
     const first = snap('projects');

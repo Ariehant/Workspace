@@ -77,6 +77,7 @@ export function ImportProgress({ onOpen }: { onOpen(pageId: string): void }) {
                 {plural(report.pages, 'page')}, {plural(report.databases, 'database')} with{' '}
                 {plural(report.rows, 'row')}, and {plural(report.files, 'file')}.
               </p>
+              {extras(report) && <p data-testid="import-extras">{extras(report)}</p>}
               {report.warnings.length > 0 ? (
                 <div>
                   <p className="mb-1 font-medium">Not imported exactly:</p>
@@ -106,3 +107,16 @@ export function ImportProgress({ onOpen }: { onOpen(pageId: string): void }) {
 }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/** What an import brought besides pages ("Also 4 views, 1 template and 2 comments."). */
+function extras(report: ImportReport): string | null {
+  const parts = [
+    report.views ? plural(report.views, 'view') : null,
+    report.templates ? plural(report.templates, 'template') : null,
+    report.comments ? plural(report.comments, 'comment thread') : null,
+    report.emoji ? plural(report.emoji, 'custom emoji').replace(/emojis$/, 'emoji') : null,
+  ].filter((p): p is string => p !== null);
+  if (!parts.length) return null;
+  const last = parts.pop()!;
+  return `Also ${parts.length ? `${parts.join(', ')} and ${last}` : last}.`;
+}

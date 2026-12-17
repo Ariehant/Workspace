@@ -158,7 +158,7 @@ const ERRORS: [string, RegExp, number?][] = [
   ['prop("Done") + 1', /Can't add boolean and number/],
   ['@', /Unexpected character/],
   ['substring("a")', /takes 2 to 3 arguments/],
-  ['slice("text", 1)', /needs a list/],
+  ['slice([1, 2], "a")', /needs a number/],
 ];
 
 describe('formula errors', () => {

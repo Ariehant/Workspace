@@ -746,11 +746,16 @@ def(
 def(
   'slice',
   'List',
-  ['list', 'number', 'number?'],
+  ['any', 'number', 'number?'],
   arg0,
-  'Items from a start index up to (not including) an end index.',
+  'Items (or characters of a text) from a start index up to (not including) an end index.',
   'slice([1, 2, 3], 1) == [2, 3]',
-  (c) => list(c, 0).slice(num(c, 1), c.count > 2 ? num(c, 2) : undefined),
+  (c) => {
+    const v = c.value(0);
+    const end = c.count > 2 ? num(c, 2) : undefined;
+    if (typeof v === 'string') return Array.from(v).slice(num(c, 1), end).join('');
+    return list(c, 0).slice(num(c, 1), end);
+  },
 );
 def(
   'sort',
@@ -898,7 +903,8 @@ export const SPECIAL_FUNCTIONS: Omit<FnDef, 'run' | 'returns' | 'params'>[] = [
     name: 'prop',
     category: 'Special',
     signature: 'prop(text) → value',
-    description: 'The value of a property of this row.',
+    description:
+      'The value of a property of this row; page.prop(text) reads a related page’s, as in prop("Tasks").map(current.prop("Done")).',
     example: 'prop("Due")',
   },
   {

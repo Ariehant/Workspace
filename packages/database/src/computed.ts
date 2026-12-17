@@ -1,4 +1,4 @@
-import { FormulaCache } from './formula';
+import { FormulaCache, propertyFValue, type FValue, type RelatedAccess } from './formula';
 import { relationIds } from './properties';
 import { computeRollup, rollupConfig } from './rollup';
 import type { DatabaseSnapshot, DisplayContext, Property, RelatedPage, Row } from './schema';
@@ -14,6 +14,14 @@ export type SnapshotResolver = (
 ) => DatabaseSnapshot | undefined;
 
 const COMPUTED_TYPES = new Set(['formula', 'rollup', 'relation']);
+
+/** Some formula reads a related page's property (`current.prop("Done")`, `prop(page, "Done")`). */
+const readsPageProps = (properties: readonly Property[]) =>
+  properties.some(
+    (p) =>
+      p.type === 'formula' &&
+      /\.\s*prop\s*\(|\bprop\s*\(\s*[^"'\s)]/.test(p.config.expression ?? ''),
+  );
 
 interface Target {
   snapshot: DatabaseSnapshot;
@@ -76,18 +84,21 @@ export class ComputedCache {
     // The databases this one links to (itself, with formula values, for self-relations).
     this.targets = new Map();
     const related = new Map<string, RelatedPage>();
+    const pageProps = readsPageProps(snapshot.properties);
     for (const relation of relations) {
       const databaseId = relation.config.databaseId ?? '';
       if (this.targets.has(databaseId)) continue;
       // Rollups through this relation that read computed values need the computed side.
       const raw = databaseId === selfId ? snapshot : resolve(databaseId, false);
       if (!raw) continue;
-      const needsComputed = rollups.some((r) => {
-        const via = relations.find((p) => p.id === r.config.relationId);
-        if (via?.config.databaseId !== databaseId) return false;
-        const read = raw.properties.find((p) => p.id === r.config.targetPropertyId);
-        return read !== undefined && COMPUTED_TYPES.has(read.type);
-      });
+      const needsComputed =
+        pageProps ||
+        rollups.some((r) => {
+          const via = relations.find((p) => p.id === r.config.relationId);
+          if (via?.config.databaseId !== databaseId) return false;
+          const read = raw.properties.find((p) => p.id === r.config.targetPropertyId);
+          return read !== undefined && COMPUTED_TYPES.has(read.type);
+        });
       const target = !needsComputed
         ? raw
         : databaseId === selfId
@@ -132,9 +143,14 @@ export class ComputedCache {
       this.entries.set(row, fresh);
       return fresh.out;
     });
+    const access: RelatedAccess = {
+      schemaOf: (databaseId) => this.targets.get(databaseId)?.snapshot.properties,
+      valueOf: (pageId, name) => this.relatedValue(pageId, name, ctx),
+    };
     const out = this.formulas.apply(
       { ...snapshot, properties: this.properties, rows, related: this.related },
       { ...ctx, pages: this.related },
+      access,
     );
     // Nothing changed (another database did): keep the same snapshot for memos.
     const last = this.last;
@@ -153,6 +169,20 @@ export class ComputedCache {
   }
 
   private last: DatabaseSnapshot | null = null;
+
+  /** A related page's property, as formulas see it (`current.prop("Done")`). */
+  private relatedValue(pageId: string, name: string, ctx: DisplayContext): FValue {
+    const databaseId = this.related.get(pageId)?.databaseId;
+    const target = databaseId === undefined ? undefined : this.targets.get(databaseId);
+    const row = target?.rows.get(pageId);
+    const property = target?.snapshot.properties.find((p) => p.name === name);
+    if (!row || !property) return null;
+    if (property.type === 'title') return row.title;
+    return propertyFValue(row, property, {
+      ...ctx,
+      pages: target!.snapshot.related ?? this.related,
+    });
+  }
 
   private relationTarget(relation: Property | undefined): Target | undefined {
     return relation ? this.targets.get(relation.config.databaseId ?? '') : undefined;
