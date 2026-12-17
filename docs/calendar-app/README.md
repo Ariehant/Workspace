@@ -14,8 +14,10 @@ subscribed to by address (ICS feeds, such as public holidays). See [the build pl
 
 ## Install
 
-- **Ubuntu 24.04 or later:** install the `.deb` (`sudo apt install ./workspace-calendar_*_amd64.deb`)
-  or run the AppImage (`chmod +x Workspace-Calendar-*.AppImage`, then open it).
+- **Ubuntu 24.04 or later:** install the `.deb` from a terminal, in the folder you downloaded it
+  to (`cd ~/Downloads`, then `sudo apt install ./workspace-calendar_*_amd64.deb`; the
+  [same steps](../desktop.md#install-the-downloaded-deb) as Workspace's), or run the AppImage
+  (`chmod +x Workspace-Calendar-*.AppImage`, then open it).
 - **Windows:** run `Workspace-Calendar-Setup-*.exe`. It installs for your user, with a Start menu
   shortcut.
 

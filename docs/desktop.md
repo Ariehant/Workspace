@@ -16,9 +16,10 @@ Linux desktops should work too.
 
 ### Windows
 
-Download `Workspace-Setup-<version>.exe` from the Assets of the
-[latest-build](https://github.com/Ariehant/Workspace/releases/tag/latest-build) pre-release and
-run it. It installs for your user, without administrator rights, adds Workspace to the Start
+Download `Workspace-Setup-<version>.exe` from the **Assets** of the newest release on
+[Releases](https://github.com/Ariehant/Workspace/releases) (or of the
+[latest-build](https://github.com/Ariehant/Workspace/releases/tag/latest-build) pre-release, between
+releases) and run it. It installs for your user, without administrator rights, adds Workspace to the Start
 menu, and registers `workspace://` links the first time the app starts. Uninstall it from
 **Settings → Apps**; that leaves your data in place.
 
@@ -33,16 +34,72 @@ only.
 
 ### Ubuntu and other Linux desktops
 
-Each release on the repository's [Releases](https://github.com/Ariehant/Workspace/releases) page
-has a `.deb`, an AppImage, a Snap and a Flatpak, with `SHA256SUMS` (signed, `.asc`, once the
-project's key is set up). The first will be a release candidate, `v1.0.0-rc.1`: download the
-`.deb` from its Assets and install it with `sudo apt install ~/Downloads/workspace-app_*_amd64.deb`.
+Open the repository's [Releases](https://github.com/Ariehant/Workspace/releases) page: the newest
+release is at the top. Under **Assets**, download:
 
-**The latest build** (until the first release is out): the
-[latest-build](https://github.com/Ariehant/Workspace/releases/tag/latest-build) pre-release has
-the `.deb` and AppImage of `main` as it is now. CI publishes it after its tests pass and replaces
-it with every change; it isn't signed and doesn't update itself, so install a newer one the same
-way.
+| File                                  | What it is                                                       |
+| ------------------------------------- | ---------------------------------------------------------------- |
+| `workspace-app_<version>_amd64.deb`   | The package for Ubuntu 24.04 and later. **Start with this one.** |
+| `Workspace-<version>-x86_64.AppImage` | One file that runs without installing, and updates itself        |
+| `SHA256SUMS`                          | Checksums of every file, to check your download                  |
+
+A release also has a Snap and a Flatpak, and `SHA256SUMS.asc`, the checksums' signature (once the
+project's key is set up). Between releases, the
+[latest-build](https://github.com/Ariehant/Workspace/releases/tag/latest-build) pre-release has the
+`.deb` and AppImage of `main` as it is now: CI publishes it after its tests pass and replaces it
+with every change. It isn't signed and doesn't update itself.
+
+#### Install the downloaded .deb
+
+Your browser saves it to your **Downloads** folder.
+
+1. Open a terminal: `Ctrl+Alt+T`, or **Show Apps** → **Terminal**.
+2. Go to Downloads:
+
+   ```sh
+   cd ~/Downloads
+   ```
+
+3. (Optional) Check the download. With `SHA256SUMS` downloaded to the same folder, this should
+   print `workspace-app_<version>_amd64.deb: OK`:
+
+   ```sh
+   sha256sum -c SHA256SUMS --ignore-missing
+   ```
+
+4. Install it, with the file's own name (type `./workspace-app` and press `Tab` to fill in the
+   rest):
+
+   ```sh
+   sudo apt install ./workspace-app_1.0.0-rc.1_amd64.deb
+   ```
+
+   Enter your password when asked (nothing shows as you type) and answer `Y`. Keep the `./`:
+   without it, apt looks for a package of that name online instead of the file. apt also installs
+   anything Workspace needs that's missing.
+
+   If it ends with
+   `N: Download is performed unsandboxed as root as file '…' couldn't be accessed by user '_apt'`,
+   ignore it: it only notes that the file is in your home folder. Workspace is installed.
+
+5. Open **Show Apps**, search for **Workspace** and open it (right-click → **Pin to Dash** keeps
+   it there). From a terminal, run `workspace-app`.
+
+If apt stops with an error, see [Troubleshooting](#troubleshooting). Double-clicking the `.deb`
+opens App Center instead, which may refuse or warn about a package from
+outside its store; the terminal always works.
+
+**What the `.deb` sets up:** Workspace in the applications menu, with **Quick capture** on its
+right-click menu; `workspace://` links; the system password for [Lock Workspace](#lock-workspace);
+and an AppArmor profile, so Chromium's sandbox works under Ubuntu 24.04's user-namespace rules.
+
+**To update,** download the newer `.deb` and install it the same way: apt replaces the old version
+and your data stays. (The `.deb` doesn't update itself; the AppImage and, from 1.0.0, the apt
+repository below do.)
+
+**To uninstall,** run `sudo apt remove workspace-app`. Your workspace stays in
+`~/.local/share/workspace-app/` (see [Where your data lives](#where-your-data-lives)); delete that
+folder to remove it too.
 
 **From the apt repository** (from v1.0.0; release candidates aren't published to it): updates
 come with `apt upgrade`.
@@ -54,10 +111,6 @@ echo "deb [signed-by=/usr/share/keyrings/workspace-archive-keyring.gpg] https://
   | sudo tee /etc/apt/sources.list.d/workspace.list
 sudo apt update && sudo apt install workspace-app
 ```
-
-The `.deb` adds Workspace to the applications menu, registers `workspace://` links, and installs
-an AppArmor profile so Chromium's sandbox works under Ubuntu 24.04's user-namespace rules. A
-downloaded `.deb` installs the same way: `sudo apt install ./workspace-app_*_amd64.deb`.
 
 **The AppImage** updates itself (from a release candidate: the next candidates too): it downloads
 a new release in the background and offers
@@ -561,6 +614,12 @@ with its own date or number format keeps it.
 
 - **The app doesn't start from a terminal as root** (containers, CI): Chromium refuses its
   sandbox as root. Run as a normal user, or pass `--no-sandbox` for a one-off test.
+- **`sudo apt install` says "dpkg was interrupted, you must manually run 'sudo dpkg --configure -a'"**:
+  an earlier install or system update stopped halfway, and apt won't install anything until it's
+  finished. Run `sudo dpkg --configure -a` and let it finish (if it reports errors, run
+  `sudo apt --fix-broken install`), then install the `.deb` again.
+- **`sudo apt install` says "Could not get lock /var/lib/dpkg/lock-frontend"**: a system update is
+  running in the background. Wait for it (or close Software Updater) and try again.
 - **The AppImage closes at once:** install `libfuse2t64`, or use the `.deb` (see
   [Install](#install)).
 - **Main-process errors:** run `workspace-app` from a terminal to see its log.
