@@ -7,6 +7,7 @@ import { ShareLinks } from './share-links';
 import { FileUploads } from './file-uploads';
 import { Agents } from './agents';
 import { Plugins } from './plugins';
+import { MailAccounts } from './mail';
 import { Integrations } from './integrations';
 import { IntegrationWebhooks } from './webhooks';
 import { Jobs } from './jobs';
@@ -78,6 +79,7 @@ export class PgStore {
   readonly integrations: Integrations;
   readonly agents: Agents;
   readonly plugins: Plugins;
+  readonly mailAccounts: MailAccounts;
   readonly fileUploads: FileUploads;
   readonly integrationWebhooks: IntegrationWebhooks;
 
@@ -99,6 +101,7 @@ export class PgStore {
     this.integrations = new Integrations(this.pool);
     this.agents = new Agents(this.pool);
     this.plugins = new Plugins(this.pool);
+    this.mailAccounts = new MailAccounts(this.pool);
     this.fileUploads = new FileUploads(this.pool);
     this.integrationWebhooks = new IntegrationWebhooks(this.pool);
   }

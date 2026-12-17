@@ -1,0 +1,443 @@
+/**
+ * A fake Google and Microsoft for tests: sign-in (consent is automatic; PKCE checked), tokens
+ * (with refresh), and enough of the Gmail API and Microsoft Graph for the Inbox. Point the
+ * server's `MAIL_*_URL` settings at `fake.urls`.
+ */
+import { createHash, randomBytes } from 'node:crypto';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { decodeBody, parseAddresses, toBase64Url } from './mime';
+import type { MailAddress, MailProviderId } from './types';
+
+export interface FakeMessage {
+  id: string;
+  from: MailAddress;
+  to: MailAddress[];
+  cc?: MailAddress[];
+  date: string;
+  text: string;
+  html?: string;
+  unread?: boolean;
+}
+
+export interface FakeThread {
+  id: string;
+  subject: string;
+  inbox: boolean;
+  messages: FakeMessage[];
+}
+
+export interface FakeAccount {
+  provider: MailProviderId;
+  email: string;
+  name: string;
+  threads: FakeThread[];
+  /** What was sent from it: new messages and replies, as the fake understood them. */
+  sent: {
+    threadId: string | null;
+    to: string[];
+    cc: string[];
+    subject: string;
+    text: string;
+    all?: boolean;
+  }[];
+}
+
+export interface FakeMail {
+  urls: Record<string, string>;
+  accounts: Map<string, FakeAccount>;
+  addAccount(account: Omit<FakeAccount, 'sent'>): FakeAccount;
+  /** Who signs in next with this provider (the account picker's choice). */
+  signInAs(provider: MailProviderId, email: string): void;
+  /** Seconds new access tokens last (under 60 makes the server refresh on every use). */
+  expiresIn: number;
+  refreshes: number;
+  /** Refuse refresh tokens (the person revoked access). */
+  revoked: boolean;
+  close(): Promise<void>;
+}
+
+const json = (res: ServerResponse, status: number, body: unknown) => {
+  res.writeHead(status, { 'content-type': 'application/json' });
+  res.end(body === undefined ? '' : JSON.stringify(body));
+};
+
+const readBody = (req: IncomingMessage) =>
+  new Promise<string>((resolve) => {
+    let data = '';
+    req.on('data', (c: Buffer) => (data += c.toString('utf8')));
+    req.on('end', () => resolve(data));
+  });
+
+const fmt = (a: MailAddress) => (a.name ? `${a.name} <${a.email}>` : a.email);
+
+export async function startFakeMail(): Promise<FakeMail> {
+  const accounts = new Map<string, FakeAccount>();
+  const next: Partial<Record<MailProviderId, string>> = {};
+  const codes = new Map<
+    string,
+    { email: string; challenge: string; redirect: string; clientId: string }
+  >();
+  const access = new Map<string, { email: string; expires: number }>();
+  const refresh = new Map<string, string>();
+  let ids = 0;
+  const id = (prefix: string) => `${prefix}${++ids}`;
+
+  const fake: FakeMail = {
+    urls: {},
+    accounts,
+    expiresIn: 3600,
+    refreshes: 0,
+    revoked: false,
+    addAccount(a) {
+      const account = { ...a, email: a.email.toLowerCase(), sent: [] };
+      accounts.set(account.email, account);
+      return account;
+    },
+    signInAs(provider, email) {
+      next[provider] = email.toLowerCase();
+    },
+    close: () => new Promise((resolve) => server.close(() => resolve())),
+  };
+
+  const issue = (email: string) => {
+    const token = `at-${randomBytes(8).toString('hex')}`;
+    access.set(token, { email, expires: Date.now() + fake.expiresIn * 1000 });
+    return token;
+  };
+
+  /** The account a bearer token is for, of this provider. */
+  const who = (req: IncomingMessage, provider: MailProviderId): FakeAccount | null => {
+    const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1];
+    const t = token ? access.get(token) : undefined;
+    const account = t && t.expires > Date.now() ? accounts.get(t.email) : undefined;
+    return account?.provider === provider ? account : null;
+  };
+
+  function authorize(provider: MailProviderId, url: URL, res: ServerResponse) {
+    const email =
+      next[provider] ?? [...accounts.values()].find((a) => a.provider === provider)?.email ?? '';
+    const redirect = url.searchParams.get('redirect_uri') ?? '';
+    const code = randomBytes(12).toString('hex');
+    codes.set(code, {
+      email,
+      challenge: url.searchParams.get('code_challenge') ?? '',
+      redirect,
+      clientId: url.searchParams.get('client_id') ?? '',
+    });
+    const back = new URL(redirect);
+    back.searchParams.set('code', code);
+    back.searchParams.set('state', url.searchParams.get('state') ?? '');
+    res.writeHead(302, { location: back.toString() });
+    res.end();
+  }
+
+  async function token(req: IncomingMessage, res: ServerResponse) {
+    const form = new URLSearchParams(await readBody(req));
+    if (form.get('grant_type') === 'authorization_code') {
+      const c = codes.get(form.get('code') ?? '');
+      codes.delete(form.get('code') ?? '');
+      const verifier = form.get('code_verifier') ?? '';
+      const challenge = toBase64Url(createHash('sha256').update(verifier).digest());
+      if (
+        !c ||
+        c.challenge !== challenge ||
+        c.redirect !== form.get('redirect_uri') ||
+        c.clientId !== form.get('client_id')
+      ) {
+        return json(res, 400, { error: 'invalid_grant' });
+      }
+      const r = `rt-${randomBytes(8).toString('hex')}`;
+      refresh.set(r, c.email);
+      return json(res, 200, {
+        access_token: issue(c.email),
+        refresh_token: r,
+        expires_in: fake.expiresIn,
+      });
+    }
+    if (form.get('grant_type') === 'refresh_token') {
+      const email = refresh.get(form.get('refresh_token') ?? '');
+      if (!email || fake.revoked)
+        return json(res, 400, {
+          error: 'invalid_grant',
+          error_description: 'Token has been revoked.',
+        });
+      fake.refreshes++;
+      return json(res, 200, { access_token: issue(email), expires_in: fake.expiresIn });
+    }
+    return json(res, 400, { error: 'unsupported_grant_type' });
+  }
+
+  // --- Gmail ---------------------------------------------------------------------------
+
+  const gmailMessage = (t: FakeThread, m: FakeMessage, full: boolean) => ({
+    id: m.id,
+    threadId: t.id,
+    labelIds: [...(t.inbox ? ['INBOX'] : []), ...(m.unread ? ['UNREAD'] : [])],
+    snippet: m.text.slice(0, 100),
+    internalDate: String(Date.parse(m.date)),
+    payload: {
+      mimeType: full && m.html ? 'multipart/alternative' : 'text/plain',
+      headers: [
+        { name: 'Subject', value: m === t.messages[0] ? t.subject : `Re: ${t.subject}` },
+        { name: 'From', value: fmt(m.from) },
+        { name: 'To', value: m.to.map(fmt).join(', ') },
+        ...(m.cc?.length ? [{ name: 'Cc', value: m.cc.map(fmt).join(', ') }] : []),
+        { name: 'Date', value: new Date(m.date).toUTCString() },
+        { name: 'Message-ID', value: `<${m.id}@fake.mail>` },
+      ],
+      ...(full &&
+        (m.html
+          ? {
+              parts: [
+                {
+                  mimeType: 'text/plain',
+                  body: { data: toBase64Url(new TextEncoder().encode(m.text)) },
+                },
+                {
+                  mimeType: 'text/html',
+                  body: { data: toBase64Url(new TextEncoder().encode(m.html)) },
+                },
+              ],
+            }
+          : { body: { data: toBase64Url(new TextEncoder().encode(m.text)) } })),
+    },
+  });
+
+  async function gmail(req: IncomingMessage, res: ServerResponse, path: string, url: URL) {
+    const account = who(req, 'gmail');
+    if (!account) return json(res, 401, { error: { code: 401, message: 'Invalid Credentials' } });
+    const method = req.method ?? 'GET';
+    if (method === 'GET' && path === '/profile')
+      return json(res, 200, { emailAddress: account.email });
+    if (method === 'GET' && path === '/threads') {
+      const q = url.searchParams.get('q')?.toLowerCase();
+      const all = account.threads
+        .filter((t) => t.inbox && (!q || JSON.stringify(t).toLowerCase().includes(q)))
+        .sort((a, b) => b.messages.at(-1)!.date.localeCompare(a.messages.at(-1)!.date));
+      const size = Number(url.searchParams.get('maxResults') ?? 25);
+      const start = Number(url.searchParams.get('pageToken') ?? 0);
+      const page = all.slice(start, start + size);
+      return json(res, 200, {
+        threads: page.map((t) => ({ id: t.id })),
+        ...(start + size < all.length && { nextPageToken: String(start + size) }),
+      });
+    }
+    let m = /^\/threads\/([^/]+)$/.exec(path);
+    if (method === 'GET' && m) {
+      const t = account.threads.find((x) => x.id === decodeURIComponent(m![1]!));
+      if (!t) return json(res, 404, { error: { message: 'Requested entity was not found.' } });
+      const full = url.searchParams.get('format') === 'full';
+      return json(res, 200, {
+        id: t.id,
+        messages: t.messages.map((x) => gmailMessage(t, x, full)),
+      });
+    }
+    m = /^\/threads\/([^/]+)\/modify$/.exec(path);
+    if (method === 'POST' && m) {
+      const t = account.threads.find((x) => x.id === decodeURIComponent(m![1]!));
+      if (!t) return json(res, 404, { error: { message: 'Requested entity was not found.' } });
+      const body = JSON.parse(await readBody(req)) as {
+        addLabelIds?: string[];
+        removeLabelIds?: string[];
+      };
+      if (body.removeLabelIds?.includes('INBOX')) t.inbox = false;
+      if (body.removeLabelIds?.includes('UNREAD')) for (const x of t.messages) x.unread = false;
+      if (body.addLabelIds?.includes('UNREAD')) t.messages.at(-1)!.unread = true;
+      return json(res, 200, { id: t.id });
+    }
+    if (method === 'POST' && path === '/messages/send') {
+      const body = JSON.parse(await readBody(req)) as { raw: string; threadId?: string };
+      const raw = decodeBody(body.raw);
+      const [head, ...rest] = raw.split('\r\n\r\n');
+      const header = (name: string) =>
+        new RegExp(`^${name}: (.*)$`, 'mi').exec(head ?? '')?.[1]?.trim() ?? '';
+      const text = decodeBody(rest.join('\r\n\r\n').replace(/\s+/g, '')).replace(/\r\n/g, '\n');
+      const to = parseAddresses(header('To'));
+      const cc = parseAddresses(header('Cc'));
+      account.sent.push({
+        threadId: body.threadId ?? null,
+        to: to.map((a) => a.email),
+        cc: cc.map((a) => a.email),
+        subject: header('Subject'),
+        text,
+      });
+      const message = {
+        id: id('gm'),
+        from: { name: account.name, email: account.email },
+        to,
+        cc,
+        date: new Date().toISOString(),
+        text,
+      };
+      const t = body.threadId ? account.threads.find((x) => x.id === body.threadId) : undefined;
+      if (t) t.messages.push(message);
+      return json(res, 200, { id: message.id, threadId: t?.id ?? id('gt') });
+    }
+    return json(res, 404, { error: { message: `fake gmail: no ${method} ${path}` } });
+  }
+
+  // --- Microsoft Graph -------------------------------------------------------------------
+
+  const graphMessage = (t: FakeThread, m: FakeMessage) => ({
+    id: m.id,
+    conversationId: t.id,
+    subject: m === t.messages[0] ? t.subject : `RE: ${t.subject}`,
+    bodyPreview: m.text.slice(0, 100),
+    from: { emailAddress: { name: m.from.name, address: m.from.email } },
+    toRecipients: m.to.map((a) => ({ emailAddress: { name: a.name, address: a.email } })),
+    ccRecipients: (m.cc ?? []).map((a) => ({ emailAddress: { name: a.name, address: a.email } })),
+    receivedDateTime: m.date,
+    isRead: !m.unread,
+    body: m.html
+      ? { contentType: 'html', content: m.html }
+      : { contentType: 'text', content: m.text },
+  });
+  const conversationFilter = (url: URL) =>
+    /^conversationId eq '((?:[^']|'')*)'$/
+      .exec(url.searchParams.get('$filter') ?? '')?.[1]
+      ?.replace(/''/g, "'");
+
+  async function graph(req: IncomingMessage, res: ServerResponse, path: string, url: URL) {
+    const account = who(req, 'outlook');
+    if (!account)
+      return json(res, 401, {
+        error: { code: 'InvalidAuthenticationToken', message: 'Access token has expired.' },
+      });
+    const method = req.method ?? 'GET';
+    const all = account.threads.flatMap((t) => t.messages.map((m) => ({ t, m })));
+    const find = (messageId: string) => all.find((x) => x.m.id === decodeURIComponent(messageId));
+    if (method === 'GET' && path === '/me') {
+      return json(res, 200, {
+        displayName: account.name,
+        mail: account.email,
+        userPrincipalName: account.email,
+      });
+    }
+    if (
+      method === 'GET' &&
+      (path === '/me/mailFolders/inbox/messages' || path === '/me/messages')
+    ) {
+      const inbox = path.includes('inbox');
+      const conversation = conversationFilter(url);
+      const search = url.searchParams.get('$search')?.replace(/"/g, '').toLowerCase();
+      const list = all
+        .filter(
+          ({ t }) => (!inbox || t.inbox) && (conversation === undefined || t.id === conversation),
+        )
+        .filter(
+          ({ t, m }) =>
+            !search || JSON.stringify({ s: t.subject, m }).toLowerCase().includes(search),
+        )
+        .sort((a, b) => b.m.date.localeCompare(a.m.date));
+      const top = Number(url.searchParams.get('$top') ?? 10);
+      const skip = Number(url.searchParams.get('$skip') ?? 0);
+      const page = list.slice(skip, skip + top);
+      const more = new URL(url.toString());
+      more.searchParams.set('$skip', String(skip + top));
+      return json(res, 200, {
+        value: page.map(({ t, m }) => graphMessage(t, m)),
+        ...(skip + top < list.length && { '@odata.nextLink': more.toString() }),
+      });
+    }
+    let m = /^\/me\/messages\/([^/]+)\/(reply|replyAll)$/.exec(path);
+    if (method === 'POST' && m) {
+      const found = find(m[1]!);
+      if (!found)
+        return json(res, 404, {
+          error: { message: 'The specified object was not found in the store.' },
+        });
+      const body = JSON.parse(await readBody(req)) as { comment: string };
+      const all = m[2] === 'replyAll';
+      const to = [found.m.from.email];
+      const cc = all
+        ? [...found.m.to, ...(found.m.cc ?? [])]
+            .map((a) => a.email)
+            .filter((e) => e !== account.email)
+        : [];
+      account.sent.push({
+        threadId: found.t.id,
+        to,
+        cc,
+        subject: `RE: ${found.t.subject}`,
+        text: body.comment,
+        all,
+      });
+      found.t.messages.push({
+        id: id('om'),
+        from: { name: account.name, email: account.email },
+        to: to.map((email) => ({ name: '', email })),
+        date: new Date().toISOString(),
+        text: body.comment,
+      });
+      return json(res, 202, undefined);
+    }
+    if (method === 'POST' && path === '/me/sendMail') {
+      const body = JSON.parse(await readBody(req)) as {
+        message: {
+          subject: string;
+          body: { content: string };
+          toRecipients: { emailAddress: { address: string } }[];
+          ccRecipients?: { emailAddress: { address: string } }[];
+        };
+      };
+      account.sent.push({
+        threadId: null,
+        to: body.message.toRecipients.map((r) => r.emailAddress.address),
+        cc: (body.message.ccRecipients ?? []).map((r) => r.emailAddress.address),
+        subject: body.message.subject,
+        text: body.message.body.content,
+      });
+      return json(res, 202, undefined);
+    }
+    m = /^\/me\/messages\/([^/]+)\/move$/.exec(path);
+    if (method === 'POST' && m) {
+      const found = find(m[1]!);
+      if (!found)
+        return json(res, 404, {
+          error: { message: 'The specified object was not found in the store.' },
+        });
+      found.t.inbox = false;
+      return json(res, 201, { id: found.m.id });
+    }
+    m = /^\/me\/messages\/([^/]+)$/.exec(path);
+    if (method === 'PATCH' && m) {
+      const found = find(m[1]!);
+      if (!found)
+        return json(res, 404, {
+          error: { message: 'The specified object was not found in the store.' },
+        });
+      const body = JSON.parse(await readBody(req)) as { isRead: boolean };
+      found.m.unread = !body.isRead;
+      return json(res, 200, graphMessage(found.t, found.m));
+    }
+    return json(res, 404, { error: { message: `fake graph: no ${method} ${path}` } });
+  }
+
+  const server = createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://fake');
+    const p = url.pathname;
+    const handle = async () => {
+      if (p === '/google/auth') return authorize('gmail', url, res);
+      if (p === '/microsoft/auth') return authorize('outlook', url, res);
+      if ((p === '/google/token' || p === '/microsoft/token') && req.method === 'POST')
+        return token(req, res);
+      if (p.startsWith('/gmail/v1/users/me'))
+        return gmail(req, res, p.slice('/gmail/v1/users/me'.length), url);
+      if (p.startsWith('/graph/v1.0')) return graph(req, res, p.slice('/graph/v1.0'.length), url);
+      return json(res, 404, { error: 'not found' });
+    };
+    handle().catch((e: unknown) => json(res, 500, { error: { message: String(e) } }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  fake.urls = {
+    MAIL_GOOGLE_AUTH_URL: `${base}/google/auth`,
+    MAIL_GOOGLE_TOKEN_URL: `${base}/google/token`,
+    MAIL_GMAIL_API_URL: `${base}/gmail/v1/users/me`,
+    MAIL_MICROSOFT_AUTH_URL: `${base}/microsoft/auth`,
+    MAIL_MICROSOFT_TOKEN_URL: `${base}/microsoft/token`,
+    MAIL_GRAPH_API_URL: `${base}/graph/v1.0`,
+  };
+  return fake;
+}

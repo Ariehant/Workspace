@@ -6,7 +6,8 @@ Integrations work like ChatGPT's or Claude's connectors, in both directions:
   Confluence, Asana, Sentry, another Workspace, or any app with an MCP server. Owners and admins
   turn an app on; then **each person connects their own account**. Connected apps work inside
   Workspace in four places: link previews, `/` insert, Quick find, and buttons and automations.
-  That's this guide.
+  **Gmail and Outlook** bring your mail into the Inbox, several accounts each
+  ([below](#mail-gmail-and-outlook-in-the-inbox)). That's this guide.
 - **Apps that connect to Workspace.** ChatGPT, Claude, Gemini, Grok and other AI apps add
   Workspace as a connector, sign in as you, and work in your pages. That's the
   [AI agents guide](agents.md).
@@ -27,7 +28,7 @@ How an app signs people in decides what you do when you turn it on:
 | Apps                                                     | Signs in with                     | When you turn it on                                                                      |
 | -------------------------------------------------------- | --------------------------------- | ---------------------------------------------------------------------------------------- |
 | Linear, Notion, Jira & Confluence, Asana, Sentry         | Its own sign-in (OAuth)           | Nothing more: Workspace registers itself with the app when someone first connects        |
-| Slack, Google Drive                                      | Its own sign-in, with your client | Register Workspace with the app once, and paste its **client ID and secret** (see below) |
+| Slack, Google Drive, Gmail, Outlook                      | Its own sign-in, with your client | Register Workspace with the app once, and paste its **client ID and secret** (see below) |
 | GitHub                                                   | A token per person                | Nothing more: each person pastes a personal access token of their own                    |
 | Another Workspace                                        | Its own sign-in (OAuth)           | Give that server's MCP address (`https://<its address>/mcp`)                             |
 | **Add an app by its MCP address** (any other MCP server) | OAuth, a token, or nothing        | A name, its address, how people connect, and optionally an OAuth client you registered   |
@@ -71,6 +72,65 @@ anything about its client.
 
 From the **desktop app**, Connect opens your default browser. Sign in to Workspace there too, if
 you aren't already: the sign-in is tied to that browser.
+
+## Mail: Gmail and Outlook in the Inbox
+
+Gmail and Outlook bring your mail into Workspace's **Inbox**: read it, reply, write new mail,
+archive, and mark it read or unread. Connect **as many accounts as you like** (a work and a
+personal Gmail, an Outlook.com and a Microsoft 365 account) and read them together in one list,
+newest first, or one at a time. Each thread is marked with its account: a coloured dot and the
+app's logo.
+
+<img src="images/mail.png" alt="The Mail screen: All inboxes, two Gmail accounts and an Outlook account on the left, their threads together in the middle, each marked with its account, and an open conversation on the right" width="720">
+
+**Accounts are managed here, in Settings → Integrations, and only here.** The Inbox shows the
+accounts connected here; its **Add account** button brings you to this page.
+
+- **Connect** on Gmail or Outlook opens Google's or Microsoft's sign-in in a new tab. Choose the
+  account, allow Workspace, and come back.
+- **Add account** connects another one of the same app.
+- Each account has its own **Disconnect**. **Sign in again** appears when an account needs it
+  (you changed its password, say, or removed Workspace's access in your Google or Microsoft
+  account).
+- Accounts are **per person**, like every connection: nobody else in the workspace, admins
+  included, can read your mail.
+
+<img src="images/mail-accounts.png" alt="Settings, Integrations: Gmail connected with two accounts and Outlook with one, each with its own Disconnect" width="720">
+
+In the Inbox, **Notifications** and **Mail** are two tabs. Mail shows the latest threads of all
+your accounts, or one; **Open Mail** (or a thread) opens the Mail screen, with all inboxes and each
+account on the left, search, **New message**, and Reply, Reply all, Archive and Mark as unread on
+a conversation. A reply goes from the account the mail came to; a new message from the account
+you choose.
+
+<img src="images/mail-inbox.png" alt="The Inbox's Mail tab: All, then each account, and the latest threads marked with their account" width="420">
+
+Mail from other people is shown safely: HTML mail runs no scripts and opens links in your browser,
+and pictures from the web stay hidden until you choose **Show pictures from the web**, so a sender
+can't tell when you read their mail. Attachments aren't shown yet; open the mail in Gmail or
+Outlook for those.
+
+### Turning on Gmail and Outlook (owners and admins)
+
+Google and Microsoft don't let apps register themselves, so an admin registers Workspace once and
+pastes its client ID and secret when turning the app on. The redirect address for both is shown
+next to the fields: `https://<your server>/api/mail/oauth/callback` (not the one other apps use).
+
+- **Gmail:** in Google Cloud, enable the **Gmail API**, set up the OAuth consent screen, and create
+  an OAuth client (a web application) with the redirect address. Workspace asks for
+  `gmail.modify`, to read, send, archive and mark read (it never deletes mail). Google calls it a
+  _restricted_ scope: while the app is in _Testing_, add the people who'll use it as test users
+  (up to 100). For more, or for anyone outside your Google Workspace organisation, Google wants the
+  app verified. In a Google Workspace organisation, an _Internal_ app needs no verification.
+- **Outlook:** in Microsoft Entra (portal.azure.com → App registrations), register an app for
+  _accounts in any organizational directory and personal Microsoft accounts_, add the redirect
+  address as a **Web** redirect, and create a client secret. Workspace asks for `Mail.ReadWrite`,
+  `Mail.Send`, `User.Read` and `offline_access`. Some Microsoft 365 organisations need an admin to
+  consent once.
+
+The server reaches `oauth2.googleapis.com` and `gmail.googleapis.com` for Gmail, and
+`login.microsoftonline.com` and `graph.microsoft.com` for Outlook. Mail is read from them as
+you open it; Workspace doesn't keep a copy of anyone's mail.
 
 ## Use it in your pages
 
@@ -193,6 +253,9 @@ anything in the other app. Only buttons and automations can call tools that writ
   - The sign-in page the app names must be https.
   - So a sign-in link sent to someone else can't connect their account to yours.
   - `DOMAIN` must be the address people use, as it's in the redirect address.
+- **Mail sign-ins** keep their refresh tokens sealed the same way, and follow the same
+  browser-bound sign-in. A person can connect up to 20 mail accounts. When an account's access
+  is removed, it's marked _Sign in again_ and the rest of the Inbox keeps working.
 - **Desktop-only workspaces** (no server) skip integration steps, and tell you so: integrations
   are reached through a server.
 - **Limits.** Per person, in bursts of up to 10: Quick find searches and link previews twice a

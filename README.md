@@ -87,8 +87,8 @@ start. Your Google, CalDAV and subscribed calendars sit beside them.
 ### Work together
 
 Connect to your server and invite people: members, guests, groups and teamspaces, sharing per
-page, live cursors, comments and suggested edits, an inbox for mentions and reminders, and pages
-published to the web. Sign in with a password or your organisation's single sign-on. The same
+page, live cursors, comments and suggested edits, an inbox for mentions and reminders (and your
+Gmail and Outlook accounts, together or one at a time), and pages published to the web. Sign in with a password or your organisation's single sign-on. The same
 workspace opens in a browser, and edits made offline merge cleanly when you're back.
 
 ### Bring your AI and your other apps
@@ -221,7 +221,7 @@ The [getting started guide](docs/getting-started.md) is a short tour. In brief:
 | [Workspace Calendar](docs/calendar-app/README.md)    | Connecting calendars, views, notifications                 |
 | [Self-hosting](docs/self-hosting.md)                 | Running your own server                                    |
 | [AI agents](docs/agents.md)                          | Connecting ChatGPT, Claude and other AI apps               |
-| [Integrations](docs/integrations.md)                 | Connecting GitHub, Slack, Drive and other apps             |
+| [Integrations](docs/integrations.md)                 | Connecting GitHub, Slack, Drive, Gmail and other apps      |
 | [API](docs/api.md)                                   | The Notion-compatible API, for your own scripts            |
 | [Security](docs/security.md) · [Privacy](PRIVACY.md) | How your data is protected                                 |
 | [All docs](docs/README.md)                           | Everything else                                            |

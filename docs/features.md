@@ -302,6 +302,11 @@ These need the [self-hosted server](self-hosting.md).
 - **Inbox:** mentions, comments and replies on pages you follow, reminders, pages shared with
   you and requests for access (with Share and Decline), live, with desktop notifications. Email digests: after a mention, or daily, with
   one-click unsubscribe.
+- **Mail in the Inbox:** Gmail and Outlook accounts, as many as you like, connected in Settings →
+  Integrations. Read them together or one at a time, each thread marked with its account; reply,
+  reply all, write new mail from any account, archive, mark read or unread, and search. HTML mail
+  is shown without scripts, and pictures from the web only when you ask
+  ([guide](integrations.md#mail-gmail-and-outlook-in-the-inbox)).
 - **Publish to web:** a public, read-only page (with its sub-pages if you like), with view
   counts. **Allow duplicate as template** adds Duplicate to it: a visitor signs in (or signs
   up, where the server allows it), picks one of their workspaces, and gets a copy of what the

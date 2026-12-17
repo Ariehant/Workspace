@@ -192,6 +192,81 @@ export interface PluginInfo {
   createdAt?: number;
   /** The OAuth client it signs in as (its admins', or one it registered itself). */
   oauthClient?: { clientId: string; supplied: boolean } | null;
+  /** A mail app (Gmail, Outlook): its accounts show in the Inbox. */
+  mail?: MailProvider;
+  /** A mail app: this person's accounts with it (they may connect several). */
+  accounts?: {
+    id: string;
+    email: string;
+    name: string;
+    status: 'connected' | 'needs_auth' | 'failing';
+    lastError: string | null;
+    connectedAt: number;
+  }[];
+}
+
+export type MailProvider = 'gmail' | 'outlook';
+
+export interface MailAddress {
+  name: string;
+  email: string;
+}
+
+/** One of one's mail accounts (connected in Settings → Integrations). */
+export interface MailAccountInfo {
+  id: string;
+  pluginId: string;
+  provider: MailProvider;
+  /** The mail app's name in this workspace (Gmail, Outlook). */
+  appName: string;
+  email: string;
+  name: string;
+  status: 'connected' | 'needs_auth' | 'failing';
+  lastError: string | null;
+  connectedAt: number;
+}
+
+export interface MailAccounts {
+  accounts: MailAccountInfo[];
+  /** The mail apps one may add accounts to (in Settings → Integrations). */
+  apps: { pluginId: string; provider: MailProvider; name: string; signInUrl: string }[];
+}
+
+export interface MailThreadSummary {
+  id: string;
+  /** The account it's in. */
+  account: string;
+  subject: string;
+  snippet: string;
+  from: MailAddress[];
+  date: string;
+  unread: boolean;
+  count: number;
+}
+
+export interface MailThreadPage {
+  threads: MailThreadSummary[];
+  next: string | null;
+  /** Accounts that couldn't be read (the others are still shown). */
+  problems: { account: string; email?: string; code: string; message: string }[];
+}
+
+export interface MailMessage {
+  id: string;
+  from: MailAddress;
+  to: MailAddress[];
+  cc: MailAddress[];
+  date: string;
+  subject: string;
+  html: string | null;
+  text: string | null;
+  unread: boolean;
+}
+
+export interface MailThread {
+  id: string;
+  subject: string;
+  messages: MailMessage[];
 }
 
 /** Something an app's search found (Quick find, "In your apps"). */
@@ -366,7 +441,13 @@ export function teamApi(team: TeamPlatform) {
     // Integrations: other apps' MCP servers (owners and admins turn them on; each person
     // connects their own account).
     plugins: () =>
-      r<{ plugins: PluginInfo[]; canManage: boolean; redirectUrl: string }>('GET', 'plugins'),
+      r<{
+        plugins: PluginInfo[];
+        canManage: boolean;
+        redirectUrl: string;
+        /** Where mail apps' sign-in comes back (registered with Google or Microsoft). */
+        mailRedirectUrl?: string;
+      }>('GET', 'plugins'),
     createPlugin: (body: {
       catalogKey?: string;
       name?: string;
@@ -413,6 +494,43 @@ export function teamApi(team: TeamPlatform) {
         'GET',
         `plugins/search?q=${encodeURIComponent(q)}${pluginId ? `&plugin=${encodeURIComponent(pluginId)}` : ''}`,
       ),
+    // Mail in the Inbox: one's Gmail and Outlook accounts (connected in Integrations).
+    mailAccounts: () => r<MailAccounts>('GET', 'mail/accounts'),
+    disconnectMailAccount: (id: string) => r<{ ok: true }>('DELETE', `mail/accounts/${id}`),
+    /** An account's inbox, or (`all`) every account's at once, newest first. */
+    mailThreads: (account: string, options: { cursor?: string | null; q?: string } = {}) => {
+      const params = new URLSearchParams({ account });
+      if (options.cursor) params.set('cursor', options.cursor);
+      if (options.q?.trim()) params.set('q', options.q.trim());
+      return r<MailThreadPage>('GET', `mail/threads?${params}`);
+    },
+    mailThread: (account: string, thread: string) =>
+      r<{ thread: MailThread }>(
+        'GET',
+        `mail/accounts/${account}/threads/${encodeURIComponent(thread)}`,
+      ),
+    mailReply: (account: string, thread: string, text: string, all = false) =>
+      r<{ ok: true }>(
+        'POST',
+        `mail/accounts/${account}/threads/${encodeURIComponent(thread)}/reply`,
+        { text, all },
+      ),
+    mailArchive: (account: string, thread: string) =>
+      r<{ ok: true }>(
+        'POST',
+        `mail/accounts/${account}/threads/${encodeURIComponent(thread)}/archive`,
+        {},
+      ),
+    mailMarkRead: (account: string, thread: string, read: boolean) =>
+      r<{ ok: true }>(
+        'POST',
+        `mail/accounts/${account}/threads/${encodeURIComponent(thread)}/read`,
+        { read },
+      ),
+    mailSend: (
+      account: string,
+      message: { to: string; cc?: string; subject: string; text: string },
+    ) => r<{ ok: true }>('POST', `mail/accounts/${account}/send`, message),
     // AI apps over MCP: where they connect, one's own connections, and the workspace's switch.
     mcpUrl: async () => (await r<{ mcpUrl?: string }>('GET', 'config')).mcpUrl ?? null,
     agentConnections: () => r<{ connections: AgentConnectionInfo[] }>('GET', 'agents/connections'),

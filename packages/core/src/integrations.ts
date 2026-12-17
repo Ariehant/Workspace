@@ -9,6 +9,9 @@
  *   themselves: an admin registers Workspace with it once (a client ID and secret).
  * - `token`: each person pastes a token of their own (sent in a header).
  *
+ * Gmail and Outlook are mail apps (`mail`): their accounts show in the Inbox, each person may
+ * connect several, and they're read and sent with the apps' own APIs rather than MCP.
+ *
  * Addresses are the vendors' published ones, prefilled and editable (vendors move them).
  * Apps are shown with their logo where Simple Icons has one, else a coloured letter.
  */
@@ -32,8 +35,16 @@ export interface CatalogApp {
   letter: string;
   /** Its logo, when there's one (else the letter). */
   icon?: IntegrationIcon;
-  /** Its MCP server; null when each workspace gives its own (another Workspace). */
+  /**
+   * Its MCP server; null when each workspace gives its own (another Workspace). A mail app's
+   * is its mail API instead.
+   */
   url: string | null;
+  /**
+   * A mail app (Gmail, Outlook): its accounts show in the Inbox, and a person may connect
+   * several. It has no MCP server: the server reads and sends mail with the app's own API.
+   */
+  mail?: 'gmail' | 'outlook';
   signIn: IntegrationSignIn;
   /** `token`: the header it goes in, the word before it, and where people get one. */
   token?: { header: string; prefix: string; help: string };
@@ -179,6 +190,34 @@ const APPS: readonly CatalogApp[] = [
         args: (m) => ({ fileId: m[1], snippetVerbosity: 'BRIEF' }),
       },
     ],
+  },
+  {
+    key: 'gmail',
+    name: 'Gmail',
+    description: 'Your mail in the Inbox: read, reply and send',
+    color: 'red',
+    letter: 'G',
+    url: 'https://gmail.googleapis.com',
+    signIn: 'oauth-client',
+    mail: 'gmail',
+    clientHelp:
+      'In Google Cloud, turn on the Gmail API, create an OAuth client (a web application) with the redirect address below, and paste its client ID and secret.',
+    docs: 'https://developers.google.com/workspace/gmail/api/guides',
+    hosts: [],
+  },
+  {
+    key: 'outlook',
+    name: 'Outlook',
+    description: 'Outlook.com and Microsoft 365 mail in the Inbox',
+    color: 'blue',
+    letter: 'O',
+    url: 'https://graph.microsoft.com',
+    signIn: 'oauth-client',
+    mail: 'outlook',
+    clientHelp:
+      'In Microsoft Entra (App registrations), register an app for any organization’s accounts and personal Microsoft accounts, add the redirect address below as a Web redirect, make a client secret, and paste the application (client) ID and the secret.',
+    docs: 'https://learn.microsoft.com/graph/outlook-mail-concept-overview',
+    hosts: [],
   },
   {
     key: 'linear',

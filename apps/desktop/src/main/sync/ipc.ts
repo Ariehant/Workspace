@@ -89,6 +89,16 @@ const TEAM_ROUTES: [RegExp, TeamRequest['method'][]][] = [
   [new RegExp(`^plugins/${UUID}/run$`), ['POST']],
   [/^plugins\/search\?q=[^&#]{1,180}$/, ['GET']],
   [/^plugins\/preview$/, ['POST']],
+  // Mail in the Inbox: one's Gmail and Outlook accounts (connected in Integrations).
+  [/^mail\/accounts$/, ['GET']],
+  [new RegExp(`^mail/accounts/${UUID}$`), ['DELETE']],
+  [
+    new RegExp(`^mail/threads\\?account=(all|${UUID})(&cursor=[^&#]{1,8192})?(&q=[^&#]{1,600})?$`),
+    ['GET'],
+  ],
+  [new RegExp(`^mail/accounts/${UUID}/threads/[\\w%.~-]{1,600}$`), ['GET']],
+  [new RegExp(`^mail/accounts/${UUID}/threads/[\\w%.~-]{1,600}/(reply|archive|read)$`), ['POST']],
+  [new RegExp(`^mail/accounts/${UUID}/send$`), ['POST']],
   // AI apps connected to Workspace (Phase 9): one's own, and the workspace's switch.
   [/^agents$/, ['GET', 'PUT']],
   [/^agents\/connections$/, ['GET']],
@@ -98,7 +108,8 @@ const MAX_TEAM_BODY = 128 * 1024;
 
 export function isTeamRequest(value: unknown): value is TeamRequest {
   const r = value as TeamRequest | null;
-  if (!r || typeof r !== 'object' || !isString(r.path, 200) || !isString(r.method, 10))
+  // Mail's next-page cursors and Outlook's thread ids are long; each route bounds its own.
+  if (!r || typeof r !== 'object' || !isString(r.path, 9000) || !isString(r.method, 10))
     return false;
   const route = TEAM_ROUTES.find(([pattern]) => pattern.test(r.path));
   if (!route || !route[1].includes(r.method)) return false;

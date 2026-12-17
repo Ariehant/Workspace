@@ -14,6 +14,7 @@ import type { Sharing } from './scopes/sharing';
 import type { Indexer } from './search/indexer';
 import type { WebhookEvents } from './webhooks/integration-events';
 import type { PluginClients } from './plugins/client';
+import type { MailService } from './mail/service';
 
 /** The live sync connections, as routes need them. */
 export interface Realtime {
@@ -52,6 +53,8 @@ export interface ServerContext {
   webhooks: WebhookEvents;
   /** Plugins: connecting to other apps' MCP servers, and calling their tools. */
   plugins: PluginClients;
+  /** The Inbox's mail accounts (Gmail, Outlook): signing in, and their mail. */
+  mail: MailService;
   /** Who may read and write which docs (scopes, roles, placements). */
   access: AccessService;
   /** Sharing pages and granting access (scope routes, access requests). */

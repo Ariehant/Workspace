@@ -97,6 +97,13 @@ automations ([integrations guide](integrations.md)).
   opens the default browser, which must be signed in to Workspace as someone allowed the app.
 - **Known limit:** an answer is another app's text. Added to a page, it's an ordinary edit (in
   page history), but an AI app reading the page later may follow instructions in it.
+- **Mail (Gmail and Outlook).** The same sign-in rules (PKCE, a browser-bound state used once, its
+  own callback), and the refresh token sealed like the rest. Each mail account belongs to one
+  person: only they list, read, answer or disconnect it, admins included; the server checks the
+  account is theirs, in that workspace, on every request. Mail isn't stored on the server. HTML
+  mail is shown in a sandboxed frame with no scripts and a content security policy; pictures
+  from the web load only when the reader asks, so they can't be used to see when mail is read.
+  Links in the provider's answers that point to another site are refused.
 
 ## The desktop: linked files, webhooks and the app lock
 
