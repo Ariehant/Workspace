@@ -16,7 +16,13 @@ import {
   rowsMap,
 } from '@workspace/database';
 import * as Y from 'yjs';
-import type { AccessModel, PgStore, Scope, ScopeRole } from '@workspace/storage-remote';
+import {
+  contributes,
+  type AccessModel,
+  type PgStore,
+  type Scope,
+  type ScopeRole,
+} from '@workspace/storage-remote';
 import type { AccessScope, DocPolicy } from '@workspace/sync';
 import { atLeast, rolesFor } from './roles';
 
@@ -399,16 +405,14 @@ export class AccessService {
   }
 
   /**
-   * The access model, after giving every member but guests their private pages (someone
-   * who just joined, or became a member).
+   * The access model, after giving everyone who may add pages their private pages (someone
+   * who just joined, or became an Editor). Guests, commenters and viewers have none.
    */
   private async loadModel(workspaceId: string): Promise<AccessModel> {
     const model = await this.store.scopes.model(workspaceId);
     const missing = model.members.filter(
       (m) =>
-        m.role !== 'guest' &&
-        m.role !== 'bot' &&
-        !model.scopes.some((s) => s.kind === 'private' && s.ownerId === m.userId),
+        contributes(m) && !model.scopes.some((s) => s.kind === 'private' && s.ownerId === m.userId),
     );
     if (missing.length === 0) return model;
     for (const m of missing) await this.store.scopes.privateScope(workspaceId, m.userId);

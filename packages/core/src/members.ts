@@ -17,17 +17,46 @@ export const MEMBERS_MAP = 'members';
 
 export type WorkspaceRole = 'owner' | 'admin' | 'member' | 'guest';
 
+/**
+ * The most a member may do anywhere in the workspace: Editor ("edit"), Commenter ("comment")
+ * or Viewer ("view"). Everyone but members has "edit" (guests are limited by what's shared).
+ */
+export type MemberAccess = 'edit' | 'comment' | 'view';
+
+/** What the people settings call someone: their role, with a member's access in it. */
+export type WorkspaceSeat = 'owner' | 'admin' | 'editor' | 'commenter' | 'viewer' | 'guest';
+
+export function seatOf(role: WorkspaceRole, access: MemberAccess = 'edit'): WorkspaceSeat {
+  if (role !== 'member') return role;
+  return access === 'view' ? 'viewer' : access === 'comment' ? 'commenter' : 'editor';
+}
+
+export function fromSeat(seat: WorkspaceSeat): { role: WorkspaceRole; access: MemberAccess } {
+  switch (seat) {
+    case 'editor':
+      return { role: 'member', access: 'edit' };
+    case 'commenter':
+      return { role: 'member', access: 'comment' };
+    case 'viewer':
+      return { role: 'member', access: 'view' };
+    default:
+      return { role: seat, access: 'edit' };
+  }
+}
+
 export interface WorkspaceMember {
   id: string;
   name: string;
   /** A small picture as a `data:` URL, or null. */
   avatar: string | null;
   role: WorkspaceRole;
+  access: MemberAccess;
   /** No longer in the workspace (kept for the names on what they made). */
   removed: boolean;
 }
 
-type MemberEntry = Omit<WorkspaceMember, 'id'>;
+/** As stored: `access` only when it's less than "edit" (older entries have none). */
+type MemberEntry = Omit<WorkspaceMember, 'id' | 'access'> & { access?: 'comment' | 'view' };
 
 export function getMembersMap(doc: Y.Doc): Y.Map<MemberEntry> {
   return doc.getMap<MemberEntry>(MEMBERS_MAP);
@@ -45,6 +74,7 @@ export function listMembers(doc: Y.Doc): WorkspaceMember[] {
       name: typeof entry.name === 'string' ? entry.name : '',
       avatar: typeof entry.avatar === 'string' ? entry.avatar : null,
       role: ROLES.has(entry.role) ? entry.role : 'guest',
+      access: entry.access === 'view' || entry.access === 'comment' ? entry.access : 'edit',
       removed: entry.removed === true,
     });
   }
@@ -72,6 +102,7 @@ export function writeMembers(
         existing.name !== entry.name ||
         (existing.avatar ?? null) !== entry.avatar ||
         existing.role !== entry.role ||
+        existing.access !== entry.access ||
         (existing.removed === true) !== entry.removed
       ) {
         map.set(id, entry);
@@ -80,7 +111,14 @@ export function writeMembers(
     };
     for (const m of current) {
       ids.add(m.id);
-      put(m.id, { name: m.name, avatar: m.avatar, role: m.role, removed: false });
+      const access = m.role === 'member' && m.access !== 'edit' ? m.access : undefined;
+      put(m.id, {
+        name: m.name,
+        avatar: m.avatar,
+        role: m.role,
+        ...(access ? { access } : {}),
+        removed: false,
+      });
     }
     for (const [id, entry] of map) {
       if (!ids.has(id) && entry && entry.removed !== true) {

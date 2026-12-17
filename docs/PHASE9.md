@@ -168,6 +168,24 @@ The directory shows each app's logo where Simple Icons (CC0) has one, as an SVG 
 `packages/core/src/integration-icons.ts`, with no new dependency. Slack isn't there, so it keeps
 its letter, as custom apps do.
 
+## Later: workspace roles (R1)
+
+- A member is an **Editor**, **Commenter** or **Viewer**: migration 26 adds `access` (`edit`,
+  `comment`, `view`; default `edit`, so existing members are editors) to `workspace_members`
+  and `workspace_invites`. `role` stays owner / admin / member / guest, so every check of
+  `'member'` still holds.
+- `rolesFor` caps every scope role at a member's access; `contributes()` (owner, admin, or
+  member with `edit`) gates private pages, new teamspaces, uploads and moves or duplicates into a
+  workspace.
+- The members doc carries `access` (only when it's below `edit`), so the apps know without
+  asking. The Members dialog speaks in seats (Owner, Admin, Editor, Commenter, Viewer, Guest):
+  invite as, change, and the invite list. The invite page says "as a viewer".
+- A second invite never lowers anyone (`membershipRank`).
+- Tests: `rolesFor` caps, the store (invites, ranking, `setRole`), the server (invited as a
+  viewer, listed, changed; a viewer's sync edit and comment refused and reset, no teamspace,
+  private pages or upload; a commenter's comment stored; back to editor), and the web E2E (a
+  viewer's open page turns read-only live, then commenter, then editor).
+
 ## Not done yet
 
 - Integration calls from a desktop with no server (through the local hub).

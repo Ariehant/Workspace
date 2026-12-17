@@ -47,6 +47,22 @@ export interface Workspace {
 /** A workspace role; "bot" is an integration's (Phase 6 M5): shared pages only. */
 export type MemberRole = 'owner' | 'admin' | 'member' | 'guest' | 'bot';
 
+/**
+ * The most a member may do anywhere in the workspace: an Editor ("edit"), Commenter
+ * ("comment") or Viewer ("view"). Only members have less than "edit".
+ */
+export type MemberAccess = 'edit' | 'comment' | 'view';
+
+/** Someone's place in a workspace: their role, and for a member, their access. */
+export interface Membership {
+  role: MemberRole;
+  access: MemberAccess;
+}
+
+/** Whether they may add things to the workspace (pages, teamspaces, files): not guests, bots, commenters or viewers. */
+export const contributes = (m: Membership | null): boolean =>
+  !!m && (m.role === 'owner' || m.role === 'admin' || (m.role === 'member' && m.access === 'edit'));
+
 export interface FileMeta {
   id: string;
   name: string;
@@ -207,19 +223,34 @@ export class PgStore {
   }
 
   /** The workspaces a user belongs to, with their role. */
-  async workspacesOf(userId: string): Promise<(Workspace & { role: MemberRole })[]> {
+  async workspacesOf(userId: string): Promise<(Workspace & Membership)[]> {
     const { rows } = await this.pool.query<{
       id: string;
       name: string;
       created_at: Date;
       role: MemberRole;
+      access: MemberAccess;
     }>(
-      `SELECT w.id, w.name, w.created_at, m.role FROM workspaces w
+      `SELECT w.id, w.name, w.created_at, m.role, m.access FROM workspaces w
        JOIN workspace_members m ON m.workspace_id = w.id
        WHERE m.user_id = $1 ORDER BY w.created_at`,
       [userId],
     );
-    return rows.map((r) => ({ id: r.id, name: r.name, createdAt: r.created_at, role: r.role }));
+    return rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      createdAt: r.created_at,
+      role: r.role,
+      access: r.access,
+    }));
+  }
+
+  async membership(workspaceId: string, userId: string): Promise<Membership | null> {
+    const { rows } = await this.pool.query<Membership>(
+      'SELECT role, access FROM workspace_members WHERE workspace_id = $1 AND user_id = $2',
+      [workspaceId, userId],
+    );
+    return rows[0] ? { role: rows[0].role, access: rows[0].access } : null;
   }
 
   async roleOf(workspaceId: string, userId: string): Promise<MemberRole | null> {

@@ -1,18 +1,17 @@
-import { formatDay } from '@workspace/core';
-import type { WorkspaceRole } from '@workspace/core';
+import { formatDay, fromSeat, seatOf } from '@workspace/core';
+import type { WorkspaceRole, WorkspaceSeat } from '@workspace/core';
 import { Avatar, Button, IconButton, cn } from '@workspace/ui';
 import { Check, Copy, Loader2, Mail, Trash2, UserMinus, Users, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
-  ROLE_HINTS,
-  ROLE_LABELS,
+  SEAT_HINTS,
+  SEAT_LABELS,
   avatarFromFile,
   parseEmails,
   type CreatedInvite,
   type EmailDigest,
   type EmailSettings,
   type GroupInfo,
-  type InviteRole,
   type MemberInfo,
   type PendingInvite,
   type Profile,
@@ -156,7 +155,10 @@ export function MembersDialog({
               me={me}
               myRole={role}
               empty={tab === 'guests' ? 'No guests.' : 'No members.'}
-              onRole={(id, next) => void act(() => team.setRole(id, next))}
+              onSeat={(id, seat) => {
+                const next = fromSeat(seat);
+                void act(() => team.setRole(id, next.role, next.access));
+              }}
               onRemove={(person) => {
                 const self = person.id === me;
                 const question = self
@@ -182,34 +184,36 @@ export function MembersDialog({
   );
 }
 
-function RoleSelect({
+/** The seats an owner or admin can give (a guest sees only pages shared with them). */
+const INVITE_SEATS = ['admin', 'editor', 'commenter', 'viewer', 'guest'] as const;
+type InviteSeat = (typeof INVITE_SEATS)[number];
+
+function SeatSelect({
   value,
   onChange,
   label,
   allowOwner,
   disabled,
 }: {
-  value: WorkspaceRole;
-  onChange(role: WorkspaceRole): void;
+  value: WorkspaceSeat;
+  onChange(seat: WorkspaceSeat): void;
   label: string;
   allowOwner: boolean;
   disabled?: boolean;
 }) {
-  const roles: WorkspaceRole[] = allowOwner
-    ? ['owner', 'admin', 'member', 'guest']
-    : ['admin', 'member', 'guest'];
+  const seats: WorkspaceSeat[] = allowOwner ? ['owner', ...INVITE_SEATS] : [...INVITE_SEATS];
   return (
     <select
       aria-label={label}
       className={select}
       value={value}
       disabled={disabled}
-      title={ROLE_HINTS[value]}
-      onChange={(e) => onChange(e.target.value as WorkspaceRole)}
+      title={SEAT_HINTS[value]}
+      onChange={(e) => onChange(e.target.value as WorkspaceSeat)}
     >
-      {roles.map((r) => (
-        <option key={r} value={r} title={ROLE_HINTS[r]}>
-          {ROLE_LABELS[r]}
+      {seats.map((seat) => (
+        <option key={seat} value={seat} title={SEAT_HINTS[seat]}>
+          {SEAT_LABELS[seat]}
         </option>
       ))}
     </select>
@@ -218,7 +222,7 @@ function RoleSelect({
 
 function InviteForm({ team, onInvited }: { team: TeamApi; onInvited(): void }) {
   const [text, setText] = useState('');
-  const [role, setRole] = useState<InviteRole>('member');
+  const [seat, setSeat] = useState<InviteSeat>('editor');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState<{ invites: CreatedInvite[]; skipped: string[] } | null>(null);
@@ -230,7 +234,8 @@ function InviteForm({ team, onInvited }: { team: TeamApi; onInvited(): void }) {
     setBusy(true);
     setError(null);
     try {
-      setSent(await team.invite(emails, role));
+      const { role, access } = fromSeat(seat);
+      setSent(await team.invite(emails, role as Exclude<WorkspaceRole, 'owner'>, null, access));
       setText('');
       onInvited();
     } catch (e) {
@@ -253,12 +258,13 @@ function InviteForm({ team, onInvited }: { team: TeamApi; onInvited(): void }) {
         <select
           aria-label="Invite as"
           className={cn(select, 'h-8')}
-          value={role}
-          onChange={(e) => setRole(e.target.value as InviteRole)}
+          value={seat}
+          title={SEAT_HINTS[seat]}
+          onChange={(e) => setSeat(e.target.value as InviteSeat)}
         >
-          {(['admin', 'member', 'guest'] as const).map((r) => (
-            <option key={r} value={r}>
-              {ROLE_LABELS[r]}
+          {INVITE_SEATS.map((s) => (
+            <option key={s} value={s} title={SEAT_HINTS[s]}>
+              {SEAT_LABELS[s]}
             </option>
           ))}
         </select>
@@ -338,14 +344,14 @@ function PeopleList({
   me,
   myRole,
   empty,
-  onRole,
+  onSeat,
   onRemove,
 }: {
   people: MemberInfo[];
   me: string | null;
   myRole: WorkspaceRole | null;
   empty: string;
-  onRole(id: string, role: WorkspaceRole): void;
+  onSeat(id: string, seat: WorkspaceSeat): void;
   onRemove(person: MemberInfo): void;
 }) {
   const manager = myRole === 'owner' || myRole === 'admin';
@@ -372,15 +378,19 @@ function PeopleList({
               <div className="truncate text-xs text-muted">{person.email}</div>
             </div>
             {editable ? (
-              <RoleSelect
+              <SeatSelect
                 label={`Role of ${person.name}`}
-                value={person.role}
+                value={seatOf(person.role, person.access)}
                 allowOwner={myRole === 'owner'}
-                onChange={(role) => onRole(person.id, role)}
+                onChange={(seat) => onSeat(person.id, seat)}
               />
             ) : (
-              <span className="text-sm text-muted" data-testid="member-role">
-                {ROLE_LABELS[person.role]}
+              <span
+                className="text-sm text-muted"
+                data-testid="member-role"
+                title={SEAT_HINTS[seatOf(person.role, person.access)]}
+              >
+                {SEAT_LABELS[seatOf(person.role, person.access)]}
               </span>
             )}
             {(self || editable) && (
@@ -413,7 +423,9 @@ function Invites({ invites, onRevoke }: { invites: PendingInvite[]; onRevoke(id:
         >
           <Mail size={16} className="shrink-0 text-muted" />
           <span className="min-w-0 flex-1 truncate">{invite.email}</span>
-          <span className="text-sm text-muted">{ROLE_LABELS[invite.role]}</span>
+          <span className="text-sm text-muted">
+            {SEAT_LABELS[seatOf(invite.role, invite.access)]}
+          </span>
           <span className="w-36 text-right text-xs text-faint">
             Expires {formatDay(new Date(invite.expiresAt))}
           </span>

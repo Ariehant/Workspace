@@ -263,7 +263,23 @@ These need the [self-hosted server](self-hosting.md).
 ## Collaboration
 
 - **Members:** invite people by email (a link to send, or an email when the server has SMTP) as
-  admins, members or guests; groups; names and pictures.
+  admins, editors, commenters, viewers or guests; groups; names and pictures. Owners and admins
+  change anyone's role at any time (open pages follow at once, no reload) and **Remove** ends
+  their access, on every device.
+
+  | Role      | Can                                                                            |
+  | --------- | ------------------------------------------------------------------------------ |
+  | Owner     | Everything, including other owners                                             |
+  | Admin     | Manage members, invites, groups and settings; edit what they can reach         |
+  | Editor    | Create and edit in the teamspaces they're in; private pages of their own       |
+  | Commenter | Read the teamspaces they're in and comment (and suggest), never edit or create |
+  | Viewer    | Read the teamspaces they're in, read-only                                      |
+  | Guest     | Only the pages shared with them, with the role each page gives                 |
+
+  A commenter or viewer never gets more than their role anywhere, even where a teamspace or a
+  page gives more; and never more than a teamspace gives (a view-only teamspace stays view-only
+  for an editor).
+
 - **Share by email:** in a page's Share dialog, type emails, people or groups (separated by
   commas, with suggestions as you type). People already in the workspace get the page at once
   (and are told); anyone else gets an email invite at once (or a link to copy, without SMTP)

@@ -54,6 +54,8 @@ export interface InviteInfo {
   workspace: string;
   email: string;
   role: 'admin' | 'member' | 'guest';
+  /** A member's most: Editor ("edit"), Commenter ("comment") or Viewer ("view"). */
+  access?: 'edit' | 'comment' | 'view';
   invitedBy: string | null;
   status: 'valid' | 'expired' | 'accepted' | 'revoked';
 }
