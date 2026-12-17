@@ -27,6 +27,7 @@ import {
   foundItems,
   previewCallFor,
   previewFrom,
+  searchArgs,
   searchToolFor,
   storedAuth,
   tokenHeaderValue,
@@ -450,7 +451,7 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
     },
   );
 
-  app.get<{ Params: Params; Querystring: { q: string } }>(
+  app.get<{ Params: Params; Querystring: { q: string; plugin?: string } }>(
     '/api/workspaces/:id/plugins/search',
     {
       preHandler: signedIn,
@@ -459,7 +460,11 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
         querystring: {
           type: 'object',
           required: ['q'],
-          properties: { q: { type: 'string', minLength: 1, maxLength: 200 } },
+          properties: {
+            q: { type: 'string', minLength: 1, maxLength: 200 },
+            // One app only (the insert dialog's search); else every app.
+            plugin: uuid,
+          },
         },
       },
     },
@@ -468,6 +473,7 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
       const userId = request.auth!.user.id;
       if (!(await roleIn(workspaceId, userId, reply, false))) return reply;
       const q = request.query.q.trim();
+      const only = request.query.plugin;
       if (!q) return { results: [], failed: [] };
       // The apps this person can search: theirs to use, connected, with a search tool.
       const mine = new Map(
@@ -475,6 +481,7 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
       );
       const searchable = [];
       for (const p of await store.plugins.list(workspaceId)) {
+        if (only && p.id !== only) continue;
         const connected =
           p.auth === 'none' ? p.status === 'connected' : mine.get(p.id)?.status === 'connected';
         const how = searchToolFor(catalogApp(p.catalogKey), p.tools, p.disabledTools);
@@ -485,7 +492,7 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
       const settled = await Promise.allSettled(
         searchable.map(({ p, how }) =>
           Promise.race([
-            ctx.plugins.call(workspaceId, p.id, userId, how.tool, { [how.queryArg]: q }),
+            ctx.plugins.call(workspaceId, p.id, userId, how.tool, searchArgs(how, q)),
             new Promise<never>((_, reject) =>
               setTimeout(
                 () => reject(new PluginError('It took too long', 'failing')),
@@ -498,7 +505,7 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
       const results = [];
       const failed = [];
       for (const [i, outcome] of settled.entries()) {
-        const { p } = searchable[i]!;
+        const { p, how } = searchable[i]!;
         if (outcome.status === 'rejected' || outcome.value.isError) {
           const reason =
             outcome.status === 'rejected'
@@ -509,7 +516,12 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
           failed.push({ pluginId: p.id, app: p.name, message: reason });
           continue;
         }
-        for (const item of foundItems(outcome.value.structured, outcome.value.text, 8)) {
+        for (const item of foundItems(
+          outcome.value.structured,
+          outcome.value.text,
+          8,
+          how.itemUrl,
+        )) {
           results.push({ pluginId: p.id, app: p.name, catalogKey: p.catalogKey, ...item });
         }
       }

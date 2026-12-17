@@ -437,14 +437,17 @@ test('integrations: apps turned on and connected, a button, `/`, Quick find and 
     .getByRole('option', { name: /From an integration/ })
     .click();
   const insert = lin.getByTestId('integration-insert');
-  await insert.getByLabel('App').selectOption({ label: 'Issue tracker' });
-  await insert.getByLabel('Tool').selectOption('search');
-  await insert.getByLabel('query', { exact: true }).fill('gripper');
-  await insert.getByRole('button', { name: 'Run' }).click();
-  await expect(insert.getByTestId('integration-answer')).toContainText('#38');
+  await insert.getByRole('button', { name: 'Issue tracker' }).click();
+  await insert.getByLabel('Search your apps').fill('gripper');
+  const hits = insert.getByTestId('integration-hit');
+  await expect(hits).toHaveCount(3, { timeout: 15_000 });
   await shot(lin, 'integration-insert');
-  await insert.getByRole('button', { name: 'Insert' }).click();
-  await expect(editor.getByRole('link', { name: /#40 Recalibrate/ })).toBeVisible();
+  await hits.filter({ hasText: '#40 Recalibrate' }).click();
+  // Its card, from what the search said (the title and its line).
+  await expect(editor.getByTestId('bookmark').first()).toContainText(
+    '#40 Recalibrate the gripper after the wrist swap',
+  );
+  await expect(editor.getByTestId('bookmark').first()).toContainText('Offsets drifted by 2 mm');
 
   // A link to this page, as a bookmark: its preview read by the app it belongs to.
   const pageId = await lin
@@ -460,11 +463,11 @@ test('integrations: apps turned on and connected, a button, `/`, Quick find and 
   await lin.keyboard.press('Enter');
   await lin.getByLabel('Bookmark link').fill(pageLink);
   await lin.getByLabel('Bookmark link').press('Enter');
-  await expect(lin.getByTestId('bookmark')).toContainText('Gripper slips on wet parts', {
+  await expect(lin.getByTestId('bookmark').last()).toContainText('Gripper slips on wet parts', {
     timeout: 15_000,
   });
   await lin.mouse.click(1380, 860);
-  await lin.getByTestId('bookmark').scrollIntoViewIfNeeded();
+  await lin.getByTestId('bookmark').last().scrollIntoViewIfNeeded();
   await shot(lin, 'integration-preview');
 
   // Quick find: the pages, then what the connected apps find.

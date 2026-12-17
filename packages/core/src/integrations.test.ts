@@ -3,9 +3,12 @@ import {
   INTEGRATION_CATALOG,
   answerMarkdown,
   catalogApp,
+  catalogAppForLink,
   foundItems,
+  linkOnHosts,
   previewCallFor,
   previewFrom,
+  searchArgs,
   searchToolFor,
   tokenHeaderValue,
 } from './integrations';
@@ -153,5 +156,104 @@ describe('integrations', () => {
     });
     expect(previewFrom(null, '{"count": 1}')).toBe(null);
     expect(previewFrom(null, '')).toBe(null);
+  });
+
+  it('knows whose link it is: every app has its hosts, subdomains with *.', () => {
+    expect(catalogAppForLink('https://github.com/ada/arm/issues/12')?.key).toBe('github');
+    expect(catalogAppForLink('https://docs.google.com/spreadsheets/d/1abcDEFghijk/edit')?.key).toBe(
+      'google-drive',
+    );
+    expect(catalogAppForLink('https://lab.slack.com/archives/C1/p2')?.key).toBe('slack');
+    expect(catalogAppForLink('https://lab.atlassian.net/browse/ARM-1')?.key).toBe('atlassian');
+    expect(catalogAppForLink('https://team.notion.site/Page-1')?.key).toBe('notion');
+    expect(catalogAppForLink('https://slack.com.evil.io/x')).toBe(null);
+    expect(catalogAppForLink('http://github.com/ada/arm')).toBe(null);
+    expect(catalogAppForLink('not a link')).toBe(null);
+    expect(linkOnHosts('https://a.sentry.io/issues/1', ['*.sentry.io'])).toBe(true);
+    expect(linkOnHosts('https://sentry.io/issues/1', ['*.sentry.io'])).toBe(false);
+    for (const app of INTEGRATION_CATALOG) {
+      if (app.key !== 'workspace') expect(app.hosts.length, app.key).toBeGreaterThan(0);
+    }
+  });
+
+  it('searches Drive in its query language, and links what it found by id', () => {
+    const drive = catalogApp('google-drive')!;
+    const how = searchToolFor(drive, [tool('search_files')])!;
+    expect(searchArgs(how, "Ada's BOM")).toEqual({ query: "fullText contains 'Ada\\'s BOM'" });
+    expect(searchArgs({ tool: 'search', queryArg: 'query' }, 'arm')).toEqual({ query: 'arm' });
+    const found = foundItems(
+      { files: [{ id: '1abcDEFghijkLMN', title: 'Gripper BOM', contentSnippet: 'Fingers: 2' }] },
+      '',
+      8,
+      how.itemUrl,
+    );
+    expect(found).toEqual([
+      {
+        title: 'Gripper BOM',
+        url: 'https://drive.google.com/open?id=1abcDEFghijkLMN',
+        snippet: 'Fingers: 2',
+      },
+    ]);
+  });
+
+  it('previews Google files, commits, repositories, Asana and Confluence; else fetch', () => {
+    const at = (key: string, link: string, tools: ReturnType<typeof tool>[]) =>
+      previewCallFor(catalogApp(key), 'https://x/mcp', link, tools);
+    expect(
+      at('google-drive', 'https://docs.google.com/document/d/1abcDEFghijk/edit', [
+        tool('get_file_metadata'),
+      ]),
+    ).toEqual({
+      tool: 'get_file_metadata',
+      args: { fileId: '1abcDEFghijk', snippetVerbosity: 'BRIEF' },
+    });
+    expect(
+      at('google-drive', 'https://drive.google.com/file/d/1abcDEFghijk/view', [
+        tool('get_file_metadata'),
+      ])?.args,
+    ).toEqual({ fileId: '1abcDEFghijk', snippetVerbosity: 'BRIEF' });
+    expect(
+      at('github', 'https://github.com/ada/arm/commit/0a1b2c3d', [tool('get_commit')]),
+    ).toEqual({
+      tool: 'get_commit',
+      args: { owner: 'ada', repo: 'arm', sha: '0a1b2c3d', include_diff: false },
+    });
+    expect(at('github', 'https://github.com/ada/arm', [tool('search_repositories')])).toEqual({
+      tool: 'search_repositories',
+      args: { query: 'repo:ada/arm', perPage: 1 },
+    });
+    expect(at('asana', 'https://app.asana.com/0/111/222', [tool('asana_get_task')])?.args).toEqual({
+      task_id: '222',
+    });
+    expect(
+      at('atlassian', 'https://lab.atlassian.net/wiki/spaces/ARM/pages/98765/Design', [
+        tool('getConfluencePage'),
+      ])?.args,
+    ).toEqual({ cloudId: 'lab.atlassian.net', pageId: '98765' });
+    // Any other link of the app's: its fetch, when it has one; never another app's link.
+    expect(at('slack', 'https://lab.slack.com/archives/C1/p2', [tool('fetch')])).toEqual({
+      tool: 'fetch',
+      args: { id: 'https://lab.slack.com/archives/C1/p2' },
+    });
+    expect(at('slack', 'https://github.com/ada/arm/issues/1', [tool('fetch')])).toBe(null);
+    expect(at('slack', 'https://lab.slack.com/archives/C1/p2', [tool('fetch', false)])).toBe(null);
+  });
+
+  it('previews a commit and a repository found by a search', () => {
+    expect(
+      previewFrom(
+        { sha: '0a1b2c3d4e', commit: { message: 'Tune the gripper\n\nSofter fingers' } },
+        '',
+      ),
+    ).toEqual({ title: '0a1b2c3: Tune the gripper', description: 'Softer fingers' });
+    expect(
+      previewFrom(
+        { total_count: 1, items: [{ full_name: 'ada/arm', description: 'A robot arm' }] },
+        '',
+      ),
+    ).toEqual({ title: 'ada/arm', description: 'A robot arm' });
+    expect(
+      previewFrom({ id: 'f', title: 'Gripper BOM', contentSnippet: 'Fingers: 2' }, ''),
+    ).toEqual({ title: 'Gripper BOM', description: 'Fingers: 2' });
   });
 });

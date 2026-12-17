@@ -15,6 +15,7 @@ import { INTEGRATION_CATALOG, catalogApp, formatDateTime, type CatalogApp } from
 import { Button } from '@workspace/ui';
 import { ExternalLink, Loader2, Plus, RefreshCw, Settings2, Trash2, Unplug } from 'lucide-react';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { connectedApps } from './connected-apps';
 import { AiAppsPanel } from './ai-apps-settings';
 import { IntegrationsPanel as ApiIntegrationsPanel } from './integrations-settings';
 import { IntegrationTile } from './integration-tile';
@@ -104,6 +105,7 @@ function YourApps({ team }: { team: TeamApi }) {
       team.plugins().then(
         (r) => {
           setPlugins(r.plugins);
+          connectedApps(team).set(r.plugins);
           setCanManage(r.canManage);
           setRedirectUrl(r.redirectUrl);
           setError(null);

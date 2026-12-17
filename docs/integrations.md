@@ -76,14 +76,21 @@ you aren't already: the sign-in is tied to that browser.
 
 ### Link previews
 
-Paste a link to an issue, a pull request or a page from an app you've connected, and the preview
-card is read through that app, so it shows the real title and description, even for private ones:
+Paste a link from an app you've connected and it becomes a card straight away, read through that
+app, so it shows the real title and a line of it, private ones too. On a line of its own it's a
+card; inside a sentence, a mention. No menu to pick from; **Undo** keeps the plain link. Each time
+the page opens, the card is read again, so a renamed Doc or a closed issue shows as it is now.
 
-- **GitHub** issues and pull requests;
-- **Linear** issues;
-- **Notion** pages;
-- **Jira** issues;
-- **Sentry** issues;
+Every app in the directory knows its links:
+
+- **GitHub:** issues, pull requests, commits and repositories;
+- **Google Drive:** Docs, Sheets, Slides, Forms and Drive files;
+- **Linear:** issues;
+- **Notion:** pages;
+- **Jira & Confluence:** Jira issues and Confluence pages;
+- **Asana:** tasks;
+- **Sentry:** issues;
+- **Slack**, and any other link of a connected app, through the app's `fetch` tool when it has one;
 - **another Workspace's** pages.
 
 <img src="images/integration-preview.png" alt="A page with a link to another Workspace's page, shown as a preview card with that page's title and text" width="720">
@@ -93,11 +100,14 @@ app doesn't answer within 5 seconds, you get the ordinary web preview.
 
 ### `/` insert
 
-Type `/` and choose **From an integration**. Pick an app and one of its tools that only read
-(search issues, read a page…), fill in what it asks for, and **Run**. You see the answer first;
-**Insert** adds it to the page as Markdown: a list of links when the answer is a list of items.
+Type `/` and choose **From an integration**, then search: all your apps at once, or one of
+them. Pick what you want and it comes in as a card, with its title and a line of it. Or paste a
+link in the dialog. There are no forms to fill in or tool names to know.
 
-<img src="images/integration-insert.png" alt="Insert from an integration: Issue tracker, Search issues, query gripper, and the answer, three issues as links, with Insert" width="720">
+<img src="images/integration-insert.png" alt="Insert from your apps: Issue tracker chosen among All apps and Another Workspace, gripper searched, and three issues found, each with its line" width="720">
+
+**Advanced: run one of an app's tools** is still there for those who want it: pick one of its
+tools that only read, fill in its arguments, **Run**, and insert the answer as Markdown.
 
 ### Quick find
 
