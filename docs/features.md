@@ -243,6 +243,11 @@ Database" on an empty page).
 
 These need the [self-hosted server](self-hosting.md).
 
+- **A server in one click:** Settings → Sync → **Set up a server on this computer** gets Docker
+  ready, downloads the prebuilt server, starts it, then makes your admin account and uploads the
+  workspace. On a machine with a domain, `infra/install.sh --domain` does the same in one
+  command, with HTTPS.
+
 - **Sync between devices:** sign in with a password or single sign-on, upload this workspace or
   use one from the server, and keep working offline. Changes stay on the computer until you sync
   (**Sync now** or Ctrl+S), through its local hub, and edits made on both sides merge. Who's

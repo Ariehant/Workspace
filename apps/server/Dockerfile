@@ -1,7 +1,9 @@
 # syntax=docker/dockerfile:1
 # Build from the repository root: docker build -f apps/server/Dockerfile .
 
-FROM node:22-bookworm-slim AS build
+# The build makes JavaScript bundles only (no native modules), so it runs on the builder's own
+# platform; only the small final stage is made per platform (linux/amd64, linux/arm64).
+FROM --platform=$BUILDPLATFORM node:22-bookworm-slim AS build
 WORKDIR /src
 RUN corepack enable
 # Install only the server and the workspace packages it uses.

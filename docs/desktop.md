@@ -385,8 +385,15 @@ it does to `workspace-hub/hub.log`.
 ## Sync
 
 Open **Sync** in the sidebar (or File → Sync…) and enter your server's address. Sign in with a
-password or single sign-on, then upload this workspace or use one from the server. Setting up a
-server is covered in the [self-hosting guide](self-hosting.md).
+password or single sign-on, then upload this workspace or use one from the server.
+
+**No server yet?** Choose **Set up a server on this computer** under the address. Workspace gets
+Docker ready (on Linux it installs or starts it after asking for your password; on Windows,
+install [Docker Desktop](https://www.docker.com/products/docker-desktop/) first), downloads the
+server, starts it at `http://localhost:3000` and waits until it answers. Then you create its
+admin account and upload this workspace. It starts again with your computer; once it's set up,
+the same button reads **Use the server on this computer**. A server on a domain, for your other
+devices, is one command: see the [self-hosting guide](self-hosting.md#start-it).
 
 **Your sign-in is protected:**
 

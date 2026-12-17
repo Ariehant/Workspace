@@ -1,9 +1,9 @@
 # Self-hosting the server
 
-The server adds sync between devices, teams and sharing, the web app, publishing, automations
-that run around the clock, and the Notion-compatible API. It runs with Docker Compose on Ubuntu
-24.04: Caddy (automatic HTTPS), the server, and Postgres 16, with attachments on a volume or in
-S3.
+The server adds sync between devices, teams and sharing, the web app, publishing, integrations,
+automations that run around the clock, and the Notion-compatible API. It runs in Docker: the
+server (a prebuilt image, `ghcr.io/ariehant/workspace-server`), Postgres 16, and on a domain
+Caddy for automatic HTTPS, with attachments on a volume or in S3.
 
 **Contents:** [Start it](#start-it) · [Settings](#settings) · [Accounts and invites](#accounts-and-invites) ·
 [Single sign-on](#single-sign-on) · [Email](#email) · [Attachments in S3](#attachments-in-s3) ·
@@ -13,24 +13,66 @@ S3.
 
 ## Start it
 
-You need Docker with the Compose plugin, and a domain whose DNS points at the machine (or
-`localhost` to try it out).
+Pick one. Each makes its own random passwords and keys, and the first account you create
+becomes the server's admin.
+
+### On this computer, from the desktop app
+
+Open **Sync** in the sidebar and choose **Set up a server on this computer**. Workspace checks
+for Docker, downloads the server, starts it, and waits until it answers; then you create your
+admin account and upload this workspace.
+
+![Setting up a server on this computer](images/local-server-setup.png)
+
+- **Linux:** if Docker is missing or stopped, Workspace installs or starts it after asking for
+  your password.
+- **Windows:** install [Docker Desktop](https://www.docker.com/products/docker-desktop/) and
+  open it once first; the dialog says so if it isn't there.
+
+The server is at `http://localhost:3000` (the next free port if that one is taken), for this
+computer only: the desktop apps, and the web app in your browser here. It starts again with the
+computer. Its settings are in the app's data folder, under `server/` (`.env`), with
+`backup.sh` and `restore.sh` beside them. To reach it from your other devices, give it a domain
+(below).
+
+### On a server with a domain, with one command
+
+On a Linux machine (Ubuntu, Debian and others) whose domain's DNS points at it, with ports 80
+and 443 open:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Ariehant/Workspace/main/infra/install.sh \
+  | sudo bash -s -- --domain notes.example.com
+```
+
+[`install.sh`](../infra/install.sh) installs Docker if it's missing, writes `/opt/workspace/.env`
+with new secrets, downloads the server and starts it with Caddy, which gets a certificate from
+Let's Encrypt. Then open `https://notes.example.com` and create your account. `--local` instead
+of `--domain` sets up the same thing as the desktop app does, at `http://localhost:3000`
+(`--port` to change it); `--help` lists the rest.
+
+### By hand
+
+With Docker and the Compose plugin:
 
 ```sh
 git clone https://github.com/Ariehant/Workspace.git
 cd Workspace/infra
 cp .env.example .env     # set DOMAIN and POSTGRES_PASSWORD
-docker compose up -d --build   # builds the server image from the repository
+docker compose up -d     # downloads the server image
 ```
 
+To build the server image from the repository instead, add the build file:
+`docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build`.
+
 Caddy gets a certificate from Let's Encrypt for `DOMAIN` (or uses its own local CA for
-`localhost`), and redirects plain HTTP to HTTPS. Check that it's up:
+`localhost`), and redirects plain HTTP to HTTPS.
+
+### Check that it's up
 
 ```sh
 curl https://<DOMAIN>/api/ready      # {"ok":true,"checks":{"database":"ok","files":"ok"}}
 ```
-
-The first account created becomes the server admin.
 
 ## Settings
 
@@ -41,6 +83,7 @@ comments):
 | --------------------------------------------- | -------------------------------------------------------------------------------------------------- |
 | `DOMAIN`                                      | The address people reach the server at                                                             |
 | `POSTGRES_PASSWORD`                           | The database password (use a long random value)                                                    |
+| `SERVER_IMAGE`                                | The server image (default `ghcr.io/ariehant/workspace-server:latest`; a version such as `:1.0.0`)  |
 | `SIGNUP`                                      | Who can create accounts: `open`, `invite` (default) or `disabled`                                  |
 | `FORMATS_REGION`                              | Dates and numbers on published pages and forms, e.g. `GB` (default `US`)                           |
 | `OIDC_*`                                      | Single sign-on providers (see [below](#single-sign-on))                                            |
@@ -230,13 +273,15 @@ reason is in the server's log.
 
 ## Upgrades
 
-Pull the new code, rebuild the image and restart. The server applies database migrations when it
-starts:
+Download the new image and restart. The server applies database migrations when it starts:
 
 ```sh
-git pull
-cd infra && docker compose up -d --build
+cd /opt/workspace          # or infra/, or the desktop's server/ folder
+docker compose pull && docker compose up -d
 ```
+
+Running `install.sh` again does the same and keeps your settings. Built from the repository:
+`git pull`, then the build command from [By hand](#by-hand).
 
 Back up first: migrations only go forward.
 
@@ -258,9 +303,9 @@ notifications. So the server sees a burst of updates per sync rather than a stea
 
 ## Running under systemd
 
-[`workspace.service`](../infra/workspace.service) starts the stack at boot, from
-`/opt/workspace`. Build the image once from the repository (`docker compose up -d --build`, as
-above), then:
+The containers start again at boot on their own (Docker's restart policy). To have systemd
+start and stop the stack instead, [`workspace.service`](../infra/workspace.service) runs it from
+`/opt/workspace`:
 
 ```sh
 sudo cp -r infra /opt/workspace

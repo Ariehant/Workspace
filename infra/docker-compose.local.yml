@@ -1,0 +1,51 @@
+# A Workspace server for this computer only, at http://localhost:3000 (PORT): the server and
+# Postgres, without Caddy or a domain. The desktop's "Set up a server on this computer" and
+# `install.sh --local` use it; they write .env (POSTGRES_PASSWORD, SECRETS_KEY, PORT,
+# SERVER_IMAGE). It starts again with the computer (Docker's restart policy).
+name: workspace-local
+
+services:
+  server:
+    image: ${SERVER_IMAGE:-ghcr.io/ariehant/workspace-server:latest}
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      PUBLIC_URL: http://localhost:${PORT:-3000}
+      DATABASE_URL: postgres://workspace:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/workspace
+      FILES_DRIVER: fs
+      FILES_DIR: /data/files
+      SIGNUP: ${SIGNUP:-invite}
+      MAX_FILE_MB: ${MAX_FILE_MB:-512}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      # Published on 127.0.0.1 only: nothing in front of it to trust.
+      TRUST_PROXY: 'false'
+      # The container's own port (PORT in .env is the one on this computer).
+      PORT: '3000'
+    ports:
+      - '127.0.0.1:${PORT:-3000}:3000'
+    volumes:
+      - server-files:/data/files
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: workspace
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: workspace
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U workspace -d workspace']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  postgres-data:
+  server-files:
