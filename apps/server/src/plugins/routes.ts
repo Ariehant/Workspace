@@ -32,7 +32,7 @@ import {
   storedAuth,
   tokenHeaderValue,
 } from '@workspace/core';
-import type { MemberRole, Plugin, PluginConnection } from '@workspace/storage-remote';
+import type { MailAccount, MemberRole, Plugin, PluginConnection } from '@workspace/storage-remote';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { authenticate, fail, requireUser } from '../auth/context';
@@ -41,6 +41,7 @@ import { CALLBACK_PATH, PluginError, headerNameProblem, type PluginOauthClient }
 import { RateLimiter } from '../api/plugin';
 import { pluginUrlProblem } from './net';
 import { mayUse } from './run';
+import { MAIL_START_PATH, mailProvider } from '../mail/service';
 
 const uuid = { type: 'string', format: 'uuid' } as const;
 const name = { type: 'string', minLength: 1, maxLength: 100 } as const;
@@ -87,10 +88,54 @@ function view(
     connection: PluginConnection | null;
     client?: PluginOauthClient | null;
     publicUrl: string;
+    /** This person's accounts with it, for a mail app (Gmail, Outlook). */
+    mailAccounts?: MailAccount[];
   },
 ) {
   const { manager, usable, connection: c } = opts;
   const open = plugin.auth === 'none';
+  const mail = mailProvider(plugin);
+  if (mail) {
+    // A mail app: several accounts per person, signed in through the mail sign-in.
+    const accounts = opts.mailAccounts ?? [];
+    const worst = accounts.find((a) => a.status !== 'connected');
+    return {
+      id: plugin.id,
+      catalogKey: plugin.catalogKey,
+      name: plugin.name,
+      auth: plugin.auth,
+      headerName: null,
+      usableBy: plugin.usableBy,
+      canUse: usable,
+      status: accounts.length === 0 ? 'new' : (worst?.status ?? 'connected'),
+      connected: accounts.length > 0,
+      lastError: worst?.lastError ?? null,
+      connectedAt: accounts[0]?.createdAt ?? null,
+      tools: [],
+      disabledTools: [],
+      lastUsedAt: null,
+      mail,
+      accounts: accounts.map((a) => ({
+        id: a.id,
+        email: a.email,
+        name: a.name,
+        status: a.status,
+        lastError: a.lastError,
+        connectedAt: a.createdAt,
+      })),
+      ...(usable &&
+        opts.publicUrl && {
+          signInUrl: `${opts.publicUrl}${MAIL_START_PATH}?workspace=${plugin.workspaceId}&plugin=${plugin.id}`,
+        }),
+      ...(manager && {
+        url: plugin.url,
+        createdAt: plugin.createdAt,
+        oauthClient: opts.client
+          ? { clientId: opts.client.client.client_id, supplied: opts.client.supplied }
+          : null,
+      }),
+    };
+  }
   return {
     id: plugin.id,
     catalogKey: plugin.catalogKey,
@@ -158,6 +203,7 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
     const mine = new Map(
       (await store.plugins.connectionsFor(workspaceId, userId)).map((c) => [c.pluginId, c]),
     );
+    const mailAccounts = await store.mailAccounts.list(workspaceId, userId);
     const out = [];
     for (const p of plugins) {
       out.push(
@@ -167,6 +213,7 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
           connection: mine.get(p.id) ?? null,
           client: manager ? await ctx.plugins.oauthClient(workspaceId, p.id) : null,
           publicUrl: config.publicUrl,
+          mailAccounts: mailAccounts.filter((a) => a.pluginId === p.id),
         }),
       );
     }
@@ -190,6 +237,8 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
         plugins: await shown(request.params.id, userId, manages(role)),
         canManage: manages(role),
         redirectUrl: ctx.plugins.redirectUrl,
+        // Mail apps (Gmail, Outlook) sign in through their own redirect address.
+        mailRedirectUrl: ctx.mail.redirectUrl,
       };
     },
   );
@@ -638,6 +687,12 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
       if (!(await mayUse(ctx, plugin, userId))) {
         return fail(reply, 403, 'forbidden', `Only owners and admins use ${plugin.name}.`);
       }
+      if (mailProvider(plugin)) {
+        // Mail accounts sign in in a browser (the link sets that browser's sign-in cookie).
+        return {
+          authorizationUrl: `${config.publicUrl}${MAIL_START_PATH}?workspace=${workspaceId}&plugin=${pluginId}`,
+        };
+      }
       try {
         if (plugin.auth === 'header') {
           const token = request.body?.token;
@@ -679,6 +734,8 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
         return fail(reply, 404, 'not_found', 'No such integration.');
       }
       await store.plugins.deleteConnection(pluginId, userId);
+      // A mail app: all of this person's accounts with it.
+      await store.mailAccounts.deleteFor(pluginId, userId);
       return { ok: true };
     },
   );
@@ -715,6 +772,9 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
           'Sign-in not started',
           'You may not use this integration in that workspace.',
         );
+      }
+      if (mailProvider(found)) {
+        return reply.redirect(`${MAIL_START_PATH}?workspace=${workspace}&plugin=${plugin}`, 302);
       }
       try {
         const started = await ctx.plugins.startSignIn(workspace!, plugin!, auth.user.id);

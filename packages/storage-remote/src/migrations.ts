@@ -751,6 +751,33 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE plugins DROP COLUMN secret, DROP COLUMN pending_state,
     DROP COLUMN pending_user_id, DROP COLUMN pending_expires_at;
   `,
+  // 25: mail accounts (Gmail, Outlook) for the Inbox: a person may connect several to one mail
+  // integration, each kept by its address with its sealed tokens. A sign-in in progress keeps
+  // its state's hash and PKCE verifier for 10 minutes.
+  `
+  CREATE TABLE mail_accounts (
+    id uuid PRIMARY KEY,
+    plugin_id uuid NOT NULL REFERENCES plugins ON DELETE CASCADE,
+    user_id uuid NOT NULL REFERENCES users ON DELETE CASCADE,
+    email text NOT NULL,
+    name text NOT NULL DEFAULT '',
+    secret text NOT NULL,
+    status text NOT NULL DEFAULT 'connected'
+      CHECK (status IN ('connected', 'needs_auth', 'failing')),
+    last_error text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    last_used_at timestamptz,
+    UNIQUE (plugin_id, user_id, email)
+  );
+  CREATE INDEX mail_accounts_user ON mail_accounts (user_id);
+  CREATE TABLE mail_signins (
+    state bytea PRIMARY KEY,
+    plugin_id uuid NOT NULL REFERENCES plugins ON DELETE CASCADE,
+    user_id uuid NOT NULL REFERENCES users ON DELETE CASCADE,
+    verifier text NOT NULL,
+    expires_at timestamptz NOT NULL
+  );
+  `,
 ];
 
 /** Bring the schema up to date. Safe with several servers starting at once (a lock). */

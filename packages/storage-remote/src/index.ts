@@ -15,3 +15,4 @@ export * from './file-uploads';
 export * from './webhooks';
 export * from './agents';
 export * from './plugins';
+export * from './mail';

@@ -44,6 +44,8 @@ import { apiRoutes, type ApiOptions } from './api/plugin';
 import { integrationRoutes } from './integrations/routes';
 import { PluginClients } from './plugins/client';
 import { pluginRoutes } from './plugins/routes';
+import { MailService } from './mail/service';
+import { mailRoutes } from './mail/routes';
 import { settingsRoutes } from './settings-routes';
 import { webApp } from './web';
 import { workspaceRoutes } from './workspaces';
@@ -194,8 +196,10 @@ export function buildServer({
     automations: null as unknown as Automations,
     webhooks: null as unknown as WebhookEvents,
     plugins: null as unknown as PluginClients,
+    mail: null as unknown as MailService,
   };
   ctx.plugins = new PluginClients(ctx);
+  ctx.mail = new MailService(ctx);
   ctx.sharing = new Sharing(ctx);
   ctx.automations = new Automations(ctx, {
     ...automationOptions,
@@ -302,6 +306,7 @@ export function buildServer({
     buttonRoutes(scope, ctx);
     integrationRoutes(scope, ctx);
     pluginRoutes(scope, ctx);
+    mailRoutes(scope, ctx);
     emailRoutes(scope, ctx);
     exportRoutes(scope, ctx);
     moveRoutes(scope, ctx);

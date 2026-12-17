@@ -171,8 +171,11 @@ describe('integrations', () => {
     expect(catalogAppForLink('not a link')).toBe(null);
     expect(linkOnHosts('https://a.sentry.io/issues/1', ['*.sentry.io'])).toBe(true);
     expect(linkOnHosts('https://sentry.io/issues/1', ['*.sentry.io'])).toBe(false);
+    // Mail apps bring mail into the Inbox; they don't preview links.
     for (const app of INTEGRATION_CATALOG) {
-      if (app.key !== 'workspace') expect(app.hosts.length, app.key).toBeGreaterThan(0);
+      if (app.key !== 'workspace' && !app.mail) {
+        expect(app.hosts.length, app.key).toBeGreaterThan(0);
+      }
     }
   });
 

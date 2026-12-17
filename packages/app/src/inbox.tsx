@@ -1,7 +1,8 @@
 /**
  * The inbox (Phase 5 M6): the server's notifications for this person (mentions, comments
  * and replies on pages they follow, reminders, pages shared with them), an unread count
- * in the sidebar, and which kinds show as system notifications.
+ * in the sidebar, and which kinds show as system notifications. With a server, its Mail tab
+ * shows one's Gmail and Outlook accounts' latest mail (connected in Integrations).
  */
 import {
   formatShortDay,
@@ -24,9 +25,19 @@ import {
   PopoverTrigger,
   cn,
 } from '@workspace/ui';
-import { Archive, ArchiveRestore, Bell, Check, CheckCheck, Inbox, Settings2 } from 'lucide-react';
+import {
+  Archive,
+  ArchiveRestore,
+  Bell,
+  Check,
+  CheckCheck,
+  Inbox,
+  Mail,
+  Settings2,
+} from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useApp } from './context';
+import { MailPeek, type MailFocus } from './mail-view';
 import { useDisplayContext } from './database/hooks';
 import type { NotificationsPlatform, TeamPlatform } from './platform';
 import {
@@ -34,6 +45,7 @@ import {
   SCOPE_ROLE_LABELS,
   type AccessRequestInfo,
   type RequestedRole,
+  type TeamApi,
 } from './team';
 
 export type InboxFilter = 'all' | 'mentions' | 'unread' | 'archived';
@@ -382,13 +394,17 @@ export function InboxButton({
   inbox,
   className,
   onOpen,
+  mail,
 }: {
   inbox: InboxState;
   className: string;
   onOpen(n: NotificationData): void;
+  /** Mail (with a server): one's accounts' latest threads, and the Mail screen. */
+  mail?: { team: TeamApi; onOpen(focus: MailFocus): void };
 }) {
   const { platform } = useApp();
   const [open, setOpen] = useState(false);
+  const [section, setSection] = useState<'notifications' | 'mail'>('notifications');
   const [filter, setFilter] = useState<InboxFilter>('all');
   const [items, setItems] = useState<NotificationData[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -454,44 +470,88 @@ export function InboxButton({
           data-testid="inbox"
         >
           <div className="flex items-center gap-1 border-b border-line px-3 py-2">
-            <span className="flex-1 text-sm font-semibold">Inbox</span>
-            <IconButton size="sm" label="Mark all as read" onClick={() => setRead(null, true)}>
-              <CheckCheck size={14} />
-            </IconButton>
-            {platform.notifications && <SystemSettings platform={platform.notifications} />}
+            {mail ? (
+              <div className="flex flex-1 gap-1" role="tablist" aria-label="Inbox">
+                {(
+                  [
+                    ['notifications', 'Notifications', <Bell key="b" size={13} />],
+                    ['mail', 'Mail', <Mail key="m" size={13} />],
+                  ] as const
+                ).map(([id, label, icon]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    role="tab"
+                    aria-selected={section === id}
+                    onClick={() => setSection(id)}
+                    className={cn(
+                      'flex h-7 items-center gap-1.5 rounded px-2 text-sm font-medium hover:bg-hover',
+                      section === id ? 'bg-active text-fg' : 'text-muted',
+                    )}
+                    data-testid={`inbox-${id}`}
+                  >
+                    {icon}
+                    {label}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <span className="flex-1 text-sm font-semibold">Inbox</span>
+            )}
+            {section === 'notifications' && (
+              <>
+                <IconButton size="sm" label="Mark all as read" onClick={() => setRead(null, true)}>
+                  <CheckCheck size={14} />
+                </IconButton>
+                {platform.notifications && <SystemSettings platform={platform.notifications} />}
+              </>
+            )}
           </div>
-          <div className="flex gap-1 px-3 pt-2" role="tablist" aria-label="Show">
-            {FILTERS.map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                role="tab"
-                aria-selected={filter === f.id}
-                onClick={() => setFilter(f.id)}
-                className={cn(
-                  'h-6 rounded px-2 text-xs hover:bg-hover',
-                  filter === f.id ? 'bg-active text-fg' : 'text-muted',
-                )}
-              >
-                {f.label}
-              </button>
-            ))}
-          </div>
-          <InboxList error={error} empty={items?.length === 0}>
-            {items?.map((n) => (
-              <Item
-                key={n.id}
-                n={n}
-                onOpen={() => {
-                  if (n.readAt === null) setRead([n.id], true);
-                  setOpen(false);
-                  onOpen(n);
-                }}
-                onRead={(read) => setRead([n.id], read)}
-                onArchive={(archived) => setArchived(n.id, archived)}
-              />
-            ))}
-          </InboxList>
+          {section === 'mail' && mail && (
+            <MailPeek
+              team={mail.team}
+              onOpenMail={(focus) => {
+                setOpen(false);
+                mail.onOpen(focus);
+              }}
+            />
+          )}
+          {section === 'notifications' && (
+            <>
+              <div className="flex gap-1 px-3 pt-2" role="tablist" aria-label="Show">
+                {FILTERS.map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={filter === f.id}
+                    onClick={() => setFilter(f.id)}
+                    className={cn(
+                      'h-6 rounded px-2 text-xs hover:bg-hover',
+                      filter === f.id ? 'bg-active text-fg' : 'text-muted',
+                    )}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+              <InboxList error={error} empty={items?.length === 0}>
+                {items?.map((n) => (
+                  <Item
+                    key={n.id}
+                    n={n}
+                    onOpen={() => {
+                      if (n.readAt === null) setRead([n.id], true);
+                      setOpen(false);
+                      onOpen(n);
+                    }}
+                    onRead={(read) => setRead([n.id], read)}
+                    onArchive={(archived) => setArchived(n.id, archived)}
+                  />
+                ))}
+              </InboxList>
+            </>
+          )}
         </PopoverContent>
       </Popover>
     </>

@@ -60,6 +60,7 @@ import {
 import { Home } from './home';
 import { PeopleView } from './people-view';
 import { MeetingsView } from './meetings-view';
+import { MailView, type MailFocus } from './mail-view';
 import { newMeetingNote } from './meetings';
 import { NoAccess } from './no-access';
 import { PageDirectory } from './pages';
@@ -373,7 +374,12 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
   const [sidebarWidth, setSidebarWidth] = useState(initial.sidebarWidth);
   const [finding, setFinding] = useState(false);
   // Home and People are shown over the tab's page (they aren't pages in the history).
-  const [screen, setScreen] = useState<'home' | 'people' | 'meetings' | null>(null);
+  const [screen, setScreen] = useState<'home' | 'people' | 'meetings' | 'mail' | null>(null);
+  // The Mail screen's inbox and thread (from the Inbox popover); a new one each time it's opened.
+  const [mailFocus, setMailFocus] = useState<{ focus: MailFocus; n: number }>({
+    focus: { account: 'all' },
+    n: 0,
+  });
   const [templates, setTemplates] = useState(false);
   const [importing, setImporting] = useState(false);
   // The export dialog: for a page, or (null) the whole workspace.
@@ -1013,6 +1019,8 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
       <Home chrome={screenChrome} recent={recent} onOpen={showPage} />
     ) : screen === 'people' ? (
       <PeopleView chrome={screenChrome} onOpen={(id) => showPage(id, null)} />
+    ) : screen === 'mail' && team ? (
+      <MailView key={mailFocus.n} team={team} chrome={screenChrome} focus={mailFocus.focus} />
     ) : screen === 'meetings' ? (
       <MeetingsView
         chrome={screenChrome}
@@ -1156,7 +1164,24 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
               inbox={
                 inbox
                   ? (className) => (
-                      <InboxButton inbox={inbox} className={className} onOpen={openNotification} />
+                      <InboxButton
+                        inbox={inbox}
+                        className={className}
+                        onOpen={openNotification}
+                        mail={
+                          team
+                            ? {
+                                team,
+                                onOpen: (focus) => {
+                                  setPeek(null);
+                                  setMissing(null);
+                                  setMailFocus((m) => ({ focus, n: m.n + 1 }));
+                                  setScreen('mail');
+                                },
+                              }
+                            : undefined
+                        }
+                      />
                     )
                   : undefined
               }

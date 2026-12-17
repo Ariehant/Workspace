@@ -145,6 +145,23 @@ keep the change small.
   Integrations, a button's _Call an integration_ step and its answer, `/` insert, Quick find and
   a link preview.
 
+## Later: mail in the Inbox (M1)
+
+- Gmail and Outlook are directory apps with `mail` set. They sign in with an admin's OAuth client
+  but call the providers' REST APIs (Gmail API, Microsoft Graph), not MCP, from
+  `@workspace/mail`.
+- `mail_accounts` (migration 25): several accounts per person per app, the refresh token sealed.
+  Its own sign-in (`/api/mail/oauth/start` and `/callback`), the account's address read from the
+  provider. Integrations is where accounts are added and removed; the Inbox only reads them.
+- `/api/workspaces/:id/mail/…`: accounts, threads (one account, or all merged by date with a
+  cursor per account; an account that fails is reported, not fatal), a thread, reply, archive,
+  read and send. On the desktop, the same routes through the sync allowlist.
+- The Inbox has Notifications and Mail tabs; Mail opens a screen with every inbox, each account
+  and a reader. Tests: a fake Google and Microsoft (`@workspace/mail/testing`) for unit, server
+  and browser tests.
+- Not yet: attachments, drafts, labels and folders other than the inbox, and new-mail
+  notifications.
+
 ## Later: logos
 
 The directory shows each app's logo where Simple Icons (CC0) has one, as an SVG path in

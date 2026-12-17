@@ -183,7 +183,9 @@ HTTP).
 Integrations (other apps' MCP servers: see the [integrations guide](integrations.md)) follow the
 same network rules as webhooks. The server must reach the apps you turn on (`mcp.linear.app`,
 `mcp.notion.com`, `mcp.slack.com`, `api.githubcopilot.com`…). For an MCP server on your own
-network, set `PLUGIN_ALLOW_PRIVATE=true`, and `PLUGIN_ALLOW_HTTP=true` for plain HTTP.
+network, set `PLUGIN_ALLOW_PRIVATE=true`, and `PLUGIN_ALLOW_HTTP=true` for plain HTTP. Mail
+(Gmail and Outlook in the Inbox) needs `oauth2.googleapis.com`, `gmail.googleapis.com`,
+`login.microsoftonline.com` and `graph.microsoft.com`.
 
 Set `SECRETS_KEY` to seal the tokens and OAuth clients integrations sign in with:
 

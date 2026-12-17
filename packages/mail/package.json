@@ -1,0 +1,16 @@
+{
+  "name": "@workspace/mail",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Gmail (Gmail API) and Outlook (Microsoft Graph) behind one small mail interface, for the Inbox",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./testing": "./src/testing.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "license": "AGPL-3.0-or-later"
+}

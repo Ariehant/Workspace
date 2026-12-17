@@ -1,5 +1,6 @@
 /** Server settings, read from the environment (see infra/.env.example). */
 import { isIP } from 'node:net';
+import { MAIL_PROVIDERS, type MailEndpoints, type MailProviderId } from '@workspace/mail';
 
 /** The project's own source code. */
 export const UPSTREAM_SOURCE = 'https://github.com/ariehant/workspace';
@@ -45,6 +46,13 @@ export interface Config {
    * (AES-256-GCM); without it they're kept as given, as webhook secrets are.
    */
   plugins: { allowPrivate: boolean; allowHttp: boolean; secretsKey: string | null };
+  /**
+   * Where Gmail and Outlook sign in and serve mail (the Inbox's mail accounts). The vendors'
+   * addresses; tests point them at a fake (`MAIL_GOOGLE_AUTH_URL`, `MAIL_GOOGLE_TOKEN_URL`,
+   * `MAIL_GMAIL_API_URL`, `MAIL_MICROSOFT_AUTH_URL`, `MAIL_MICROSOFT_TOKEN_URL`,
+   * `MAIL_GRAPH_API_URL`).
+   */
+  mail: Record<MailProviderId, MailEndpoints>;
   /**
    * The region whose formats published pages and forms use for dates and numbers (people
    * see their own in the apps), e.g. `GB`; null for the United States.
@@ -229,6 +237,19 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       allowPrivate: env.PLUGIN_ALLOW_PRIVATE === 'true',
       allowHttp: env.PLUGIN_ALLOW_HTTP === 'true',
       secretsKey,
+    },
+    mail: {
+      gmail: {
+        authorize: env.MAIL_GOOGLE_AUTH_URL?.trim() || MAIL_PROVIDERS.gmail.endpoints.authorize,
+        token: env.MAIL_GOOGLE_TOKEN_URL?.trim() || MAIL_PROVIDERS.gmail.endpoints.token,
+        api: env.MAIL_GMAIL_API_URL?.trim() || MAIL_PROVIDERS.gmail.endpoints.api,
+      },
+      outlook: {
+        authorize:
+          env.MAIL_MICROSOFT_AUTH_URL?.trim() || MAIL_PROVIDERS.outlook.endpoints.authorize,
+        token: env.MAIL_MICROSOFT_TOKEN_URL?.trim() || MAIL_PROVIDERS.outlook.endpoints.token,
+        api: env.MAIL_GRAPH_API_URL?.trim() || MAIL_PROVIDERS.outlook.endpoints.api,
+      },
     },
   };
   if (problems.length) throw new ConfigError(`Invalid configuration:\n- ${problems.join('\n- ')}`);

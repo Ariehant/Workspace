@@ -7,13 +7,24 @@
  *   admins turn apps on from the directory (or any MCP server by its address), and choose who
  *   may use each and which of its tools. Connected apps' tools work in buttons and
  *   automations, as the person who connected.
+ * - **Mail apps** (Gmail, Outlook) are connected here too, as many accounts as one likes; their
+ *   mail shows in the Inbox, which sends people here to add or remove an account.
  * - **Use Workspace in AI apps**: the address to give ChatGPT, Claude…, and the connected
  *   apps (`AiAppsPanel`).
  * - **For developers**: API integrations, tokens and webhooks for one's own scripts.
  */
 import { INTEGRATION_CATALOG, catalogApp, formatDateTime, type CatalogApp } from '@workspace/core';
 import { Button } from '@workspace/ui';
-import { ExternalLink, Loader2, Plus, RefreshCw, Settings2, Trash2, Unplug } from 'lucide-react';
+import {
+  ExternalLink,
+  Loader2,
+  Mail,
+  Plus,
+  RefreshCw,
+  Settings2,
+  Trash2,
+  Unplug,
+} from 'lucide-react';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { connectedApps } from './connected-apps';
 import { AiAppsPanel } from './ai-apps-settings';
@@ -95,9 +106,11 @@ function YourApps({ team }: { team: TeamApi }) {
   const [plugins, setPlugins] = useState<PluginInfo[] | null>(null);
   const [canManage, setCanManage] = useState(false);
   const [redirectUrl, setRedirectUrl] = useState('');
+  const [mailRedirectUrl, setMailRedirectUrl] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [waiting, setWaiting] = useState<string | null>(null);
+  // A sign-in under way: the app, and (mail) how many accounts it had.
+  const [waiting, setWaiting] = useState<{ id: string; accounts: number } | null>(null);
   const [adding, setAdding] = useState<CatalogApp | 'custom' | null>(null);
 
   const load = useCallback(
@@ -108,6 +121,7 @@ function YourApps({ team }: { team: TeamApi }) {
           connectedApps(team).set(r.plugins);
           setCanManage(r.canManage);
           setRedirectUrl(r.redirectUrl);
+          setMailRedirectUrl(r.mailRedirectUrl ?? r.redirectUrl);
           setError(null);
         },
         (e: unknown) => setError(errorText(e)),
@@ -140,7 +154,7 @@ function YourApps({ team }: { team: TeamApi }) {
 
   const signIn = (p: PluginInfo) => {
     if (!p.signInUrl) return;
-    setWaiting(p.id);
+    setWaiting({ id: p.id, accounts: p.accounts?.length ?? 0 });
     openSignIn(p.signInUrl);
   };
 
@@ -175,10 +189,16 @@ function YourApps({ team }: { team: TeamApi }) {
             key={p.id}
             plugin={p}
             canManage={canManage}
-            redirectUrl={redirectUrl}
+            redirectUrl={p.mail ? mailRedirectUrl : redirectUrl}
             busy={busy === p.id}
-            waiting={waiting === p.id && !p.connected}
+            waiting={
+              waiting?.id === p.id &&
+              (p.mail ? (p.accounts?.length ?? 0) <= waiting.accounts : !p.connected)
+            }
             onSignIn={() => signIn(p)}
+            onDisconnectAccount={(accountId) =>
+              void act(p.id, () => team.disconnectMailAccount(accountId))
+            }
             onToken={(token) => act(p.id, () => team.connectPlugin(p.id, token))}
             onRefresh={() => void act(p.id, () => team.connectPlugin(p.id))}
             onDisconnect={() => void act(p.id, () => team.disconnectPlugin(p.id))}
@@ -242,7 +262,7 @@ function YourApps({ team }: { team: TeamApi }) {
           {adding && (
             <TurnOn
               app={adding === 'custom' ? null : adding}
-              redirectUrl={redirectUrl}
+              redirectUrl={adding !== 'custom' && adding.mail ? mailRedirectUrl : redirectUrl}
               busy={busy === 'add'}
               onCancel={() => setAdding(null)}
               onTurnOn={(body) => void turnOn(body)}
@@ -252,8 +272,8 @@ function YourApps({ team }: { team: TeamApi }) {
       )}
       {!canManage && plugins && (
         <p className="text-xs text-faint">
-          Want another app? Owners and admins turn more on here (GitHub, Slack, Google Drive,
-          Linear, Notion, Jira, Asana, Sentry, or any app with an MCP server).
+          Want another app? Owners and admins turn more on here (GitHub, Slack, Google Drive, Gmail,
+          Outlook, Linear, Notion, Jira, Asana, Sentry, or any app with an MCP server).
         </p>
       )}
       {error && (
@@ -274,6 +294,7 @@ function AppItem({
   busy,
   waiting,
   onSignIn,
+  onDisconnectAccount,
   onToken,
   onRefresh,
   onDisconnect,
@@ -286,6 +307,8 @@ function AppItem({
   busy: boolean;
   waiting: boolean;
   onSignIn(): void;
+  /** A mail app: disconnect one of one's accounts. */
+  onDisconnectAccount(accountId: string): void;
   onToken(token: string): Promise<boolean>;
   onRefresh(): void;
   onDisconnect(): void;
@@ -299,9 +322,24 @@ function AppItem({
   const tools = p.tools.filter((t) => !p.disabledTools.includes(t.name)).length;
   const signsIn = p.auth !== 'none';
 
+  const accounts = p.accounts ?? [];
+
   let action: ReactNode = null;
   if (!p.canUse) {
     action = <span className="text-xs text-faint">Owners and admins only</span>;
+  } else if (p.mail) {
+    // Mail: as many accounts as one likes, each disconnected on its own (below).
+    action = (
+      <Button
+        variant={p.connected ? undefined : 'primary'}
+        onClick={onSignIn}
+        disabled={busy || !p.signInUrl}
+        aria-label={p.connected ? `Add another ${p.name} account` : `Connect ${p.name}`}
+      >
+        {p.connected ? <Plus size={14} /> : <ExternalLink size={14} />}
+        {p.connected ? 'Add account' : 'Connect'}
+      </Button>
+    );
   } else if (!signsIn) {
     action = (
       <Button onClick={onRefresh} disabled={busy} aria-label={`Refresh ${p.name}`}>
@@ -348,7 +386,15 @@ function AppItem({
                 {' · '}
               </>
             )}
-            {tools} tool{tools === 1 ? '' : 's'}
+            {p.mail ? (
+              <>
+                {accounts.length} account{accounts.length === 1 ? '' : 's'}
+              </>
+            ) : (
+              <>
+                {tools} tool{tools === 1 ? '' : 's'}
+              </>
+            )}
             {app && ` · ${app.description}`}
             {p.lastUsedAt && ` · used ${formatDateTime(p.lastUsedAt)}`}
           </div>
@@ -364,12 +410,49 @@ function AppItem({
           </Button>
         )}
       </div>
+      {p.mail && p.canUse && accounts.length > 0 && (
+        <ul className="mt-2 flex flex-col gap-1" aria-label={`Your ${p.name} accounts`}>
+          {accounts.map((a) => (
+            <li
+              key={a.id}
+              className="flex items-center gap-2 rounded bg-hover/40 px-2 py-1 text-sm"
+              data-testid="mail-account"
+            >
+              <Mail size={14} className="shrink-0 text-muted" />
+              <span className="min-w-0 flex-1 truncate">
+                {a.email}
+                {a.status !== 'connected' && (
+                  <span className={`ml-2 text-xs ${STATUS[a.status].className}`}>
+                    {STATUS[a.status].text}
+                  </span>
+                )}
+              </span>
+              {a.status === 'needs_auth' && (
+                <Button
+                  onClick={onSignIn}
+                  disabled={busy}
+                  aria-label={`Sign in to ${a.email} again`}
+                >
+                  Sign in again
+                </Button>
+              )}
+              <Button
+                onClick={() => onDisconnectAccount(a.id)}
+                disabled={busy}
+                aria-label={`Disconnect ${a.email}`}
+              >
+                <Unplug size={14} /> Disconnect
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
       {waiting && (
         <p className="mt-1 text-xs text-muted">
           Finish signing in in the tab that opened; this updates when you come back.
         </p>
       )}
-      {p.lastError && !p.connected && p.canUse && (
+      {p.lastError && !p.connected && !p.mail && p.canUse && (
         <p className="mt-1 text-xs text-danger">{p.lastError}</p>
       )}
       {token !== null && !p.connected && (
@@ -456,26 +539,29 @@ function AppSettings({
           <option value="admins">Owners and admins</option>
         </select>
       </label>
-      <form
-        className="flex items-center gap-2 text-sm"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (url.trim() && url.trim() !== p.url) void onChange({ url: url.trim() });
-        }}
-      >
-        <span className="shrink-0 text-muted">MCP address</span>
-        <input
-          aria-label={`MCP address of ${p.name}`}
-          value={url}
-          onChange={(e) => setUrl(e.target.value)}
-          className={`${field} flex-1`}
-        />
-        {url.trim() !== (p.url ?? '') && (
-          <Button type="submit" disabled={busy || !url.trim()}>
-            Save
-          </Button>
-        )}
-      </form>
+      {/* A mail app's address is its mail API: nothing to change. */}
+      {!p.mail && (
+        <form
+          className="flex items-center gap-2 text-sm"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (url.trim() && url.trim() !== p.url) void onChange({ url: url.trim() });
+          }}
+        >
+          <span className="shrink-0 text-muted">MCP address</span>
+          <input
+            aria-label={`MCP address of ${p.name}`}
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+            className={`${field} flex-1`}
+          />
+          {url.trim() !== (p.url ?? '') && (
+            <Button type="submit" disabled={busy || !url.trim()}>
+              Save
+            </Button>
+          )}
+        </form>
+      )}
       {p.auth === 'oauth' && (
         <form
           className="flex flex-col gap-1.5 rounded-md bg-hover/40 p-2"
