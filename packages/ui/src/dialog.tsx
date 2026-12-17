@@ -58,7 +58,11 @@ export function DialogContent({
       <RadixDialog.Content
         aria-describedby={undefined}
         className={cn(
-          'fixed top-[15vh] left-1/2 z-50 w-[min(560px,calc(100vw-32px))] -translate-x-1/2',
+          // The default place and width, unless the dialog gives its own: `cn` doesn't merge,
+          // so both would be set and the stylesheet's order would pick one.
+          'fixed left-1/2 z-50 -translate-x-1/2',
+          !/(^|\s)top-/.test(className ?? '') && 'top-[15vh]',
+          !/(^|\s)w-/.test(className ?? '') && 'w-[min(560px,calc(100vw-32px))]',
           'rounded-xl bg-menu text-sm text-fg shadow-menu outline-none',
           className,
         )}

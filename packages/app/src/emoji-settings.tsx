@@ -55,7 +55,7 @@ export function EmojiPanel() {
   };
 
   return (
-    <div className="flex flex-col gap-4 text-sm" data-testid="emoji-settings">
+    <div className="flex flex-col gap-4 p-4 pt-3 text-sm" data-testid="emoji-settings">
       <p className="text-muted">
         Everyone in the workspace can use these: type <kbd>:name:</kbd> in a page, or pick one as a
         page icon.
