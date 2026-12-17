@@ -5,7 +5,16 @@ import { fileURLToPath } from 'node:url';
 import type { ElectronApplication, Page } from '@playwright/test';
 import { zipSync } from 'fflate';
 import { cell, table } from './db';
-import { editor, expect, launchApp, quit, settle, sidebarTitles, test } from './helpers';
+import {
+  editor,
+  expect,
+  importFrom,
+  launchApp,
+  quit,
+  settle,
+  sidebarTitles,
+  test,
+} from './helpers';
 
 const R = '1a2b3c4d5e6f40718293a4b5c6d7e8f9';
 const S = '2a2b3c4d5e6f40718293a4b5c6d7e8f9';
@@ -71,6 +80,57 @@ test.beforeEach(() => {
 });
 test.afterEach(() => rmSync(out, { recursive: true, force: true }));
 
+test('one Import: every source, Notion connected or by export, and the picker filtered to it', async ({
+  launch,
+}) => {
+  const { app, window } = await launch();
+  // The file dialog: note the filters it's asked with, and pick nothing.
+  await app.evaluate(({ dialog }) => {
+    const seen = globalThis as unknown as { filters: unknown[] };
+    seen.filters = [];
+    dialog.showOpenDialog = (async (...args: unknown[]) => {
+      const options = args.at(-1) as { filters?: unknown };
+      seen.filters.push(options.filters);
+      return { canceled: true, filePaths: [] };
+    }) as never;
+  });
+  const filters = () =>
+    app.evaluate(() => (globalThis as unknown as { filters: { name: string }[][] }).filters);
+
+  // One Import in the sidebar.
+  await expect(window.getByRole('button', { name: /^Import/ })).toHaveCount(1);
+  await window.getByTestId('sidebar-import').click();
+  const dialog = window.getByTestId('import-dialog');
+  await expect(
+    dialog.getByRole('button', {
+      name: /^(Notion|Word|Evernote|Trello|Asana|Jira|monday|Confluence|Other)/,
+    }),
+  ).toHaveCount(9);
+  await expect(dialog).not.toContainText('Obsidian');
+
+  // Notion: connected first, its export second.
+  await dialog.getByTestId('import-source-notion').click();
+  await expect(dialog.getByTestId('notion-mode-connect')).toHaveAttribute('aria-selected', 'true');
+  await expect(dialog.getByLabel('Notion integration secret')).toBeVisible();
+  await dialog.getByTestId('notion-mode-export').click();
+  await expect(dialog.getByTestId('import-how-to')).toContainText('Export all workspace content');
+  await dialog.getByTestId('import-choose').click();
+  await expect.poll(async () => (await filters()).at(-1)?.[0]?.name).toBe('Notion export (.zip)');
+  // Nothing picked: the dialog stays.
+  await expect(dialog).toBeVisible();
+
+  // Another app: how to export there, then its files.
+  await dialog.getByRole('button', { name: 'All sources' }).click();
+  await dialog.getByTestId('import-source-evernote').click();
+  await expect(dialog.getByTestId('import-how-to')).toContainText('ENEX');
+  await dialog.getByTestId('import-choose').click();
+  await expect
+    .poll(async () => (await filters()).at(-1)?.[0]?.name)
+    .toBe('Evernote notebooks (.enex)');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toBeHidden();
+});
+
 test('import a Notion export: pages, callout, image, links, databases and relations', async ({
   launch,
 }) => {
@@ -79,7 +139,7 @@ test('import a Notion export: pages, callout, image, links, databases and relati
   const zip = join(out, 'Notion export.zip');
   notionExport(zip);
   await stubOpen(first.app, zip);
-  await window.getByRole('button', { name: 'Import', exact: true }).click();
+  await importFrom(window, 'notion');
 
   const report = window.getByTestId('import-report');
   await expect(report.getByTestId('import-counts')).toHaveText(
@@ -141,7 +201,7 @@ test('a zip bomb is refused, saying why, and nothing of it is imported', async (
   });
   writeFileSync(zip, zipSync({ 'Export-abc-Part-1.zip': inner }));
   await stubOpen(app, zip);
-  await window.getByRole('button', { name: 'Import', exact: true }).click();
+  await importFrom(window, 'notion');
 
   const status = window.getByTestId('import-status');
   await expect(status).toHaveAttribute('data-state', 'failed', { timeout: 20_000 });
@@ -160,7 +220,7 @@ test('an import that runs too long is stopped, saying so, and nothing is importe
     const zip = join(out, 'Notion export.zip');
     notionExport(zip);
     await stubOpen(app, zip);
-    await window.getByRole('button', { name: 'Import', exact: true }).click();
+    await importFrom(window, 'notion');
     const status = window.getByTestId('import-status');
     await expect(status).toHaveAttribute('data-state', 'failed', { timeout: 20_000 });
     await expect(status).toContainText('This import took too long and was stopped.');
@@ -196,7 +256,7 @@ test('export a page to Markdown and import it back', async ({ launch }) => {
     .click();
   await expect(window.getByTestId('export-status')).toHaveAttribute('data-state', 'done');
 
-  await window.getByRole('button', { name: 'Import', exact: true }).click();
+  await importFrom(window);
   await window.getByTestId('import-report').getByRole('button', { name: 'Done' }).click();
   await expect(window.getByLabel('Page title')).toHaveValue('calibration');
   const imported = window
@@ -233,7 +293,7 @@ function zipFolder(dir: string, path: string) {
 
 async function importFile(app: ElectronApplication, window: Page, path: string, counts: string) {
   await stubOpen(app, path);
-  await window.getByRole('button', { name: 'Import', exact: true }).click();
+  await importFrom(window);
   const report = window.getByTestId('import-report');
   await expect(report.getByTestId('import-counts')).toHaveText(counts, { timeout: 20_000 });
   return report;
@@ -317,8 +377,11 @@ test('import a Trello board, an Evernote notebook and a Confluence space', async
   await find(window, 'Robotics');
   const gripper = window.getByTestId('table-row').filter({ hasText: 'Gripper ideas & tests' });
   await expect(gripper).toContainText('hardware');
-  await gripper.getByTestId('row-title').hover();
-  await gripper.getByRole('button', { name: 'Open', exact: true }).click();
+  // The page settles as it opens (the table moves down a little): hover again until it has.
+  await expect(async () => {
+    await gripper.getByTestId('row-title').hover();
+    await gripper.getByRole('button', { name: 'Open', exact: true }).click({ timeout: 2_000 });
+  }).toPass();
   await expect(peek.getByLabel('Page title')).toHaveValue('Gripper ideas & tests');
   await expect(peek.getByTestId('page-editor')).toContainText('Silicone fingers, two chambers');
   const image = peek.getByTestId('page-editor').locator('img').first();

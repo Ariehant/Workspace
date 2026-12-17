@@ -231,6 +231,25 @@ export async function waitForIndexed(page: Page, text: string) {
 }
 
 /**
+ * Sidebar → Import → where from → Choose files… (the file dialog, stubbed by the test). A
+ * Notion export goes through Notion's "From an export" tab.
+ */
+export async function importFrom(window: Page, source = 'files') {
+  await window.getByTestId('sidebar-import').click();
+  const dialog = window.getByTestId('import-dialog');
+  await dialog.getByTestId(`import-source-${source}`).click();
+  if (source === 'notion') await dialog.getByTestId('notion-mode-export').click();
+  await dialog.getByTestId('import-choose').click();
+}
+
+/** Sidebar → Import → Notion: the connected import's form. */
+export async function openNotionConnect(window: Page) {
+  await window.getByTestId('sidebar-import').click();
+  await window.getByTestId('import-dialog').getByTestId('import-source-notion').click();
+  return window.getByTestId('notion-import');
+}
+
+/**
  * Let two animation frames pass. TipTap's `chain().focus()` (toolbar buttons, paste)
  * rewrites the selection a frame later, which would undo a key pressed in between;
  * people don't type that fast, tests do.

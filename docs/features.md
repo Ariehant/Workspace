@@ -206,7 +206,10 @@ Database" on an empty page).
 
 ## Import and export
 
-- **Import from Notion, connected** (sidebar → Import from Notion): the whole workspace an
+- **One Import** (sidebar → Import): pick where your work is from (Notion, Word and Google
+  Docs, Evernote, Trello, Asana, Jira, monday.com, Confluence, or any Markdown, HTML, CSV and
+  text files); it says how to export there, and the file picker shows those files first.
+- **Import from Notion, connected** (Import → Notion → Connect to Notion): the whole workspace an
   integration can see, through Notion's API: the page tree with icons, covers, columns and
   files; databases with their property types, colours, status groups, formulas, relations and
   rollups; rows with their values and content; each database's views (filters, sorts,
@@ -215,7 +218,7 @@ Database" on an empty page).
   templates (Projects & Tasks, habit trackers, finance, meeting notes…) come across whole and
   work once filled in. Buttons, which Notion doesn't describe, are marked to be made again;
   map and form views become tables. See the [desktop guide](desktop.md#from-notion-connected).
-- **Import** (sidebar → Import): a Notion export zip (Markdown & CSV, or HTML), and Markdown,
+- **Import a Notion export** (Import → Notion → From an export): the zip (Markdown & CSV, or HTML), and Markdown,
   HTML, CSV and text files. Pages, databases with inferred types and relations, links and
   attachments come across.
 - **Import from Evernote, Trello, Asana, Jira, monday.com and Confluence:** an Evernote notebook (`.enex`)

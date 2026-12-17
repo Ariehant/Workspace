@@ -150,9 +150,10 @@ export interface Platform {
   printReady(): void;
   /**
    * Import files (asks which); pages go under a new top-level page, in page tree `tree`
-   * (a section of a server workspace; default: the workspace doc).
+   * (a section of a server workspace; default: the workspace doc). `source` is the app they
+   * come from (`ImportSourceKey`), for the file picker's filter.
    */
-  startImport(tree?: string): Promise<boolean>;
+  startImport(tree?: string, source?: string): Promise<boolean>;
   cancelImport(): void;
   onImportStatus(listener: (status: ImportStatus) => void): () => void;
   /** Move a Notion workspace across through Notion's API (the desktop). */

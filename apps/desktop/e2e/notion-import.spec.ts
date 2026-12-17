@@ -4,7 +4,7 @@ import type { ElectronApplication } from '@playwright/test';
 import { fakeNotionAnswer } from '@workspace/importers/notion-api/fixture';
 import { fakeTemplatesAnswer } from '@workspace/importers/notion-api/fixture-templates';
 import { cell, header, table, titles } from './db';
-import { editor, expect, launchApp, test } from './helpers';
+import { editor, expect, launchApp, openNotionConnect, test } from './helpers';
 
 /**
  * Import from Notion, connected, against a small fake of Notion's API (the fixture: the
@@ -48,8 +48,7 @@ test('a Notion workspace comes across: the Dashboard, its databases, views, temp
   const { app, window } = await launchApp(dataDir, { WORKSPACE_NOTION_API_BASE: base });
   apps.push(app);
 
-  await window.getByTestId('import-notion').click();
-  const dialog = window.getByTestId('notion-import');
+  const dialog = await openNotionConnect(window);
   const secret = dialog.getByLabel('Notion integration secret');
   // Something that isn't a token is turned away before Notion is asked.
   await secret.fill('hello');
@@ -158,8 +157,7 @@ test('Notion’s gallery templates, blank, come across and work', async ({ dataD
   answerOf = fakeTemplatesAnswer;
   const { app, window } = await launchApp(dataDir, { WORKSPACE_NOTION_API_BASE: base });
   apps.push(app);
-  await window.getByTestId('import-notion').click();
-  const dialog = window.getByTestId('notion-import');
+  const dialog = await openNotionConnect(window);
   await dialog.getByLabel('Notion integration secret').fill(TOKEN);
   await dialog.getByTestId('notion-import-go').click();
   await expect(dialog.getByTestId('notion-import-found')).toContainText('In “Templates”');
@@ -209,8 +207,7 @@ test('when Notion can’t be reached, the dialog says so and nothing is imported
     WORKSPACE_NOTION_API_BASE: 'http://127.0.0.1:9',
   });
   apps.push(app);
-  await window.getByTestId('import-notion').click();
-  const dialog = window.getByTestId('notion-import');
+  const dialog = await openNotionConnect(window);
   await dialog.getByLabel('Notion integration secret').fill(TOKEN);
   await dialog.getByTestId('notion-import-go').click();
   await expect(dialog.getByTestId('notion-import-error')).toContainText("Couldn't reach Notion", {

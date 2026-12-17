@@ -134,9 +134,15 @@ encrypted with the system keyring. With no secure keyring, the sign-in isn't sav
 
 ## Import from other apps
 
+**Import** in the sidebar (or on the welcome screen) asks where your work is
+from: Notion, Word and Google Docs, Evernote, Trello, Asana, Jira, monday.com, Confluence, or
+files from anywhere (Markdown, HTML, CSV, text). Each says how to export there, and the file
+picker then shows those files first. Notion offers two ways: **Connect to Notion**, through its API,
+which brings everything, or **From an export**, its `.zip`.
+
 ### From Notion, connected
 
-**Import from Notion** in the sidebar moves a Notion workspace across through Notion's own API,
+**Import** → **Notion** → **Connect to Notion** moves a Notion workspace across through Notion's own API,
 so what an export leaves behind comes too: a database keeps its property types, select and
 status colours, status groups (To-do, In progress, Complete), formulas, relations both ways and
 rollups and its views, and a dashboard keeps its columns and its galleries of other databases.
@@ -149,7 +155,7 @@ rollups and its views, and a dashboard keeps its columns and its galleries of ot
 3. Paste its **Internal integration secret** (`ntn_…`) in the dialog and choose **Check**: it
    says how many pages and databases the integration can see. Then **Import**.
 
-<img src="images/notion-connect.png" alt="Import from Notion: the three steps, the secret pasted, and what the integration can see: 2 pages and 2 databases" width="720">
+<img src="images/notion-connect.png" alt="Import from Notion, connected: the three steps, the secret pasted, and what the integration can see: 2 pages and 2 databases" width="720">
 
 What comes across:
 
@@ -201,7 +207,7 @@ four hours.
 
 ### From an export
 
-**Import** in the sidebar takes the files each app exports. Everything lands under a new page
+**Import** → the app → **Choose files…** takes the files it exports. Everything lands under a new page
 named after the file (**Import**, for several files), and a report lists what came across and what didn't.
 
 | From        | Export there                                                       | Import            |

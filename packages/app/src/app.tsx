@@ -121,7 +121,7 @@ import { QuickCapture, isCaptureWindow } from './quick-capture';
 import { DesktopSettingsPanel } from './desktop-settings';
 import { LockScreen, useLocked } from './app-lock';
 import { ImportProgress } from './import-dialog';
-import { NotionImportDialog } from './notion-import-dialog';
+import { ImportStartDialog } from './import-start-dialog';
 import { RegionDialog } from './region-dialog';
 import { AboutDialog, useUpdates } from './about-dialog';
 import { ShortcutsDialog } from './shortcuts-dialog';
@@ -377,7 +377,7 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
   // Home and People are shown over the tab's page (they aren't pages in the history).
   const [screen, setScreen] = useState<'home' | 'people' | 'meetings' | null>(null);
   const [templates, setTemplates] = useState(false);
-  const [notionImport, setNotionImport] = useState(false);
+  const [importing, setImporting] = useState(false);
   // The export dialog: for a page, or (null) the whole workspace.
   const [exporting, setExporting] = useState<PageId | null | undefined>(undefined);
   useDiagramProvider(platform);
@@ -707,13 +707,9 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
       setWelcoming(false);
       platform.setSetting(SETTING.welcomed, true);
       if (next === 'sync') setSettings('sync');
-      else if (next === 'import') {
-        void platform
-          .startImport(workspace.primary?.info.id)
-          .catch((error: unknown) => console.error('Import failed', error));
-      }
+      else if (next === 'import') setImporting(true);
     },
-    [platform, workspace],
+    [platform],
   );
 
   // What those shortcuts need from this render (read when the key is pressed).
@@ -1130,12 +1126,7 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
               }}
               meetingsActive={screen === 'meetings'}
               onTemplates={() => setTemplates(true)}
-              onImport={() =>
-                void platform
-                  .startImport(workspace.primary?.info.id)
-                  .catch((error: unknown) => console.error('Import failed', error))
-              }
-              {...(platform.notion ? { onImportNotion: () => setNotionImport(true) } : {})}
+              onImport={() => setImporting(true)}
               onExportAll={() => setExporting(null)}
               onBackup={() =>
                 void platform
@@ -1275,11 +1266,12 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
         <IntegrationInsertHost />
         <ExportProgress />
         <ImportProgress onOpen={navigate} />
-        {notionImport && platform.notion && (
-          <NotionImportDialog
-            notion={platform.notion}
+        {importing && (
+          <ImportStartDialog
+            startImport={(tree, source) => platform.startImport(tree, source)}
+            {...(platform.notion ? { notion: platform.notion } : {})}
             tree={workspace.primary?.info.id}
-            onClose={() => setNotionImport(false)}
+            onClose={() => setImporting(false)}
           />
         )}
         {exporting !== undefined && (

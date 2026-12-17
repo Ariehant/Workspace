@@ -2,6 +2,7 @@ import { basename, extname } from 'node:path';
 import type { Worker } from 'node:worker_threads';
 import { WORKSPACE_DOC_ID, isTreeDocId } from '@workspace/core';
 import { NotionClient, previewNotion } from '@workspace/importers/notion-api';
+import { importFilters } from '@workspace/importers/sources';
 import { IMPORT_LIMITS, IMPORT_TOO_LONG } from '@workspace/importers/zip';
 import type { DocManager } from '@workspace/storage-local';
 import { BrowserWindow, dialog, ipcMain, type WebContents } from 'electron';
@@ -105,30 +106,14 @@ export function registerImport(deps: {
     });
   };
 
-  ipcMain.handle(IPC.importStart, async (event, tree: unknown) => {
+  // `source`: the app the files come from (the picker's filter; any file it reads is fine).
+  ipcMain.handle(IPC.importStart, async (event, tree: unknown, source: unknown) => {
     if (running) throw new Error('An import is already running');
     const window = BrowserWindow.fromWebContents(event.sender);
     const options = {
       title: 'Import',
       properties: ['openFile' as const, 'multiSelections' as const],
-      filters: [
-        {
-          name: 'Word or Google Docs (.docx), Notion, Confluence, Evernote, Trello, Asana, Jira or monday.com export, Markdown, HTML, CSV or text',
-          extensions: [
-            'docx',
-            'zip',
-            'enex',
-            'json',
-            'md',
-            'markdown',
-            'html',
-            'htm',
-            'csv',
-            'xlsx',
-            'txt',
-          ],
-        },
-      ],
+      filters: importFilters(source),
     };
     const { canceled, filePaths } = window
       ? await dialog.showOpenDialog(window, options)

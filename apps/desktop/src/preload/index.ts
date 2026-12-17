@@ -219,7 +219,8 @@ const api = {
     printReady: (): void => ipcRenderer.send(IPC.printReady),
   },
   imports: {
-    start: (tree?: string): Promise<boolean> => ipcRenderer.invoke(IPC.importStart, tree),
+    start: (tree?: string, source?: string): Promise<boolean> =>
+      ipcRenderer.invoke(IPC.importStart, tree, source),
     cancel: (): void => ipcRenderer.send(IPC.importCancel),
     notionCheck: (token: string): Promise<NotionCheck> =>
       ipcRenderer.invoke(IPC.importNotionCheck, token),
