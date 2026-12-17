@@ -65,7 +65,9 @@ mkdir -p "$work/feed" "$work/data"
 cp "$work"/newer/*.deb "$work/feed/"
 cp "$work/newer/$channel-linux.yml" "$work/feed/$track-linux.yml"
 
-sudo apt-get install -y -q "$(ls "$work"/current/*.deb)" > /dev/null
+# --reinstall: the same version may be installed already (CI installs the release build first,
+# without this test's key), and it must be this build that runs.
+sudo apt-get install -y -q --reinstall "$(ls "$work"/current/*.deb)" > /dev/null
 version() { dpkg-query -W -f='${Version}' "$package"; }
 before="$(version)"
 echo "Installed: $package $before"
