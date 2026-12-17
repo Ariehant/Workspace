@@ -10,6 +10,8 @@ beside Workspace's and can be changed here, recurring events included. Version 1
 CalDAV accounts (Nextcloud, Fastmail, Radicale, iCloud), shown and changed here, and calendars
 subscribed to by address (ICS feeds, such as public holidays). See [the build plan](HANDOFF.md).
 
+<img src="../images/calendar-app-week.png" alt="Workspace Calendar's week view: a robotics lab's meetings and tasks from a Workspace database, all-day events above, and a subscribed holidays calendar in the sidebar" width="720">
+
 ## Install
 
 - **Ubuntu 24.04 or later:** install the `.deb` (`sudo apt install ./workspace-calendar_*_amd64.deb`)
@@ -70,6 +72,8 @@ a Workspace owner or admin for the first step.
    - **Colour by:** the calendar's colour, or a select or status property's option colours.
    - **Only mine:** only rows with you in a people property. Choose the property and yourself.
    - **Notify:** none, at the start, or 5, 10 (the default), 30 or 60 minutes before.
+
+<img src="../images/calendar-app-connect.png" alt="Connect Workspace: the Robotics lab database, its calendar name, date property, colour, and notifications 10 minutes before" width="720">
 
 The server's address must be `https://` (plain `http://` only for a server on this computer), so
 the token isn't sent unprotected, and it's never sent on to another address the server points
@@ -186,6 +190,14 @@ a team's schedule, or another calendar app's "secret address in iCal format". Ch
   command (`month view`, `sync now`) or part of an event's title.
 - **Keyboard:** `t` today, `d`/`w`/`m`/`a` views, `1`–`7` that many days, `j`/`k` or the arrows to
   move, `c` create, `Delete`, `Esc` to close, `?` for the full list.
+
+<img src="../images/calendar-app-event.png" alt="An event's panel open beside the week: Arm calibration, its start and end, its calendar, Open in Workspace and Delete" width="720">
+
+<img src="../images/calendar-app-month.png" alt="The month view: the lab's week, a deadline, a cleanup day, a conference talk and holidays" width="720">
+
+<img src="../images/calendar-app-agenda.png" alt="The agenda: each day's events in order, from today, with all-day events first" width="720">
+
+<img src="../images/calendar-app-dark.png" alt="The week view in the dark theme" width="720">
 
 **Times and time zones.** Workspace dates have no time zone: an event at 10:00 is at 10:00
 wherever you are, in the calendar as in Workspace. Settings can show a second time zone as

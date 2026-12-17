@@ -139,6 +139,16 @@ cd apps/desktop
 README_SHOTS=../../docs/images xvfb-run -a npx playwright test e2e/readme-shots.spec.ts
 ```
 
+Workspace Calendar's (`docs/images/calendar-app-*.png`) come from its own spec, against a test
+server:
+
+```sh
+pnpm --filter @workspace/calendar build
+cd apps/calendar
+README_SHOTS=../../docs/images xvfb-run -a -s "-screen 0 1920x1080x24" \
+  npx playwright test e2e/readme-shots.spec.ts
+```
+
 The comments, automations and API screenshots come from the end-to-end tests that cover those
 features (`WORKSPACE_SHOTS=<dir>` saves their screenshots).
 
