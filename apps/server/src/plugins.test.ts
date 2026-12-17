@@ -758,6 +758,11 @@ describe('plugins', () => {
     expect(found.body.failed).toEqual([
       { pluginId: expect.any(String), app: 'Slow app', message: 'It took too long' },
     ]);
+    // One app only (the insert dialog): the slow one isn't asked.
+    const lab = found.body.results[0].pluginId as string;
+    const one = await w.call('GET', w.api(`/plugins/search?q=Robots&plugin=${lab}`), w.ada.token);
+    expect(one.body.results[0]).toMatchObject({ app: 'Lab', title: 'Robots' });
+    expect(one.body.failed).toEqual([]);
     // A link to a page there: its preview, read by the app it belongs to (as Ada).
     const preview = (token: string, url: string) =>
       w.call('POST', w.api('/plugins/preview'), token, { url });

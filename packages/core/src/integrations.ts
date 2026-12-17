@@ -42,15 +42,29 @@ export interface CatalogApp {
   /** The vendor's page about its MCP server. */
   docs: string;
   /**
+   * Where its links live (host names; `*.` for any subdomain): a link there is the app's, so
+   * pasting one shows its preview, and a link no recipe reads is read with its `fetch`.
+   */
+  hosts: readonly string[];
+  /**
    * Its tool Quick find searches with (when the app lists it), and the argument the words
    * go in. Without one, a read-only tool named `search` taking a `query` is used.
    */
-  search?: { tool: string; queryArg: string };
+  search?: SearchRecipe;
   /**
    * Link previews: a link of the app's (an issue, a page) read with one of its tools, when
    * the app lists that tool and it only reads. The first that applies is used.
    */
   previews?: PreviewRecipe[];
+}
+
+export interface SearchRecipe {
+  tool: string;
+  queryArg: string;
+  /** The words as the tool wants them (a query language), when not as they are. */
+  format?(words: string): string;
+  /** A found thing's link, when the answer gives only its id. */
+  itemUrl?(entry: Record<string, unknown>): string | null;
 }
 
 export interface PreviewRecipe {
@@ -61,6 +75,18 @@ export interface PreviewRecipe {
 
 const GITHUB_ISSUE = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/issues\/(\d+)(?:[/?#]|$)/;
 const GITHUB_PULL = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)(?:[/?#]|$)/;
+const GITHUB_COMMIT =
+  /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/(?:pull\/\d+\/)?commits?\/([0-9a-f]{7,40})(?:[/?#]|$)/;
+const GITHUB_REPO = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?(?:[?#]|$)/;
+/** A Google Docs, Sheets, Slides or Forms file, or a Drive file: its id. */
+const GOOGLE_FILE =
+  /^https:\/\/(?:docs\.google\.com\/(?:document|spreadsheets|presentation|forms|drawings)\/d\/|drive\.google\.com\/(?:file\/d\/|open\?id=))([\w-]{10,})/;
+const ASANA_TASK =
+  /^https:\/\/app\.asana\.com\/(?:0\/\d+\/(\d+)|1\/\d+\/(?:project\/\d+\/)?task\/(\d+))(?:[/?#]|$)/;
+const CONFLUENCE_PAGE =
+  /^https:\/\/([\w-]+\.atlassian\.net)\/wiki\/spaces\/[^/]+\/pages\/(\d+)(?:[/?#]|$)/;
+
+const quoted = (words: string) => `'${words.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
 
 const APPS: readonly CatalogApp[] = [
   {
@@ -77,6 +103,7 @@ const APPS: readonly CatalogApp[] = [
       help: 'A personal access token: GitHub → Settings → Developer settings → Personal access tokens.',
     },
     docs: 'https://github.com/github/github-mcp-server',
+    hosts: ['github.com', 'gist.github.com'],
     search: { tool: 'search_issues', queryArg: 'query' },
     previews: [
       {
@@ -99,6 +126,16 @@ const APPS: readonly CatalogApp[] = [
         tool: 'get_pull_request',
         args: (m) => ({ owner: m[1], repo: m[2], pullNumber: Number(m[3]) }),
       },
+      {
+        pattern: GITHUB_COMMIT,
+        tool: 'get_commit',
+        args: (m) => ({ owner: m[1], repo: m[2], sha: m[3], include_diff: false }),
+      },
+      {
+        pattern: GITHUB_REPO,
+        tool: 'search_repositories',
+        args: (m) => ({ query: `repo:${m[1]}/${m[2]}`, perPage: 1 }),
+      },
     ],
   },
   {
@@ -112,6 +149,7 @@ const APPS: readonly CatalogApp[] = [
     clientHelp:
       'Create a Slack app (api.slack.com/apps), add the redirect address below under OAuth & Permissions, and paste its client ID and secret.',
     docs: 'https://docs.slack.dev/ai/slack-mcp-server/',
+    hosts: ['*.slack.com'],
   },
   {
     key: 'google-drive',
@@ -124,6 +162,23 @@ const APPS: readonly CatalogApp[] = [
     clientHelp:
       'In Google Cloud, create an OAuth client (a web application) with the redirect address below, and paste its client ID and secret.',
     docs: 'https://developers.google.com/workspace/drive/api/guides/configure-mcp-server',
+    hosts: ['docs.google.com', 'drive.google.com'],
+    search: {
+      tool: 'search_files',
+      queryArg: 'query',
+      format: (words) => `fullText contains ${quoted(words)}`,
+      itemUrl: (entry) =>
+        typeof entry.id === 'string' && /^[\w-]{10,}$/.test(entry.id)
+          ? `https://drive.google.com/open?id=${entry.id}`
+          : null,
+    },
+    previews: [
+      {
+        pattern: GOOGLE_FILE,
+        tool: 'get_file_metadata',
+        args: (m) => ({ fileId: m[1], snippetVerbosity: 'BRIEF' }),
+      },
+    ],
   },
   {
     key: 'linear',
@@ -134,6 +189,7 @@ const APPS: readonly CatalogApp[] = [
     url: 'https://mcp.linear.app/mcp',
     signIn: 'oauth',
     docs: 'https://linear.app/docs/mcp',
+    hosts: ['linear.app'],
     search: { tool: 'list_issues', queryArg: 'query' },
     previews: [
       {
@@ -152,10 +208,17 @@ const APPS: readonly CatalogApp[] = [
     url: 'https://mcp.notion.com/mcp',
     signIn: 'oauth',
     docs: 'https://developers.notion.com/docs/mcp',
+    hosts: ['notion.so', 'www.notion.so', '*.notion.site'],
+    search: { tool: 'notion-search', queryArg: 'query' },
     previews: [
       {
         pattern: /^https:\/\/(?:www\.)?notion\.(?:so|site)\/./,
         tool: 'fetch',
+        args: (_m, url) => ({ id: url }),
+      },
+      {
+        pattern: /^https:\/\/(?:[\w-]+\.)?notion\.(?:so|site)\/./,
+        tool: 'notion-fetch',
         args: (_m, url) => ({ id: url }),
       },
     ],
@@ -169,11 +232,17 @@ const APPS: readonly CatalogApp[] = [
     url: 'https://mcp.atlassian.com/v1/mcp',
     signIn: 'oauth',
     docs: 'https://support.atlassian.com/rovo/docs/getting-started-with-the-atlassian-remote-mcp-server/',
+    hosts: ['*.atlassian.net'],
     previews: [
       {
         pattern: /^https:\/\/([\w-]+\.atlassian\.net)\/browse\/([A-Z][A-Z0-9]+-\d+)(?:[/?#]|$)/,
         tool: 'getJiraIssue',
         args: (m) => ({ cloudId: m[1], issueIdOrKey: m[2] }),
+      },
+      {
+        pattern: CONFLUENCE_PAGE,
+        tool: 'getConfluencePage',
+        args: (m) => ({ cloudId: m[1], pageId: m[2] }),
       },
     ],
   },
@@ -186,6 +255,15 @@ const APPS: readonly CatalogApp[] = [
     url: 'https://mcp.asana.com/v2/mcp',
     signIn: 'oauth',
     docs: 'https://developers.asana.com/docs/using-asanas-mcp-server',
+    hosts: ['app.asana.com'],
+    previews: [
+      {
+        pattern: ASANA_TASK,
+        tool: 'asana_get_task',
+        args: (m) => ({ task_id: m[1] ?? m[2] }),
+      },
+      { pattern: ASANA_TASK, tool: 'get_task', args: (m) => ({ task_id: m[1] ?? m[2] }) },
+    ],
   },
   {
     key: 'sentry',
@@ -196,6 +274,7 @@ const APPS: readonly CatalogApp[] = [
     url: 'https://mcp.sentry.dev/mcp',
     signIn: 'oauth',
     docs: 'https://docs.sentry.io/product/sentry-mcp/',
+    hosts: ['*.sentry.io'],
     previews: [
       {
         pattern: /^https:\/\/[\w-]+\.sentry\.io\/issues\/\d+/,
@@ -213,6 +292,8 @@ const APPS: readonly CatalogApp[] = [
     url: null,
     signIn: 'oauth',
     docs: 'https://modelcontextprotocol.io/',
+    // Its server's own address, which each workspace gives.
+    hosts: [],
   },
 ];
 
@@ -250,7 +331,7 @@ export function searchToolFor(
   app: CatalogApp | null,
   tools: readonly ToolSummary[],
   disabled: readonly string[] = [],
-): { tool: string; queryArg: string } | null {
+): SearchRecipe | null {
   const on = tools.filter((t) => !disabled.includes(t.name));
   if (app?.search && on.some((t) => t.name === app.search!.tool && t.readOnly)) return app.search;
   const generic = on.find((t) => t.name === 'search' && t.readOnly);
@@ -260,6 +341,30 @@ export function searchToolFor(
     ? { tool: 'search', queryArg: 'query' }
     : null;
 }
+
+/** The arguments a search tool is called with, for these words. */
+export const searchArgs = (how: SearchRecipe, words: string): Record<string, unknown> => ({
+  [how.queryArg]: how.format ? how.format(words) : words,
+});
+
+/** Does a link's host belong to these host names (`*.` for any subdomain)? */
+export function linkOnHosts(link: string, hosts: readonly string[]): boolean {
+  let host: string;
+  try {
+    const url = new URL(link);
+    if (url.protocol !== 'https:') return false;
+    host = url.hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  return hosts.some((h) =>
+    h.startsWith('*.') ? host.endsWith(h.slice(1)) && host.length > h.length - 1 : host === h,
+  );
+}
+
+/** The directory app a link belongs to (a GitHub issue, a Google Doc…), if any. */
+export const catalogAppForLink = (link: string): CatalogApp | null =>
+  INTEGRATION_CATALOG.find((a) => linkOnHosts(link, a.hosts)) ?? null;
 
 /** One thing an app's search found. */
 export interface FoundItem {
@@ -280,12 +385,12 @@ function parseJson(text: string): unknown {
   }
 }
 
-/** The list in an answer: itself, or under `results`, `items`, `issues`, `data`, `nodes`. */
+/** The list in an answer: itself, or under `results`, `items`, `issues`, `files`… */
 function listIn(value: unknown, depth = 0): unknown[] | null {
   if (Array.isArray(value)) return value;
   if (!value || typeof value !== 'object' || depth > 2) return null;
   const o = value as Record<string, unknown>;
-  for (const key of ['results', 'items', 'issues', 'pages', 'data', 'nodes']) {
+  for (const key of ['results', 'items', 'issues', 'pages', 'files', 'tasks', 'data', 'nodes']) {
     const found = listIn(o[key], depth + 1);
     if (found) return found;
   }
@@ -296,7 +401,12 @@ function listIn(value: unknown, depth = 0): unknown[] | null {
  * What a search tool found, from its structured answer or its text (JSON), as titles,
  * links and snippets. Answers it can't read give nothing.
  */
-export function foundItems(structured: unknown, text: string, limit = 8): FoundItem[] {
+export function foundItems(
+  structured: unknown,
+  text: string,
+  limit = 8,
+  itemUrl?: SearchRecipe['itemUrl'],
+): FoundItem[] {
   const list = listIn(structured) ?? listIn(parseJson(text)) ?? [];
   const items: FoundItem[] = [];
   for (const entry of list) {
@@ -304,8 +414,18 @@ export function foundItems(structured: unknown, text: string, limit = 8): FoundI
     const e = entry as Record<string, unknown>;
     const title = str(e.title) ?? str(e.name) ?? str(e.identifier) ?? str(e.key) ?? str(e.summary);
     if (!title) continue;
-    const url = str(e.url) ?? str(e.html_url) ?? str(e.link) ?? str(e.webUrl);
-    const snippet = str(e.snippet) ?? str(e.text) ?? str(e.description) ?? str(e.body);
+    const url =
+      str(e.url) ??
+      str(e.html_url) ??
+      str(e.link) ??
+      str(e.webUrl) ??
+      str(e.webViewLink) ??
+      str(e.viewUrl) ??
+      str(e.permalink) ??
+      itemUrl?.(e) ??
+      null;
+    const snippet =
+      str(e.snippet) ?? str(e.contentSnippet) ?? str(e.text) ?? str(e.description) ?? str(e.body);
     items.push({
       title: title.slice(0, 300),
       url: url && /^https?:\/\//i.test(url) ? url : null,
@@ -360,6 +480,11 @@ export function previewCallFor(
     const match = link.match(recipe.pattern);
     if (match && reads(recipe.tool)) return { tool: recipe.tool, args: recipe.args(match, link) };
   }
+  // A link of the app's that no recipe reads: its `fetch`, which takes a link (ChatGPT's
+  // convention, which Notion's and others' servers follow).
+  if (app && linkOnHosts(link, app.hosts) && reads('fetch')) {
+    return { tool: 'fetch', args: { id: link } };
+  }
   let sameServer: boolean;
   try {
     sameServer = new URL(link).origin === new URL(serverUrl).origin;
@@ -386,19 +511,41 @@ export function previewFrom(
   structured: unknown,
   text: string,
 ): { title: string; description: string } | null {
-  const value = structured ?? parseJson(text);
+  let value = structured ?? parseJson(text);
+  // A search for the one thing (a repository): its first result, when the answer itself
+  // names nothing.
+  const own = (v: unknown) =>
+    !!v &&
+    typeof v === 'object' &&
+    ['title', 'name', 'full_name', 'key', 'identifier', 'commit', 'fields'].some(
+      (k) => k in (v as Record<string, unknown>),
+    );
+  const list = value && typeof value === 'object' && !own(value) ? listIn(value) : null;
+  if (list?.[0] && typeof list[0] === 'object') value = list[0];
   if (value && typeof value === 'object' && !Array.isArray(value)) {
     const o = value as Record<string, unknown>;
     const fields = (o.fields && typeof o.fields === 'object' ? o.fields : {}) as Record<
       string,
       unknown
     >;
-    const name = str(o.title) ?? str(fields.summary) ?? str(o.name);
-    const key = str(o.identifier) ?? str(o.key);
+    // A commit: the first line of its message, then the rest.
+    const message = str((o.commit as Record<string, unknown> | undefined)?.message);
+    const [subject, ...rest] = message?.split('\n') ?? [];
+    const name =
+      str(o.title) ?? str(fields.summary) ?? str(o.full_name) ?? str(o.name) ?? str(subject);
+    const key =
+      str(o.identifier) ?? str(o.key) ?? (subject ? str(o.sha)?.slice(0, 7) : null) ?? null;
     const title = name && key && !name.includes(key) ? `${key}: ${name}` : (name ?? key);
     if (title) {
       const body =
-        str(o.description) ?? str(o.body) ?? str(o.text) ?? str(fields.description) ?? '';
+        str(o.description) ??
+        str(o.body) ??
+        str(o.text) ??
+        str(o.snippet) ??
+        str(o.contentSnippet) ??
+        str(fields.description) ??
+        str(rest.join(' ')) ??
+        '';
       let description = plain(body);
       if (description.startsWith(title)) description = description.slice(title.length).trim();
       else if (name && description.startsWith(name))

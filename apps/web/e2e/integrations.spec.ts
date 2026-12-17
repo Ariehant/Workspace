@@ -123,17 +123,75 @@ test('an integration is turned on, connected, and called from a button', async (
   await ada.getByTestId('button-block').getByRole('button', { name: 'Find pages' }).click();
   await expect(editor).toContainText('"title":"Getting started"', { timeout: 15_000 });
 
-  // `/` From an integration: run a tool that reads, and insert its answer as blocks.
+  // `/` From an integration: search one's apps and pick a page; it comes in as a card that
+  // reads what it is from its app.
+  const slashInsert = async () => {
+    await editor.click();
+    await ada.keyboard.press('Control+End');
+    await ada.keyboard.press('Enter');
+    await ada.keyboard.type('/integration');
+    await ada
+      .getByTestId('slash-menu')
+      .getByRole('option', { name: /From an integration/ })
+      .click();
+    return ada.getByTestId('integration-insert');
+  };
+  let insert = await slashInsert();
+  await insert.getByLabel('Search your apps').fill('Getting');
+  const hit = insert.getByTestId('integration-hit').filter({ hasText: 'Getting started' });
+  await expect(hit.first()).toContainText('Another Workspace', { timeout: 15_000 });
+  await hit.first().click();
+  await expect(insert).toHaveCount(0);
+  const cards = editor.getByTestId('bookmark');
+  await expect(cards).toHaveCount(1);
+  await expect(cards.first()).toContainText('Getting started', { timeout: 15_000 });
+  const link = (await cards.first().getAttribute('href'))!;
+  expect(link).toMatch(/#page=/);
+
+  // A link of a connected app, pasted on a line of its own: its card straight away.
+  const paste = (text: string) =>
+    ada.evaluate((t) => {
+      const data = new DataTransfer();
+      data.setData('text/plain', t);
+      document.activeElement!.dispatchEvent(
+        new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+      );
+    }, text);
   await editor.click();
   await ada.keyboard.press('Control+End');
   await ada.keyboard.press('Enter');
-  await ada.keyboard.type('/integration');
-  await ada
-    .getByTestId('slash-menu')
-    .getByRole('option', { name: /From an integration/ })
-    .click();
-  const insert = ada.getByTestId('integration-insert');
-  await expect(insert.getByLabel('App')).toHaveValue(/.+/);
+  await paste(link);
+  await expect(cards).toHaveCount(2);
+  await expect(cards.nth(1)).toContainText('Getting started', { timeout: 15_000 });
+  await expect(ada.getByTestId('paste-url-menu')).toHaveCount(0);
+  // Undo: the plain link; Redo: the card again.
+  await ada.keyboard.press('Control+z');
+  await expect(cards).toHaveCount(1);
+  await expect(editor.getByRole('link', { name: link, exact: true }).last()).toBeVisible();
+  await ada.keyboard.press('Control+Shift+z');
+  await expect(cards).toHaveCount(2);
+  // Inside text: a mention of it.
+  await ada.keyboard.press('Control+End');
+  await ada.keyboard.press('Enter');
+  await ada.keyboard.type('See ');
+  await paste(link);
+  await expect(editor.getByTestId('mention').last()).toContainText('Getting started', {
+    timeout: 15_000,
+  });
+  // Any other link still asks how to paste it.
+  await ada.keyboard.press('Enter');
+  await paste('https://example.com/robots');
+  await expect(ada.getByTestId('paste-url-menu')).toBeVisible();
+  await ada.keyboard.press('Escape');
+
+  // Or a link pasted in the dialog; and, under Advanced, one of the app's tools by hand.
+  insert = await slashInsert();
+  await insert.getByLabel('Paste a link').fill(link);
+  await expect(insert.getByTestId('integration-link-owner')).toHaveText(
+    'Another Workspace will show what it is.',
+  );
+  await insert.getByText('Advanced: run one of an app’s tools').click();
+  await expect(insert.getByLabel('App', { exact: true })).toHaveValue(/.+/);
   await insert.getByLabel('Tool').selectOption('search');
   // Tools that change things aren't offered here.
   await expect(
@@ -144,7 +202,7 @@ test('an integration is turned on, connected, and called from a button', async (
   await expect(insert.getByTestId('integration-answer')).toContainText('[Getting started](', {
     timeout: 15_000,
   });
-  await insert.getByRole('button', { name: 'Insert' }).click();
+  await insert.getByRole('button', { name: 'Insert the answer' }).click();
   await expect(insert).toHaveCount(0);
   await expect(editor.getByRole('link', { name: 'Getting started' }).last()).toBeVisible();
 

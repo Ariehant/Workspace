@@ -364,11 +364,15 @@ No AI is built in: nothing is sent to an AI service unless you connect one. The
 - **Each person connects their own account:** Connect (OAuth, in a new tab or the desktop's
   browser) or a token of their own (GitHub); Disconnect any time. Status for each: connected,
   needs connecting again, can't reach it.
-- **Link previews:** links to GitHub issues and pull requests, Linear issues, Notion pages, Jira
-  issues, Sentry issues and another Workspace's pages are read through the app you've connected,
-  private ones too. Otherwise, the plain web preview.
-- **`/` From an integration:** pick an app and a read-only tool, fill in its arguments, see the
-  answer, and insert it as Markdown.
+- **Links of your apps become cards:** paste a link of an app you've connected (GitHub issues,
+  pull requests, commits and repositories; Google Docs, Sheets, Slides, Forms and Drive files;
+  Linear and Asana tasks; Notion pages; Jira issues and Confluence pages; Sentry issues; another
+  Workspace's pages; anything else through the app's `fetch`) and it becomes a card, or a mention
+  inside text, read through the app, private ones too, and read again each time the page opens.
+  Other links: the plain web preview.
+- **`/` From an integration:** search your apps (all, or one) and pick what to bring in as a
+  card, or paste a link. Under Advanced, run one of an app's read-only tools with its arguments
+  and insert the answer as Markdown.
 - **Quick find, "In your apps":** your connected apps are searched along with your pages.
 - **Call an integration**, a step in buttons and automations: a tool, with each argument from
   text, the page's title, content (Markdown) or link, or a property of the row; its answer is

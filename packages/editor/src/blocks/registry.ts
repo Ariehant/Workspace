@@ -37,6 +37,7 @@ import {
   Workflow,
   type LucideIcon,
 } from 'lucide-react';
+import type { LinkCard } from '../services';
 import type { LinkedFileRef } from '@workspace/core';
 import { replaceWithLinkedFiles } from '../nodes/linked-file';
 import { insertBlockEquation, insertInlineEquation } from '../nodes/math';
@@ -640,11 +641,19 @@ const FROM_INTEGRATION: BlockDefinition = {
   icon: Blocks,
   group: 'media',
   prepare: async (editor) => {
-    const markdown = await editor.storage.uiBridge.ref.current.services?.integrations?.insert();
-    return markdown ? { markdown } : null;
+    const chosen = await editor.storage.uiBridge.ref.current.services?.integrations?.insert();
+    return chosen ? { ...chosen } : null;
   },
-  apply: (chain, { markdown }) =>
-    chain.insertContent(markdown as string, { contentType: 'markdown' }),
+  // Links as cards that keep up to date; a tool's answer as blocks.
+  apply: (chain, { markdown, links }) =>
+    links
+      ? chain.insertContent(
+          (links as LinkCard[]).map(({ url, title, description }) => ({
+            type: 'bookmark',
+            attrs: { url, title: title ?? null, description: description ?? null },
+          })),
+        )
+      : chain.insertContent(markdown as string, { contentType: 'markdown' }),
   ...insertOnly,
 };
 
