@@ -175,8 +175,8 @@ The first release is a release candidate, `1.0.0-rc.1`.
 - **Windows:** the installers aren't signed yet, so SmartScreen may say "Windows protected your
   PC": choose **More info**, then **Run anyway**.
 - **Ubuntu:** prefer the `.deb`: it sets up what Chromium's sandbox needs on Ubuntu 24.04.
-- **Updates:** the Windows apps and the AppImages update themselves (**Restart to update**);
-  your data stays. Check a download with `SHA256SUMS` and its signature.
+- **Updates:** the Windows apps, the `.deb`s and the AppImages update themselves (**Restart to
+  update**; the `.deb` asks for your password to install); your data stays. Check a download with `SHA256SUMS` and its signature.
 - **Between releases,** the [latest build](https://github.com/Ariehant/Workspace/releases/tag/latest-build)
   of `main` is there too, unsigned and without updates.
 

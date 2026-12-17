@@ -93,16 +93,22 @@ outside its store; the terminal always works.
 right-click menu; `workspace://` links; the system password for [Lock Workspace](#lock-workspace);
 and an AppArmor profile, so Chromium's sandbox works under Ubuntu 24.04's user-namespace rules.
 
-**To update,** download the newer `.deb` and install it the same way: apt replaces the old version
-and your data stays. (The `.deb` doesn't update itself; the AppImage and, from 1.0.0, the apt
-repository below do.)
+**Updates:** the `.deb` updates itself. Workspace looks for a new version a little after it
+starts and then every few hours, downloads it in the background, and offers **Restart to
+update** in the sidebar. Ubuntu asks for your password to install it (the same as `sudo apt
+install`), then Workspace opens again on the new version, with your data as it was. Cancel the
+password and nothing changes: the update waits until you choose Restart to update again. Each
+update is signed for the `.deb`, and Workspace refuses one whose signature doesn't check out.
+Installed from a release candidate, it gets the next candidates and the release; from a release,
+releases only. Turn that off, or check now, in Workspace menu → About Workspace. You can also
+download the newer `.deb` and install it the same way as the first: apt replaces the old version.
 
 **To uninstall,** run `sudo apt remove workspace-app`. Your workspace stays in
 `~/.local/share/workspace-app/` (see [Where your data lives](#where-your-data-lives)); delete that
 folder to remove it too.
 
 **From the apt repository** (from v1.0.0; release candidates aren't published to it): updates
-come with `apt upgrade`.
+come with `apt upgrade` too, as well as from Workspace itself.
 
 ```sh
 curl -fsSL https://ariehant.github.io/workspace/apt/workspace-archive-keyring.gpg \

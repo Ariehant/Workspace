@@ -2,7 +2,7 @@ name: Release
 
 # A version tag (v1.2.3, or v1.2.3-rc.1 for a pre-release) builds every package of Workspace and
 # Workspace Calendar for Linux and Windows, installs each one in a clean system to smoke-test it,
-# checks that the AppImages and the Windows installers update themselves, then publishes a
+# checks that the AppImages, the .debs and the Windows installers update themselves, then publishes a
 # GitHub release, the update feed (the `updates` release the apps read) and the apt repository.
 # Every release is signed: UPDATE_SIGNING_KEY signs the update feed, and the apps install only
 # updates signed with it (scripts/update-sign.mjs); GPG_PRIVATE_KEY (and GPG_PASSPHRASE if the key
@@ -121,10 +121,12 @@ jobs:
           cd apps/desktop && pnpm exec electron-builder --linux deb AppImage snap flatpak --publish never
       - name: 'Workspace Calendar: .deb and AppImage'
         run: pnpm --filter @workspace/calendar package:linux
-      - name: The AppImages update themselves (from this version to the next)
+      - name: The AppImages and the installed .debs update themselves (from this version to the next)
         run: |
           bash scripts/test-appimage-update.sh desktop
           bash scripts/test-appimage-update.sh calendar
+          bash scripts/test-deb-update.sh desktop
+          bash scripts/test-deb-update.sh calendar
       - name: Collect the packages and their update files
         run: |
           mkdir packages
@@ -359,8 +361,10 @@ jobs:
         run: |
           node scripts/update-sign.mjs sign desktop win32 feed-in/latest.yml
           node scripts/update-sign.mjs sign desktop linux feed-in/latest-linux.yml
+          node scripts/update-sign.mjs sign desktop linux-deb feed-in/latest-linux.yml
           node scripts/update-sign.mjs sign calendar win32 feed-in/calendar.yml
           node scripts/update-sign.mjs sign calendar linux feed-in/calendar-linux.yml
+          node scripts/update-sign.mjs sign calendar linux-deb feed-in/calendar-linux.yml
       - name: Import the signing key
         id: key
         env:

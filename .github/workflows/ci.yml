@@ -220,6 +220,8 @@ jobs:
           xvfb-run -a apps/desktop/dist/*.AppImage --no-sandbox --smoke-test
       - name: The AppImage updates itself (this version to the next, from a local feed)
         run: bash scripts/test-appimage-update.sh desktop
+      - name: The installed .deb updates itself (this version to the next, from a local feed)
+        run: bash scripts/test-deb-update.sh desktop
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: linux-packages
@@ -259,6 +261,8 @@ jobs:
           xvfb-run -a apps/calendar/dist/*.AppImage --no-sandbox --smoke-test
       - name: The AppImage updates itself (this version to the next, from a local feed)
         run: bash scripts/test-appimage-update.sh calendar
+      - name: The installed .deb updates itself (this version to the next, from a local feed)
+        run: bash scripts/test-deb-update.sh calendar
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: calendar-linux-packages

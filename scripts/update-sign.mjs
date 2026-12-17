@@ -6,11 +6,12 @@
 //       `--json` for a JSON object instead.
 //   node scripts/update-sign.mjs public
 //       UPDATE_PUBLIC_KEY for the private key in $UPDATE_SIGNING_KEY.
-//   node scripts/update-sign.mjs sign <desktop|calendar> <win32|linux> <feed.yml>
-//       Signs the feed file with $UPDATE_SIGNING_KEY: adds its workspaceSignature line.
+//   node scripts/update-sign.mjs sign <desktop|calendar> <win32|linux|linux-deb> <feed.yml>
+//       Signs the feed file with $UPDATE_SIGNING_KEY: adds its workspaceSignature line (for
+//       linux-deb, the workspaceSignatureDeb line, over the .deb the Linux feed lists).
 import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { SIGNATURE_FIELD, updateMessage } from '../packages/hub/src/update-signature.ts';
+import { signatureField, updateMessage } from '../packages/hub/src/update-signature.ts';
 
 const [command, ...args] = process.argv.slice(2);
 
@@ -36,6 +37,15 @@ export function feedFields(yml) {
   return { version: field('version'), sha512: field('sha512') };
 }
 
+/** The feed's version, and the SHA-512 of the .deb in its `files` list. */
+export function debFields(yml) {
+  const version = /^version:\s*['"]?([^'"\s]+)['"]?\s*$/m.exec(yml)?.[1];
+  if (!version) throw new Error('The feed file has no top-level version');
+  const match = /^\s*- url:\s*['"]?[^'"\s]+\.deb['"]?\s*\n\s+sha512:\s*['"]?([^'"\s]+)/m.exec(yml);
+  if (!match) throw new Error('The feed file lists no .deb');
+  return { version, sha512: match[1] };
+}
+
 if (command === 'keypair') {
   const { privateKey: key } = generateKeyPairSync('ed25519');
   const pair = {
@@ -48,22 +58,24 @@ if (command === 'keypair') {
   console.log(publicBase64(privateKey()));
 } else if (command === 'sign') {
   const [app, platform, file] = args;
-  if (!['desktop', 'calendar'].includes(app) || !['win32', 'linux'].includes(platform) || !file) {
+  if (
+    !['desktop', 'calendar'].includes(app) ||
+    !['win32', 'linux', 'linux-deb'].includes(platform) ||
+    !file
+  ) {
     throw new Error(
-      'Usage: node scripts/update-sign.mjs sign <desktop|calendar> <win32|linux> <feed.yml>',
+      'Usage: node scripts/update-sign.mjs sign <desktop|calendar> <win32|linux|linux-deb> <feed.yml>',
     );
   }
-  const yml = readFileSync(file, 'utf8').replace(new RegExp(`^${SIGNATURE_FIELD}:.*\\n?`, 'm'), '');
-  const { version, sha512 } = feedFields(yml);
+  const field = signatureField(platform);
+  const yml = readFileSync(file, 'utf8').replace(new RegExp(`^${field}:.*\\n?`, 'm'), '');
+  const { version, sha512 } = platform === 'linux-deb' ? debFields(yml) : feedFields(yml);
   const key = privateKey();
   const message = updateMessage(app, platform, version, sha512);
   const signature = sign(null, message, key);
   if (!verify(null, message, createPublicKey(key), signature))
     throw new Error('The signature does not check out');
-  writeFileSync(
-    file,
-    `${yml.replace(/\n*$/, '\n')}${SIGNATURE_FIELD}: ${signature.toString('base64')}\n`,
-  );
+  writeFileSync(file, `${yml.replace(/\n*$/, '\n')}${field}: ${signature.toString('base64')}\n`);
   console.log(`${file}: signed ${app} ${platform} ${version}`);
 } else {
   console.error(

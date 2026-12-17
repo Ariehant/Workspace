@@ -207,7 +207,10 @@ function UpdatesSection({ auto, onAuto }: { auto: boolean; onAuto: (on: boolean)
         : state.status === 'downloading'
           ? `Downloading ${state.version} (${state.progress ?? 0}%)…`
           : state.status === 'ready'
-            ? `Version ${state.version} is ready.`
+            ? (state.error ??
+              (state.asksPassword
+                ? `Version ${state.version} is ready. Your computer asks for your password to install it.`
+                : `Version ${state.version} is ready.`))
             : state.status === 'error'
               ? `Couldn't look for updates: ${state.error}`
               : null;
@@ -220,7 +223,8 @@ function UpdatesSection({ auto, onAuto }: { auto: boolean; onAuto: (on: boolean)
         <div className="mt-2 flex flex-col items-start gap-2">
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={auto} onChange={(e) => onAuto(e.target.checked)} />
-            Download updates on their own (installed when the calendar restarts)
+            Download updates on their own (installed when the calendar restarts
+            {state.asksPassword ? ' and you choose Restart to update' : ''})
           </label>
           {status && (
             <p role="status" className="text-xs text-muted">
@@ -242,7 +246,7 @@ function UpdatesSection({ auto, onAuto }: { auto: boolean; onAuto: (on: boolean)
         </div>
       ) : (
         <p className="mt-1 text-xs text-faint">
-          This copy updates with your system (apt, for the .deb), or by installing a newer version.
+          This copy updates with your system (apt), or by installing a newer version.
         </p>
       )}
     </section>

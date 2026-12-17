@@ -253,6 +253,8 @@ export type ThemeSource = 'system' | 'light' | 'dark';
 /** Where updating this install stands (only the AppImage updates itself). */
 export interface UpdateState {
   supported: boolean;
+  /** Installing asks for the person's password (the .deb). */
+  asksPassword?: boolean;
   /** The version running. */
   current: string;
   /** Look for updates by itself. */
