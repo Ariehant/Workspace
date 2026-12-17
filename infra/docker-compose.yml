@@ -1,4 +1,6 @@
-# Workspace sync server: `docker compose --env-file .env up -d` (see .env.example).
+# Workspace sync server: `docker compose --env-file .env up -d` (see .env.example), or let
+# install.sh set it all up. The server image is prebuilt (ghcr.io); to build it from this
+# repository instead, add `-f docker-compose.build.yml`.
 name: workspace
 
 services:
@@ -20,10 +22,7 @@ services:
         condition: service_healthy
 
   server:
-    build:
-      context: ..
-      dockerfile: apps/server/Dockerfile
-    image: workspace-server:latest
+    image: ${SERVER_IMAGE:-ghcr.io/ariehant/workspace-server:latest}
     restart: unless-stopped
     # Single sign-on settings (OIDC_*) come from .env; the ones below take precedence.
     env_file:

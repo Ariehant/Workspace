@@ -2,15 +2,25 @@ import { formatDateTime } from '@workspace/core';
 import { Button, cn } from '@workspace/ui';
 import {
   AlertTriangle,
+  Check,
+  Circle,
   Cloud,
   CloudOff,
   CloudUpload,
   KeyRound,
   Loader2,
   RefreshCw,
+  Server,
 } from 'lucide-react';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import type { SyncInfo, SyncPlatform, SyncServerInfo } from './platform';
+import type {
+  LocalServerInfo,
+  LocalServerPlatform,
+  LocalServerProgress,
+  SyncInfo,
+  SyncPlatform,
+  SyncServerInfo,
+} from './platform';
 import { SettingsShell } from './settings/shell';
 
 /** The live sync status from the host. */
@@ -231,11 +241,11 @@ function SignIn({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const connect = async (event?: FormEvent) => {
+  const connect = async (event?: FormEvent, to = address) => {
     event?.preventDefault();
     setBusy(true);
     setError(null);
-    const result = await sync.serverInfo(address);
+    const result = await sync.serverInfo(to);
     setBusy(false);
     if ('error' in result) return setError(result.error);
     setServer(result.ok);
@@ -288,6 +298,15 @@ function SignIn({
             Continue
           </Button>
         </div>
+        {sync.localServer && !known && (
+          <LocalServerSetup
+            local={sync.localServer}
+            onReady={(url) => {
+              setAddress(url);
+              void connect(undefined, url);
+            }}
+          />
+        )}
       </form>
     );
   }
@@ -406,6 +425,169 @@ function SignIn({
         </div>
       )}
     </form>
+  );
+}
+
+const SETUP_STEPS: { step: LocalServerProgress['step']; label: string }[] = [
+  { step: 'docker', label: 'Get Docker ready' },
+  { step: 'download', label: 'Download the server' },
+  { step: 'start', label: 'Start it' },
+  { step: 'ready', label: 'Wait until it answers' },
+];
+
+const DOCKER_DESKTOP = 'https://www.docker.com/products/docker-desktop/';
+
+/**
+ * "Set up a server on this computer": the server and its database in Docker, at
+ * http://localhost, started with the computer. Then the person makes the admin account.
+ */
+function LocalServerSetup({
+  local,
+  onReady,
+}: {
+  local: LocalServerPlatform;
+  onReady(url: string): void;
+}) {
+  const [info, setInfo] = useState<LocalServerInfo | null>(null);
+  const [running, setRunning] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [progress, setProgress] = useState<LocalServerProgress | null>(null);
+  const [needsDocker, setNeedsDocker] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    void local.check().then((next) => alive && setInfo(next));
+    const off = local.onProgress(setProgress);
+    return () => {
+      alive = false;
+      off();
+    };
+  }, [local]);
+
+  const start = async () => {
+    setError(null);
+    setChecking(true);
+    const now = await local.check();
+    setChecking(false);
+    setInfo(now);
+    if (now.running && now.url) return onReady(now.url);
+    if (now.docker !== 'ready' && !now.canInstall) return setNeedsDocker(true);
+    setNeedsDocker(false);
+    setRunning(true);
+    setProgress({ step: 'docker' });
+    const result = await local.setup();
+    setRunning(false);
+    if ('error' in result) return setError(result.error);
+    onReady(result.ok.url);
+  };
+
+  const current = SETUP_STEPS.findIndex((s) => s.step === progress?.step);
+  return (
+    <div
+      className="flex flex-col gap-3 border-t border-line pt-4"
+      data-testid="local-server"
+      data-docker={info?.docker}
+    >
+      <div className="flex items-start gap-3">
+        <Server size={18} className="mt-0.5 shrink-0 text-muted" />
+        <div className="flex min-w-0 flex-col gap-1">
+          <span className="font-medium">No server yet?</span>
+          {info?.running && info.url ? (
+            <span className="text-xs text-muted">
+              A server runs on this computer, at {info.url}.
+            </span>
+          ) : (
+            <span className="text-xs text-muted">
+              Run one on this computer: Workspace downloads it, starts it, and starts it again with
+              your computer. Your apps and browser here reach it at http://localhost.
+              {info?.canInstall &&
+                info.docker !== 'ready' &&
+                ' Docker is installed first; your computer asks for your password.'}
+            </span>
+          )}
+        </div>
+      </div>
+
+      {running && (
+        <ol className="flex flex-col gap-1.5 pl-1" data-testid="local-server-steps">
+          {SETUP_STEPS.map((s, i) => (
+            <li
+              key={s.step}
+              className={cn(
+                'flex items-center gap-2 text-sm',
+                i > current ? 'text-faint' : 'text-fg',
+              )}
+              data-state={i < current ? 'done' : i === current ? 'running' : 'waiting'}
+            >
+              {i < current ? (
+                <Check size={14} className="text-success" />
+              ) : i === current ? (
+                <Loader2 size={14} className="animate-spin text-accent" />
+              ) : (
+                <Circle size={14} />
+              )}
+              {s.label}
+            </li>
+          ))}
+          {progress?.detail && (
+            <li
+              className="truncate pl-6 font-mono text-xs text-muted"
+              data-testid="local-server-detail"
+              title={progress.detail}
+            >
+              {progress.detail}
+            </li>
+          )}
+        </ol>
+      )}
+
+      {needsDocker && info && (
+        <div
+          className="rounded-lg border border-line p-3 text-sm"
+          data-testid="local-server-docker"
+        >
+          {info.docker === 'missing' ? (
+            <>
+              Workspace runs its server in Docker. Install{' '}
+              <a
+                href={DOCKER_DESKTOP}
+                target="_blank"
+                rel="noreferrer"
+                className="text-accent hover:underline"
+              >
+                Docker Desktop
+              </a>{' '}
+              (free for personal use), open it once, then come back here.
+            </>
+          ) : info.docker === 'not-running' ? (
+            'Docker is installed but not running. Open Docker Desktop, wait until it says it’s running, then try again.'
+          ) : (
+            'This account can’t use Docker. Ask whoever set it up to add you to the “docker” group, then sign out and in again.'
+          )}
+        </div>
+      )}
+
+      <ErrorText error={error} />
+      <div className="flex justify-end">
+        <Button
+          type="button"
+          className="border border-line"
+          data-testid="local-server-setup"
+          disabled={running || checking}
+          onClick={() => void start()}
+        >
+          {(running || checking) && <Loader2 size={14} className="animate-spin" />}
+          {info?.running
+            ? 'Use the server on this computer'
+            : needsDocker
+              ? 'Check again'
+              : error
+                ? 'Try again'
+                : 'Set up a server on this computer'}
+        </Button>
+      </div>
+    </div>
   );
 }
 

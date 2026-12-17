@@ -170,7 +170,7 @@ The first release is a release candidate, `1.0.0-rc.1`.
 | Ubuntu 24.04+      | `workspace-app_<version>_amd64.deb`                              | In a terminal: `cd ~/Downloads`, then `sudo apt install ./workspace-app_*_amd64.deb` ([step by step](docs/desktop.md#install-the-downloaded-deb)) |
 | Ubuntu, other ways | AppImage, Snap or Flatpak                                        | See [Install](docs/desktop.md#install) in the desktop guide                                                                                       |
 | The calendar too   | `Workspace-Calendar-Setup-<version>.exe` or `workspace-calendar` | Same as above ([calendar guide](docs/calendar-app/README.md#install))                                                                             |
-| A server           | Docker Compose on any Linux machine                              | [Self-hosting guide](docs/self-hosting.md), below in short                                                                                        |
+| A server           | Nothing more                                                     | In the app: **Sync** → **Set up a server on this computer**, or one command on a Linux server (below)                                             |
 
 - **Windows:** the installers aren't signed yet, so SmartScreen may say "Windows protected your
   PC": choose **More info**, then **Run anyway**.
@@ -182,18 +182,22 @@ The first release is a release candidate, `1.0.0-rc.1`.
 
 ### Your own server
 
-On a Linux machine with Docker and a domain name:
+- **On this computer:** open **Sync** in the sidebar and choose **Set up a server on this
+  computer**. Workspace gets Docker ready, downloads the server and starts it; you create the
+  admin account and your workspace goes up. On Windows, install
+  [Docker Desktop](https://www.docker.com/products/docker-desktop/) first.
+- **On a server with a domain** (its DNS pointing at it), one command:
 
-```sh
-git clone https://github.com/Ariehant/Workspace.git
-cd Workspace/infra
-cp .env.example .env   # set DOMAIN and POSTGRES_PASSWORD
-docker compose up -d
-```
+  ```sh
+  curl -fsSL https://raw.githubusercontent.com/Ariehant/Workspace/main/infra/install.sh \
+    | sudo bash -s -- --domain notes.example.com
+  ```
 
-`https://<your domain>` then serves the web app, with a certificate. On a desktop, open **Sync**
-in the sidebar and enter the same address. The first account becomes the admin. Single sign-on,
-email, S3 storage and backups are in the [self-hosting guide](docs/self-hosting.md).
+  `https://notes.example.com` then serves the web app, with a certificate. On a desktop, open
+  **Sync** and enter the same address.
+
+The first account becomes the admin. Single sign-on, email, S3 storage and backups are in the
+[self-hosting guide](docs/self-hosting.md).
 
 ## Get started
 

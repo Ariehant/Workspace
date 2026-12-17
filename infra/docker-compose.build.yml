@@ -1,0 +1,7 @@
+# Build the server image from this repository instead of downloading it:
+#   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+services:
+  server:
+    build:
+      context: ..
+      dockerfile: apps/server/Dockerfile

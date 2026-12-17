@@ -361,7 +361,7 @@ jobs:
       - name: Start the stack (attachments in S3 via SeaweedFS)
         working-directory: infra
         run: |
-          printf 'DOMAIN=localhost\nSIGNUP=open\nPOSTGRES_PASSWORD=ci-password\nS3_ACCESS_KEY_ID=workspace\nS3_SECRET_ACCESS_KEY=ci-secret-key\n' > .env
+          printf 'SERVER_IMAGE=workspace-server:latest\nDOMAIN=localhost\nSIGNUP=open\nPOSTGRES_PASSWORD=ci-password\nS3_ACCESS_KEY_ID=workspace\nS3_SECRET_ACCESS_KEY=ci-secret-key\n' > .env
           docker compose -f docker-compose.yml -f docker-compose.s3.yml -f docker-compose.ci.yml up -d --no-build --wait
       - name: Smoke-test through Caddy (HTTPS)
         run: |
@@ -391,10 +391,56 @@ jobs:
           docker compose -f infra/docker-compose.yml -f infra/docker-compose.s3.yml down -v
           sudo apt-get update -q && sudo apt-get install -y -q age
           bash scripts/restore-drill.sh
+      # The one-command setup for one computer (the desktop's "Set up a server on this
+      # computer" runs the same files), on the image built above: it starts, answers, and a
+      # second run keeps its secrets.
+      - name: install.sh --local
+        run: |
+          bash infra/install.sh --local --port 3300 --dir "$RUNNER_TEMP/local" --image workspace-server:latest
+          curl -sf http://localhost:3300/api/ready | grep '"ok":true'
+          curl -sf http://localhost:3300/api/auth/config | grep '"needsSetup":true'
+          cp "$RUNNER_TEMP/local/.env" "$RUNNER_TEMP/first.env"
+          bash infra/install.sh --local --port 3300 --dir "$RUNNER_TEMP/local"
+          diff "$RUNNER_TEMP/first.env" "$RUNNER_TEMP/local/.env"
       - name: Logs
         if: failure()
         working-directory: infra
         run: docker compose -f docker-compose.yml -f docker-compose.s3.yml logs
+
+  # The server image of main's latest commit, for linux/amd64 and linux/arm64, at
+  # ghcr.io/ariehant/workspace-server:main (releases add their version and `latest`: release.yml).
+  # infra/install.sh and the desktop's "Set up a server on this computer" use it until there's
+  # a release.
+  server-image:
+    name: Publish the server image (main)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [check, server]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: apps/server/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ghcr.io/ariehant/workspace-server:main
+            ghcr.io/ariehant/workspace-server:main-${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=AGPL-3.0-or-later
 
   # The latest build of main, as a pre-release anyone can download without building: the .deb,
   # AppImage and Windows installer of Workspace and of Workspace Calendar, as the package jobs

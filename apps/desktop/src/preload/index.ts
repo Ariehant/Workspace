@@ -16,6 +16,8 @@ import {
   type FileRef,
   type LocalAgentChange,
   type LocalAgentsInfo,
+  type LocalServerInfo,
+  type LocalServerProgress,
   type LinkPreview,
   type Result,
   type SyncEnable,
@@ -222,6 +224,12 @@ const api = {
     syncNow: (): Promise<Result> => ipcRenderer.invoke(IPC.syncNow),
     team: (request: TeamRequest): Promise<Result<unknown>> =>
       ipcRenderer.invoke(IPC.syncTeam, request),
+    localServer: {
+      check: (): Promise<LocalServerInfo> => ipcRenderer.invoke(IPC.localServerCheck),
+      setup: (): Promise<Result<{ url: string }>> => ipcRenderer.invoke(IPC.localServerSetup),
+      onProgress: (listener: (progress: LocalServerProgress) => void): Unsubscribe =>
+        on(IPC.localServerProgress, listener),
+    },
   },
   desktop: {
     get: (): Promise<DesktopInfo> => ipcRenderer.invoke(IPC.desktopGet),
