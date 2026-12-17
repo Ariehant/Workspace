@@ -100,8 +100,8 @@ Set `PERF_RESULTS=<file>` to record the results as JSON, and compare two runs wi
      files and the apt repository.
 6. Other secrets:
    - `SNAPCRAFT_STORE_CREDENTIALS` uploads the snap to the stable channel;
-   - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_API_KEY` and `GOOGLE_PROJECT_NUMBER` build
-     in the apps' own Google client ([how to make it](docs/google-oauth.md)).
+   - `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` build in Workspace Calendar's own Google client
+     ([how to make it](docs/google-oauth.md)).
 
    Without them those steps are skipped, and the workflow log says so.
 

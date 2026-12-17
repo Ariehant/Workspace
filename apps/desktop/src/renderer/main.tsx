@@ -69,11 +69,6 @@ const platform: Platform = {
   fileUrl: (id) => `ws-file://${id}`,
   openFile: (id) => void api.files.open(id),
   linkPreview: (url) => api.linkPreview(url),
-  google: {
-    ...api.google,
-    // Fetched by the main process with the account's token.
-    thumbnailUrl: (fileId) => `ws-file://drive/${encodeURIComponent(fileId)}`,
-  },
   // Served by the main process: files granted on this computer only.
   linkedFiles: api.linkedFiles,
   backlinks: (id) => api.links.backlinks(id),

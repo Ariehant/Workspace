@@ -82,9 +82,7 @@ import { useApp } from '../context';
 import { useNavigation } from '../navigation';
 import { useCanEditProperties, useDatabase } from './hooks';
 import { runButton } from '../buttons/run-button';
-import { setDrivePickProblem } from '../connections';
 import type { Platform } from '../platform';
-import { openSettings } from '../settings/open';
 
 // --- Icons and pills -------------------------------------------------------------------
 
@@ -1042,8 +1040,7 @@ function PersonEditor({ handle, row, property, ctx }: CellEditorProps) {
 function openFileValue(platform: Platform, file: FileValue) {
   if (file.id) return platform.openFile(file.id);
   if (file.drive && isDriveFileId(file.drive.fileId)) {
-    if (platform.google) void platform.google.open(file.drive.fileId);
-    else window.open(driveOpenUrl(file.drive.fileId), '_blank', 'noopener');
+    window.open(driveOpenUrl(file.drive.fileId), '_blank', 'noopener');
     return;
   }
   if (file.linked) {
@@ -1137,39 +1134,6 @@ function FilesEditor({ handle, row, property }: CellEditorProps) {
         >
           <FileSymlink size={14} className="text-muted" />
           Link a file on this computer
-        </button>
-      )}
-      {platform.google && (
-        <button
-          type="button"
-          className="flex h-8 w-full items-center gap-2 rounded px-2 text-left hover:bg-hover"
-          onClick={() =>
-            void platform.google!.pick().then((result) => {
-              if ('error' in result) {
-                setDrivePickProblem(
-                  result.error === 'notConnected'
-                    ? 'Connect Google Drive to link its files.'
-                    : result.error,
-                );
-                openSettings('connections');
-                return;
-              }
-              if (!result.ok.length) return;
-              const current =
-                (cellValue(handle.row(row.id) ?? row, property) as FileValue[] | null) ?? [];
-              write([
-                ...current,
-                ...result.ok.map((ref) => ({
-                  name: ref.name,
-                  mime: ref.mimeType,
-                  drive: { fileId: ref.fileId },
-                })),
-              ]);
-            })
-          }
-        >
-          <HardDrive size={14} className="text-muted" />
-          From Google Drive
         </button>
       )}
       <label className="flex h-8 cursor-pointer items-center gap-2 rounded px-2 hover:bg-hover">

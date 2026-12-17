@@ -19,7 +19,6 @@ export type SettingsSection =
   | 'notifications'
   | 'emoji'
   | 'linkedFolders'
-  | 'connections'
   | 'integrations'
   | 'desktop'
   | 'localAgents'

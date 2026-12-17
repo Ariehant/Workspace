@@ -25,11 +25,12 @@ If you choose to connect a Google account:
 - **Workspace Calendar** asks to see your list of calendars and to read and change their
   events. It shows them, and sends the changes you make. It keeps a copy of the events you chose
   on your computer, so it works offline.
-- **Workspace** asks for `drive.file`: it can see only the Drive files you pick with Google's
-  Picker. It keeps their name, kind, size and dates on your computer, to show them in your pages.
+- **Workspace** doesn't sign in to Google itself. Google Drive is one of your server's
+  integrations: you connect your own account there, and your server talks to Google for you
+  (see the [integrations guide](docs/integrations.md)).
 - Data from Google goes only between your computer and Google. It isn't sent to the developers
   or to anyone else, isn't used for advertising, and isn't used to train any model.
-- You can disconnect at any time: **Disconnect** (Workspace, Settings → Connections) or remove
+- You can disconnect at any time: **Disconnect** (Workspace, Settings → Integrations) or remove
   the account (Workspace Calendar, its ⋯ menu). That removes the sign-in and the copied data
   from your computer. You can also remove the apps' access in your
   [Google account](https://myaccount.google.com/permissions).

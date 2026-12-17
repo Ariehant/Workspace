@@ -125,7 +125,7 @@ describe('linked files', () => {
     expect(ids(linkedEditor({ pick: async () => [] }), 'pointer')[0]).toBe('linkedFile');
   });
 
-  it('Google Drive files only where the host connects to Drive', () => {
+  it('no Google Drive picker: Drive is reached through the integrations', () => {
     const editor = (drive: unknown) =>
       ({
         storage: { uiBridge: { ref: { current: { services: { drive } } } } },
@@ -135,8 +135,7 @@ describe('linked files', () => {
     const ids = (e: Editor, query: string) =>
       searchBlocks(query, slashBlocks(e, query)).map((b) => b.id);
     expect(ids(editor(undefined), 'google drive')).not.toContain('driveFile');
-    expect(ids(editor({ pick: async () => [] }), 'google drive')[0]).toBe('driveFile');
-    expect(ids(editor({ pick: async () => [] }), 'gdrive')[0]).toBe('driveFile');
+    expect(ids(editor({ pick: async () => [] }), 'gdrive')).not.toContain('driveFile');
   });
 });
 
