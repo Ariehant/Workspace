@@ -77,8 +77,8 @@ Set `PERF_RESULTS=<file>` to record the results as JSON, and compare two runs wi
    tag (`node scripts/version.mjs set`), then:
    - builds Workspace (`.deb`, AppImage, Snap, Flatpak) and Workspace Calendar (`.deb`,
      AppImage) on Linux, and both apps' Windows installers;
-   - checks that the AppImages and the installed Windows apps update themselves to a newer
-     build;
+   - checks that the AppImages, the installed `.deb`s and the installed Windows apps update
+     themselves to a newer build;
    - installs each package in a clean system (the `.deb`s on Ubuntu 24.04 and 26.04, the
      installers silently on Windows) and starts it;
    - publishes the GitHub release with checksums, then the update feed, then (releases only) the
@@ -91,8 +91,9 @@ Set `PERF_RESULTS=<file>` to record the results as JSON, and compare two runs wi
 4. A release candidate is a GitHub pre-release only: no apt repository, no store.
 5. **Signing** (required: without these secrets the workflow stops before building):
    - `UPDATE_SIGNING_KEY` signs the update feed. The release builds carry its public half, and the
-     AppImages and Windows apps install an update only when its feed file is signed for that app,
-     that platform, that version and that file (`packages/hub/src/update-signature.ts`). Make the
+     AppImages, `.deb`s and Windows apps install an update only when its feed file is signed for
+     that app, that platform, that version and that file (`packages/hub/src/update-signature.ts`;
+     the Linux feed carries two signatures, the AppImage's and the `.deb`'s). Make the
      key once with `node scripts/update-sign.mjs keypair`, on a computer you trust: store
      `UPDATE_SIGNING_KEY` as the repository secret, and keep a copy offline. Apps only trust the
      key they were built with, so a new key means people install the next version by hand.
@@ -109,8 +110,9 @@ Set `PERF_RESULTS=<file>` to record the results as JSON, and compare two runs wi
    release; after that, Flathub's bot proposes each update.
 
 Between releases the apps keep the version of the last one; `pnpm lint` checks that they agree.
-To try the update path locally: `bash scripts/test-appimage-update.sh desktop` (or `calendar`;
-needs `xvfb-run`), and on Windows `pwsh scripts/test-windows-update.ps1 -App desktop`. They sign
+To try the update path locally: `bash scripts/test-appimage-update.sh desktop` and
+`bash scripts/test-deb-update.sh desktop` (or `calendar`; need `xvfb-run`, and the `.deb` one
+installs the app with sudo), and on Windows `pwsh scripts/test-windows-update.ps1 -App desktop`. They sign
 with a throwaway key of their own. A build without `UPDATE_PUBLIC_KEY` (`pnpm package`, CI's
 latest build) doesn't update itself.
 

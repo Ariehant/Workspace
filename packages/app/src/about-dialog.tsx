@@ -28,7 +28,10 @@ function updateText(info: UpdateInfo): string {
     case 'downloading':
       return `Downloading ${info.version}${info.progress !== null ? ` (${info.progress}%)` : ''}…`;
     case 'ready':
-      return `Version ${info.version} is ready. Restart to use it.`;
+      if (info.error) return info.error;
+      return info.asksPassword
+        ? `Version ${info.version} is ready. Restart to use it: your computer asks for your password to install it.`
+        : `Version ${info.version} is ready. Restart to use it.`;
     case 'error':
       return `Couldn’t check for updates: ${info.error ?? 'unknown error'}`;
     default:
@@ -90,7 +93,8 @@ export function AboutDialog({ about, onClose }: { about: AboutPlatform; onClose(
         </p>
         {updates && !updates.supported && (
           <p className="text-muted">
-            This copy updates with your system: apt for the .deb, the Snap Store or Flathub.
+            This copy updates with your system (the Snap Store, Flathub or apt), or by installing a
+            newer version.
           </p>
         )}
         {updates?.supported && (

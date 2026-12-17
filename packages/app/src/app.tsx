@@ -1139,6 +1139,12 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
                   ? {
                       version: updates.version,
                       onRestart: () => platform.about?.updates?.install(),
+                      failed: Boolean(updates.error),
+                      note:
+                        updates.error ||
+                        (updates.asksPassword
+                          ? 'Your computer asks for your password to install it.'
+                          : undefined),
                     }
                   : undefined
               }

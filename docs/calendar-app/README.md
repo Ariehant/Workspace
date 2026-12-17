@@ -27,13 +27,15 @@ Download them from the repository's [Releases](https://github.com/Ariehant/Works
 publishes after its tests pass. CI also builds them for every pull request, as the
 `calendar-linux-packages` and `calendar-windows-installer` artifacts of its run.
 
-**Updates:** the AppImage and the Windows app update themselves: a new version downloads in the
-background, and **Settings → Updates** (or the tray menu) offers **Restart to update**; it's also
-installed the next time the calendar quits. Turn that off, or **Check now**, in Settings →
+**Updates:** the `.deb`, the AppImage and the Windows app update themselves: a new version
+downloads in the background, and **Settings → Updates** (or the tray menu) offers **Restart to
+update**. The AppImage and the Windows app also install it the next time the calendar quits; the
+`.deb` waits for Restart to update, because Ubuntu asks for your password to install it (cancel,
+and nothing changes). Turn that off, or **Check now**, in Settings →
 Updates. Installed from a release candidate (`1.0.0-rc.1`), the calendar gets the next candidates
-and releases; from a release, releases only. The `.deb` updates with the system once it's in the
-project's apt repository (from 1.0.0; see [Install](../desktop.md#install) in the Workspace guide,
-then `sudo apt install workspace-calendar`).
+and releases; from a release, releases only. From the project's apt repository (from 1.0.0; see
+[Install](../desktop.md#install) in the Workspace guide, then `sudo apt install
+workspace-calendar`), it also updates with the system.
 
 ## Connect Workspace
 

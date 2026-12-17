@@ -12,8 +12,44 @@
 import { createHash, createPublicKey, verify, type KeyObject } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 
-/** The feed field that holds the signature. */
+/** The feed field that holds the signature (of the feed's main file: AppImage, installer). */
 export const SIGNATURE_FIELD = 'workspaceSignature';
+/**
+ * The .deb's: the Linux feed lists it next to the AppImage, with its own SHA-512, so it has its
+ * own signature, for the platform `linux-deb`.
+ */
+export const DEB_SIGNATURE_FIELD = 'workspaceSignatureDeb';
+
+/** The field holding the signature for a platform (`win32`, `linux`, `linux-deb`). */
+export const signatureField = (
+  platform: string,
+): typeof SIGNATURE_FIELD | typeof DEB_SIGNATURE_FIELD =>
+  platform === 'linux-deb' ? DEB_SIGNATURE_FIELD : SIGNATURE_FIELD;
+
+/** How this copy is installed, as far as updating itself goes (null: it doesn't). */
+export type InstallKind = 'nsis' | 'appimage' | 'deb';
+
+/**
+ * The installer that put this copy here: the Windows installer, an AppImage, or the .deb
+ * (electron-builder leaves `resources/package-type` saying `deb` in it). A Snap or a Flatpak
+ * updates through its store, even if built from the same files.
+ */
+export function installKind(
+  platform: string,
+  env: Record<string, string | undefined>,
+  packageType: string | null,
+  packaged: boolean,
+): InstallKind | null {
+  if (platform === 'win32') return packaged ? 'nsis' : null;
+  if (platform !== 'linux') return null;
+  if (env.APPIMAGE) return 'appimage';
+  if (env.SNAP || env.FLATPAK_ID) return null;
+  return packaged && packageType?.trim() === 'deb' ? 'deb' : null;
+}
+
+/** The platform an install kind's updates are signed for. */
+export const updatePlatform = (kind: InstallKind | null, platform: string = process.platform) =>
+  kind === 'deb' ? 'linux-deb' : platform;
 
 export type UpdateApp = 'desktop' | 'calendar';
 
@@ -57,6 +93,7 @@ export interface DownloadedUpdate {
   version: string;
   downloadedFile: string;
   [SIGNATURE_FIELD]?: unknown;
+  [DEB_SIGNATURE_FIELD]?: unknown;
 }
 
 /**
@@ -70,7 +107,7 @@ export async function checkUpdate(
   update: DownloadedUpdate,
 ): Promise<string | null> {
   if (!key) return 'this build has no key to check updates with';
-  const signature = update[SIGNATURE_FIELD];
+  const signature = update[signatureField(platform)];
   if (typeof signature !== 'string' || !signature) return 'the update is not signed';
   try {
     const message = updateMessage(
@@ -87,7 +124,7 @@ export async function checkUpdate(
   }
 }
 
-/** electron-updater's updater for the AppImage and Windows, as far as installing goes. */
+/** electron-updater's updater (AppImage, .deb, Windows), as far as installing goes. */
 interface Installer {
   install(isSilent?: boolean, isForceRunAfter?: boolean): boolean;
 }

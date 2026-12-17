@@ -82,8 +82,10 @@ export const DEFAULT_SETTINGS: Settings = {
 
 /** Updates of the calendar itself (the AppImage and the Windows installer). */
 export interface UpdateState {
-  /** This copy updates itself (the .deb updates through apt). */
+  /** This copy updates itself (Windows, the AppImage, the .deb; Snap and Flatpak: their stores). */
   supported: boolean;
+  /** Installing asks for the person's password (the .deb). */
+  asksPassword?: boolean;
   current: string;
   status: 'idle' | 'checking' | 'none' | 'downloading' | 'ready' | 'error';
   /** The version found, downloading or ready. */

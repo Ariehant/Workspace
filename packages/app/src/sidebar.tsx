@@ -144,7 +144,11 @@ export interface SidebarProps {
   /** The keyboard shortcuts. */
   onShortcuts?(): void;
   /** A downloaded update, to restart into. */
-  updateReady?: { version: string; onRestart(): void };
+  /**
+   * A downloaded update. `note` says why the last install didn't happen (the .deb's password was
+   * cancelled) or what installing asks for; it shows as the button's tooltip.
+   */
+  updateReady?: { version: string; onRestart(): void; failed?: boolean; note?: string };
   /** The app's zoom (hosts that have one), in the Appearance menu. */
   zoom?: ZoomPlatform;
   onCollapse(): void;
@@ -457,12 +461,15 @@ export function Sidebar(props: SidebarProps) {
           <button
             type="button"
             onClick={props.updateReady.onRestart}
+            title={props.updateReady.note}
             data-testid="update-ready"
             className="flex h-7 w-full items-center gap-2 rounded-md px-2 text-sm font-medium text-accent hover:bg-hover"
           >
             <CircleArrowUp size={16} />
             <span className="min-w-0 flex-1 truncate text-left">
-              Restart to update to {props.updateReady.version}
+              {props.updateReady.failed
+                ? `Try the update to ${props.updateReady.version} again`
+                : `Restart to update to ${props.updateReady.version}`}
             </span>
           </button>
         )}

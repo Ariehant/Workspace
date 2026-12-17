@@ -173,8 +173,10 @@ export interface AboutPlatform {
 
 /** Where updating this install stands. */
 export interface UpdateInfo {
-  /** This install updates itself (the AppImage; the others update through apt or a store). */
+  /** This install updates itself (Windows, the AppImage, the .deb; Snap and Flatpak: their stores). */
   supported: boolean;
+  /** Installing asks for the person's password (the .deb). */
+  asksPassword?: boolean;
   current: string;
   /** Look for updates by itself. */
   auto: boolean;

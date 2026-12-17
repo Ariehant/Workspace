@@ -277,6 +277,8 @@ function main() {
     quitAndInstall: () => {
       quitting = true;
       Updates.quitAndInstall();
+      // The .deb wasn't installed (its password wasn't given): carry on as before.
+      if (updates.current.status === 'ready' && updates.current.error) quitting = false;
     },
   });
 
