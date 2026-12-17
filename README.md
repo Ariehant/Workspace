@@ -164,13 +164,13 @@ How: [From Notion, connected](docs/desktop.md#from-notion-connected).
 Get the newest version from [Releases](https://github.com/Ariehant/Workspace/releases).
 The first release is a release candidate, `1.0.0-rc.1`.
 
-| You have           | Download                                                         | Then                                                                  |
-| ------------------ | ---------------------------------------------------------------- | --------------------------------------------------------------------- |
-| Windows 10 or 11   | `Workspace-Setup-<version>.exe`                                  | Run it. It installs for your user, no administrator rights needed     |
-| Ubuntu 24.04+      | `workspace-app_<version>_amd64.deb`                              | `sudo apt install ./workspace-app_*_amd64.deb`                        |
-| Ubuntu, other ways | AppImage, Snap or Flatpak                                        | See [Install](docs/desktop.md#install) in the desktop guide           |
-| The calendar too   | `Workspace-Calendar-Setup-<version>.exe` or `workspace-calendar` | Same as above ([calendar guide](docs/calendar-app/README.md#install)) |
-| A server           | Docker Compose on any Linux machine                              | [Self-hosting guide](docs/self-hosting.md), below in short            |
+| You have           | Download                                                         | Then                                                                                                                                              |
+| ------------------ | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Windows 10 or 11   | `Workspace-Setup-<version>.exe`                                  | Run it. It installs for your user, no administrator rights needed                                                                                 |
+| Ubuntu 24.04+      | `workspace-app_<version>_amd64.deb`                              | In a terminal: `cd ~/Downloads`, then `sudo apt install ./workspace-app_*_amd64.deb` ([step by step](docs/desktop.md#install-the-downloaded-deb)) |
+| Ubuntu, other ways | AppImage, Snap or Flatpak                                        | See [Install](docs/desktop.md#install) in the desktop guide                                                                                       |
+| The calendar too   | `Workspace-Calendar-Setup-<version>.exe` or `workspace-calendar` | Same as above ([calendar guide](docs/calendar-app/README.md#install))                                                                             |
+| A server           | Docker Compose on any Linux machine                              | [Self-hosting guide](docs/self-hosting.md), below in short                                                                                        |
 
 - **Windows:** the installers aren't signed yet, so SmartScreen may say "Windows protected your
   PC": choose **More info**, then **Run anyway**.
