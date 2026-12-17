@@ -274,39 +274,16 @@ The page keeps a pointer: the file's name, size and date, and where it is.
 
 ## Google Drive
 
-`/google drive` links files from Google Drive into a page, picked with Google's own Picker.
-Each becomes a card with its name, kind, size and date, kept current while Drive is connected
-(renamed, changed, deleted); it opens in Drive. Workspace asks Google only for `drive.file`:
-it can see the files you pick and nothing else in your Drive. The sign-in stays on this
-computer, encrypted by the system keyring; with no secure keyring, it lasts until Workspace
-quits.
+Google Drive is one of your server's [integrations](integrations.md): once your workspace syncs
+with a server and Drive is turned on there, connect your Google account in Settings →
+**Integrations**. Then a Drive link you paste shows a preview, `/` → **From an integration**
+inserts from Drive, and **Ctrl+K** searches it too. The desktop doesn't sign in to Google on its
+own.
 
-**Connect it:** Settings → Connections → **Connect Google Drive…**, and allow it in the
-browser. The packages CI and releases make have Workspace's own Google client built in
-([how it's set up](google-oauth.md)).
-
-**Your own Google client (optional,** and needed in a build without one, such as a local
-`pnpm package`): Settings → Connections → **Use my own Google client…**, after this, once:
-
-1. In the [Google Cloud console](https://console.cloud.google.com/), create a project (or use
-   one) and note its **project number** (Dashboard → Project info).
-2. **APIs & Services → Library:** enable the **Google Drive API** and the **Google Picker
-   API**.
-3. **OAuth consent screen:** user type External (or Internal in a Google Workspace
-   organisation), the app's name and your email; under scopes add `.../auth/drive.file`. While
-   the app is "Testing", add yourself as a test user; publish it (no review is needed for
-   `drive.file`) so the sign-in doesn't lapse after 7 days.
-4. **Credentials → Create credentials → OAuth client ID**, type **Desktop app**: note the
-   client ID and client secret (for a desktop app it isn't kept secret).
-5. **Credentials → Create credentials → API key**, restricted to the Google Picker API.
-6. In Workspace: **Settings → Connections**, enter the four, **Save**, then **Connect Google
-   Drive…** and allow it in the browser. **Use Workspace's client** goes back to the built-in
-   one (you then connect again).
-
-A test run can bring the client by environment instead (`WORKSPACE_GOOGLE_CLIENT_ID`,
-`WORKSPACE_GOOGLE_CLIENT_SECRET`, `WORKSPACE_GOOGLE_API_KEY`, `WORKSPACE_GOOGLE_APP_ID`).
-**Disconnect** in Settings signs out and tells Google; the cards keep what they last knew.
-On the web app and on computers not connected, a card shows that and links to Drive.
+Drive files linked into pages by an earlier version stay as cards: each shows the name, kind,
+size and date it had when it was linked, and opens the file in Drive. Updating to this version
+forgets that older sign-in on this computer; you can also remove Workspace's access in your
+[Google account](https://myaccount.google.com/permissions).
 
 ## Several workspaces
 

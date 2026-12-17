@@ -15,7 +15,6 @@ import {
   Columns4,
   FilePlus2,
   FileSymlink,
-  HardDrive,
   Heading1,
   Heading2,
   Heading3,
@@ -38,8 +37,7 @@ import {
   Workflow,
   type LucideIcon,
 } from 'lucide-react';
-import type { DriveFileRef, LinkedFileRef } from '@workspace/core';
-import { replaceWithDriveFiles } from '../nodes/drive-file';
+import type { LinkedFileRef } from '@workspace/core';
 import { replaceWithLinkedFiles } from '../nodes/linked-file';
 import { insertBlockEquation, insertInlineEquation } from '../nodes/math';
 import type { ToggleLevel } from '../nodes/toggle';
@@ -610,33 +608,15 @@ export function propertyBlocks(editor: Editor): BlockDefinition[] {
 export function slashBlocks(editor: Editor, query = ''): BlockDefinition[] {
   const services = editor.storage.uiBridge.ref.current.services;
   const linked = services?.linkedFiles ? [LINKED_FILE] : [];
-  const drive = services?.drive ? [DRIVE_FILE] : [];
   const integrations = services?.integrations ? [FROM_INTEGRATION] : [];
   return [
     ...BLOCKS,
     ...linked,
-    ...drive,
     ...integrations,
     ...propertyBlocks(editor),
     ...actionBlocks(editor, query, CONVERTIBLE_BLOCKS),
   ];
 }
-
-/** A Google Drive file (Phase 8 N9), picked with Google's Picker: where the host connects. */
-const DRIVE_FILE: BlockDefinition = {
-  id: 'driveFile',
-  title: 'Google Drive file',
-  description: 'Link files from Google Drive.',
-  keywords: ['drive', 'google', 'gdrive', 'docs', 'sheets', 'slides', 'cloud'],
-  icon: HardDrive,
-  group: 'media',
-  prepare: async (editor) => {
-    const refs = await editor.storage.uiBridge.ref.current.services?.drive?.pick();
-    return refs?.length ? { refs } : null;
-  },
-  apply: (chain, { refs }) => chain.command(replaceWithDriveFiles(refs as DriveFileRef[])),
-  ...insertOnly,
-};
 
 /**
  * An app's answer (Phase 9): a tool that reads, from one of the person's connected apps

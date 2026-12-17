@@ -19,7 +19,6 @@ import { CAPTURE_ARG, DesktopService, HIDDEN_ARG, registerDesktopIpc } from './d
 import { LockService, registerLockIpc } from './lock';
 import { asideDir, registerExport } from './export';
 import { registerFileScheme, registerFiles } from './files';
-import { registerGoogle } from './google';
 import { registerLinkedFiles } from './linked-files';
 import { registerImport } from './import';
 import { registerIpc } from './ipc';
@@ -437,7 +436,9 @@ app.whenReady().then(() => {
     onImported: () => sync.fileAdded(),
   });
   registerLinkedFiles(store, dataDir);
-  registerGoogle(store);
+  // Google Drive is reached through the server's integration now: forget the sign-in an older
+  // version kept here (its refresh token and the person's own client).
+  for (const key of ['google.account', 'google.client']) store.deleteSetting(key);
   sync.start();
   // Back from sleep: reconnect now rather than at the next backoff step.
   powerMonitor.on('resume', () => sync.retryNow());

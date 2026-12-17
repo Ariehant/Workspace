@@ -1,5 +1,5 @@
 /**
- * Secrets this app keeps (the sync session token, Google's refresh token): saved encrypted by
+ * Secrets this app keeps (the sync session token): saved encrypted by
  * the system keyring (Electron's `safeStorage`) where there is one. Without one they're kept in
  * memory for this run only (the person signs in again after a restart): never written as plain
  * text, nor with Linux's `basic_text` "encryption", whose key is the same on every computer.

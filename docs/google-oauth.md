@@ -1,26 +1,27 @@
 # Workspace's own Google client (for the maintainers)
 
-Workspace and Workspace Calendar can sign in to Google with a client of their own, built into
-the packages CI makes, so people only click **Sign in with Google**. Without it, each person has
+Workspace Calendar can sign in to Google with a client of its own, built into the packages CI
+makes, so people only click **Sign in with Google**. Without it, each person has
 to make a Google Cloud project and paste its client into Settings (they still can, to use their
 own). This page is the one-time setup of that client, and getting it verified by Google.
 
 **What the apps ask Google for:**
 
-| App                | Scopes                                                                                            | Google's class                 |
-| ------------------ | ------------------------------------------------------------------------------------------------- | ------------------------------ |
-| Workspace Calendar | `openid`, `email`, `calendar.calendarlist.readonly`, `calendar.events`                            | **sensitive**: needs verifying |
-| Workspace          | `openid`, `email`, `drive.file` (only the files the person picks), and the Picker with an API key | not sensitive                  |
+| App                | Scopes                                                                 | Google's class                 |
+| ------------------ | ---------------------------------------------------------------------- | ------------------------------ |
+| Workspace Calendar | `openid`, `email`, `calendar.calendarlist.readonly`, `calendar.events` | **sensitive**: needs verifying |
 
 Sensitive scopes need Google's verification before anyone outside your test users can sign in.
-Neither app asks for a _restricted_ scope, so no security assessment is needed.
+The calendar asks for no _restricted_ scope, so no security assessment is needed.
+
+The Workspace app itself doesn't sign in to Google: Google Drive is one of the server's
+integrations, with a client each server's owner registers ([how](integrations.md#registering-workspace-with-slack-or-google)).
 
 ## 1. The project and the client
 
 1. In the [Google Cloud console](https://console.cloud.google.com/), create a project (for
    example "Workspace apps"). Note its **project number** (Dashboard → Project info).
-2. **APIs & Services → Library:** enable the **Google Calendar API**, the **Google Drive API**
-   and the **Google Picker API**.
+2. **APIs & Services → Library:** enable the **Google Calendar API**.
 3. **Google Auth Platform → Branding** (the OAuth consent screen):
    - App name: Workspace. User support email and developer contact: yours.
    - App logo: `apps/desktop/build/icon.png` (Google reviews it).
@@ -33,23 +34,19 @@ Neither app asks for a _restricted_ scope, so no security assessment is needed.
 5. **Data access:** add the scopes in the table above.
 6. **Clients → Create client**, type **Desktop app**, name "Workspace desktop". Note the
    **client ID** and **client secret**. A desktop client's secret isn't a secret (every installed
-   copy has it; Google says so), and both apps sign in with PKCE.
-7. **APIs & Services → Credentials → Create credentials → API key** for the Picker. Restrict it
-   to the **Google Picker API**.
+   copy has it; Google says so), and the calendar signs in with PKCE.
 
 ## 2. Into the builds
 
 In GitHub, **Settings → Secrets and variables → Actions → New repository secret**, add:
 
-| Secret                  | Value                                          |
-| ----------------------- | ---------------------------------------------- |
-| `GOOGLE_CLIENT_ID`      | the client ID (`….apps.googleusercontent.com`) |
-| `GOOGLE_CLIENT_SECRET`  | the client secret                              |
-| `GOOGLE_API_KEY`        | the Picker's API key                           |
-| `GOOGLE_PROJECT_NUMBER` | the project number                             |
+| Secret                 | Value                                          |
+| ---------------------- | ---------------------------------------------- |
+| `GOOGLE_CLIENT_ID`     | the client ID (`….apps.googleusercontent.com`) |
+| `GOOGLE_CLIENT_SECRET` | the client secret                              |
 
-The package jobs in CI and the Release workflow pass them to the build (`electron.vite.config.ts`
-in each app), so the next `latest-build` and the next release have the client. Builds without
+The package jobs in CI and the Release workflow pass them to the build (the calendar's
+`electron.vite.config.ts`), so the next `latest-build` and the next release have the client. Builds without
 the secrets (a fork, a local `pnpm package`) work as before: people set up their own client.
 For a local build with the client, set the same variables in the environment.
 

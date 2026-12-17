@@ -20,7 +20,6 @@ import { useNavigation } from './navigation';
 import { observePeople, readPeople } from './people';
 import { editButton } from './buttons/button-dialog';
 import { runButton } from './buttons/run-button';
-import { setDrivePickProblem } from './connections';
 import { openSettings } from './settings/open';
 import { insertFromIntegration } from './integrations-insert';
 
@@ -110,25 +109,6 @@ export function useEditorServices(
         (team ? (await team.integrationPreview(url).catch(() => null))?.preview : null) ??
         platform.linkPreview(url),
       integrations: team ? { insert: insertFromIntegration } : undefined,
-      drive: platform.google && {
-        pick: async () => {
-          const result = await platform.google!.pick();
-          if ('ok' in result) return result.ok;
-          // Not connected (or no Picker key): Settings says what's missing.
-          setDrivePickProblem(
-            result.error === 'notConnected'
-              ? 'Connect Google Drive to link its files.'
-              : result.error,
-          );
-          openSettings('connections');
-          return [];
-        },
-        status: (fileId) => platform.google!.status(fileId),
-        open: (fileId) => platform.google!.open(fileId),
-        setUp: () => openSettings('connections'),
-        subscribe: (listener) => platform.google!.onChange(listener),
-        thumbnailUrl: platform.google.thumbnailUrl,
-      },
       renderFilePreview: (source) => (
         <Suspense fallback={<p className="text-sm text-muted">Opening the preview…</p>}>
           <FilePreview {...source} />

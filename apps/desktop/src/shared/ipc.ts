@@ -51,15 +51,6 @@ export const IPC = {
   linkedFolderForget: 'linked:folder-forget',
   /** renderer -> main, sync: this run's key for linked previews. */
   linkedPreviewKey: 'linked:preview-key',
-  googleState: 'google:state',
-  googleConfigure: 'google:configure',
-  googleUseBuiltIn: 'google:use-built-in',
-  googleConnect: 'google:connect',
-  googleDisconnect: 'google:disconnect',
-  googleChanged: 'google:changed',
-  drivePick: 'drive:pick',
-  driveStatus: 'drive:status',
-  driveOpen: 'drive:open',
   backlinks: 'links:backlinks',
   remindersUpcoming: 'reminders:upcoming',
   eventsUpcoming: 'events:upcoming',
@@ -246,13 +237,7 @@ export interface UpdateState {
 }
 
 /** An attachment stored in the workspace (see FileStore). */
-export type {
-  DriveFileRef,
-  DriveFileStatus,
-  GoogleClientConfig,
-  GoogleState,
-  LinkedFileStatus,
-} from '@workspace/core';
+export type { LinkedFileStatus } from '@workspace/core';
 
 export interface FileRef {
   id: string;
