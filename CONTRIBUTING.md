@@ -18,7 +18,7 @@ the end-to-end tests on a machine without a display, use `xvfb-run`.
 
 ## Where things are
 
-The [README](README.md#architecture) has a map of the packages. In short: `apps/` are the things
+[Developing Workspace](docs/development.md#architecture) has a map of the packages. In short: `apps/` are the things
 you run (desktop, server, web), `packages/` are the libraries they share, and `infra/` deploys
 the server. The design and the reasons behind it are in [docs/PLAN.md](docs/PLAN.md), and each
 phase's plan and notes (what changed from the plan, and why) are in `docs/PHASE*.md`.
