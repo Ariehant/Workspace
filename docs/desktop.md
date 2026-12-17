@@ -85,7 +85,8 @@ Your browser saves it to your **Downloads** folder.
 5. Open **Show Apps**, search for **Workspace** and open it (right-click → **Pin to Dash** keeps
    it there). From a terminal, run `workspace-app`.
 
-Double-clicking the `.deb` opens App Center instead, which may refuse or warn about a package from
+If apt stops with an error, see [Troubleshooting](#troubleshooting). Double-clicking the `.deb`
+opens App Center instead, which may refuse or warn about a package from
 outside its store; the terminal always works.
 
 **What the `.deb` sets up:** Workspace in the applications menu, with **Quick capture** on its
@@ -613,6 +614,12 @@ with its own date or number format keeps it.
 
 - **The app doesn't start from a terminal as root** (containers, CI): Chromium refuses its
   sandbox as root. Run as a normal user, or pass `--no-sandbox` for a one-off test.
+- **`sudo apt install` says "dpkg was interrupted, you must manually run 'sudo dpkg --configure -a'"**:
+  an earlier install or system update stopped halfway, and apt won't install anything until it's
+  finished. Run `sudo dpkg --configure -a` and let it finish (if it reports errors, run
+  `sudo apt --fix-broken install`), then install the `.deb` again.
+- **`sudo apt install` says "Could not get lock /var/lib/dpkg/lock-frontend"**: a system update is
+  running in the background. Wait for it (or close Software Updater) and try again.
 - **The AppImage closes at once:** install `libfuse2t64`, or use the `.deb` (see
   [Install](#install)).
 - **Main-process errors:** run `workspace-app` from a terminal to see its log.
