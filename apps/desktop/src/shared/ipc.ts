@@ -105,6 +105,9 @@ export const IPC = {
   /** Teammates over SSH: the gateway's settings, the router mapping (UPnP). */
   localServerSshGet: 'local-server:ssh-get',
   localServerSshSet: 'local-server:ssh-set',
+  localServerRelaySet: 'local-server:relay-set',
+  localServerRelayRemove: 'local-server:relay-remove',
+  localServerRelayCheck: 'local-server:relay-check',
   /** Pause syncing (signed in, nothing sent or received) and resume. */
   syncPause: 'sync:pause',
   syncResume: 'sync:resume',
@@ -211,6 +214,8 @@ export interface SavedServerInfo {
   ssh?: {
     host: string;
     port: number;
+    /** The VPS it goes through, if any. */
+    relay?: string | null;
     state: 'connecting' | 'connected' | 'offline';
     error?: string | null;
   } | null;
@@ -355,7 +360,22 @@ export interface TeammatesSsh extends LocalServerSsh {
     localAddress: string | null;
     error: string | null;
   };
+  /** Through a VPS of yours, when set up (teammates' invite codes then go through it). */
+  relay: TeammatesRelay | null;
 }
+
+/** The relay on a VPS: where it is, and the port on its loopback the server listens on. */
+export interface TeammatesRelay {
+  host: string;
+  port: number;
+  user: string;
+  /** The VPS's host key, `SHA256:…` */
+  fingerprint: string;
+  remotePort: number;
+}
+
+/** Whether the server answers through the relay (`error` says why not). */
+export type RelayCheck = { state: 'connected' } | { state: 'offline'; error: string };
 
 export type LocalServerStep = 'docker' | 'download' | 'start' | 'ready';
 

@@ -130,6 +130,47 @@ describe('config', () => {
     );
   });
 
+  it('reads the SSH gateway and its VPS relay, all of the relay or none', () => {
+    const body = 'b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAAB'.repeat(4);
+    const relay = {
+      SSH_RELAY_HOST: 'vps.example.net',
+      SSH_RELAY_USER: 'relay',
+      SSH_RELAY_FINGERPRINT: `SHA256:${'A'.repeat(42)}Q`,
+      SSH_RELAY_REMOTE_PORT: '41234',
+      SSH_RELAY_KEY: body,
+      SSH_RELAY_JOIN_KEY: body,
+    };
+    const config = loadConfig({ DATABASE_URL: 'postgres://db/w', SSH_PORT: '2222', ...relay });
+    expect(config.ssh).toMatchObject({
+      port: 2222,
+      publicHost: null,
+      relay: {
+        host: 'vps.example.net',
+        port: 22,
+        user: 'relay',
+        remotePort: 41234,
+        key: expect.stringMatching(/^-----BEGIN OPENSSH PRIVATE KEY-----\n/),
+      },
+    });
+    expect(loadConfig({ DATABASE_URL: 'postgres://db/w' }).ssh).toBeNull();
+    const problems = (env: Record<string, string>) => {
+      try {
+        loadConfig({ DATABASE_URL: 'postgres://db/w', ...env });
+        return '';
+      } catch (error) {
+        return (error as Error).message;
+      }
+    };
+    expect(problems(relay)).toContain('SSH_RELAY_HOST needs SSH_PORT');
+    expect(problems({ SSH_PORT: '2222', ...relay, SSH_RELAY_USER: '-oX' })).toContain(
+      'SSH_RELAY_USER',
+    );
+    expect(problems({ SSH_PORT: '2222', ...relay, SSH_RELAY_KEY: '' })).toContain('SSH_RELAY_KEY');
+    expect(problems({ SSH_PORT: '2222', ...relay, SSH_RELAY_REMOTE_PORT: '' })).toContain(
+      'SSH_RELAY_REMOTE_PORT',
+    );
+  });
+
   it('reads the mail server for invites', () => {
     expect(
       loadConfig({

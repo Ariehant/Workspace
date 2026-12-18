@@ -394,6 +394,7 @@ export class SyncService {
           ? {
               host: server.ssh.host,
               port: server.ssh.port,
+              relay: server.ssh.relay?.host ?? null,
               ...(this.tunnels.state(server.id) ?? { state: 'offline' as const, error: null }),
             }
           : null,
@@ -1177,11 +1178,23 @@ export class SyncService {
   async join(request: SyncJoin): Promise<Result<{ workspace: string }>> {
     const code = decodeInviteCode(request.code);
     if (!code) return { error: 'That isn’t an invite code. Copy all of it, starting with wsinv1:' };
-    const target = { host: code.host, port: code.port, fingerprint: code.fingerprint };
-    // The same server joined before keeps its address here.
-    const before = this.servers
-      .list()
-      .find((s) => s.ssh?.host === code.host && s.ssh.port === code.port);
+    const relay = code.relay
+      ? {
+          host: code.relay.host,
+          port: code.relay.port,
+          user: code.relay.user,
+          fingerprint: code.relay.fingerprint,
+          remotePort: code.relay.remotePort,
+        }
+      : null;
+    const target = {
+      host: code.host,
+      port: code.port,
+      fingerprint: code.fingerprint,
+      relay: relay && code.relay ? { ...relay, key: code.relay.key } : null,
+    };
+    // The same server (its gateway's key) joined before keeps its address here.
+    const before = this.servers.list().find((s) => s.ssh?.fingerprint === code.fingerprint);
     if (before) this.tunnels.stop(before.id);
     const tunnel = new SshTunnel(target, { kind: 'invite', token: code.token }, () => this.emit());
     let localPort: number;
@@ -1194,7 +1207,10 @@ export class SyncService {
     if (state.state !== 'connected') {
       tunnel.stop();
       return {
-        error: state.state === 'offline' ? state.error : `${code.host} doesn’t answer.`,
+        error:
+          state.state === 'offline'
+            ? state.error
+            : `${code.relay?.host ?? code.host} doesn’t answer.`,
       };
     }
     const server = `http://127.0.0.1:${localPort}`;
@@ -1239,8 +1255,11 @@ export class SyncService {
       return fail(`The server didn’t take this computer’s key: ${message(error)}`);
     }
     const saved = this.servers.remember(server, this.account);
-    this.servers.update(saved.id, { ssh: { ...target, localPort } });
+    this.servers.update(saved.id, {
+      ssh: { host: code.host, port: code.port, fingerprint: code.fingerprint, localPort, relay },
+    });
     this.servers.setSecret(saved.id, 'tunnelKey', pair.private);
+    this.servers.setSecret(saved.id, 'relayKey', code.relay?.key ?? null);
     this.tunnels.adopt(saved.id, tunnel);
     this.tunnels.stopOthers(server);
     tunnel.reconnectWith({ kind: 'key', privateKey: pair.private });

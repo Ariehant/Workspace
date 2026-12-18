@@ -9,6 +9,10 @@
  *   computer's own key.
  * - It stays connected while the app runs, reconnecting with backoff (1 s, doubling, at most
  *   30 s); connections made while it's down wait up to 15 s for it.
+ * - Through a relay (a VPS of the server owner's): first an SSH connection to the VPS with the
+ *   join key (its host key checked too), then a forward to the VPS's loopback port that leads to
+ *   the gateway, and the SSH connection to the gateway runs inside that. The VPS only passes the
+ *   gateway connection's encrypted bytes along.
  */
 import { createHash } from 'node:crypto';
 import { createServer, type AddressInfo, type Server, type Socket } from 'node:net';
@@ -21,11 +25,25 @@ const DESTINATION = 'workspace';
 const WAIT_MS = 15_000;
 const MAX_BACKOFF_MS = 30_000;
 
-export interface TunnelTarget {
+/** A VPS that relays to the gateway (as saved; the join key is kept apart, sealed). */
+export interface TunnelRelay {
   host: string;
   port: number;
-  /** `SHA256:…` */
+  user: string;
+  /** The VPS's host key, `SHA256:…` */
   fingerprint: string;
+  /** The port on the VPS's loopback that leads to the gateway. */
+  remotePort: number;
+}
+
+export interface TunnelTarget {
+  /** The gateway's own address ('' when it's reached only through the relay). */
+  host: string;
+  port: number;
+  /** The gateway's host key, `SHA256:…` */
+  fingerprint: string;
+  /** Through a VPS, with its join key. */
+  relay?: (TunnelRelay & { key: string }) | null;
 }
 
 export type TunnelAuth = { kind: 'invite'; token: string } | { kind: 'key'; privateKey: string };
@@ -35,6 +53,24 @@ export type TunnelState =
 
 const fingerprintOf = (key: Buffer) =>
   `SHA256:${createHash('sha256').update(key).digest('base64').replace(/=+$/, '')}`;
+
+/** Why the connection to the relay failed, for people. */
+export function relayProblem(error: unknown, relay: TunnelRelay, seen: string | null): string {
+  if (seen && seen !== relay.fingerprint) {
+    return `The relay’s SSH key isn’t the one in the invite (it is ${seen}). Someone may be in between: ask whoever invited you.`;
+  }
+  const text = error instanceof Error ? error.message : String(error);
+  const code = (error as { code?: string } | null)?.code;
+  if (/authentication/i.test(text)) {
+    return `The relay (${relay.host}) didn’t take the invite’s key: its owner may have removed the relay.`;
+  }
+  if (/open failure|administratively prohibited|connect failed/i.test(text)) {
+    return 'The relay is there, but the server isn’t connected to it (is the server running?).';
+  }
+  if (code === 'ECONNREFUSED') return `Nothing answers at ${relay.host}:${relay.port}.`;
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return `Can’t find ${relay.host}.`;
+  return `Can’t connect to the relay ${relay.host}:${relay.port} (${text}).`;
+}
 
 /** Why a connection failed, for people. */
 export function tunnelProblem(error: unknown, target: TunnelTarget, seen: string | null): string {
@@ -56,6 +92,8 @@ export function tunnelProblem(error: unknown, target: TunnelTarget, seen: string
 
 export class SshTunnel {
   private client: SshClient | null = null;
+  /** The connection to the relay, when going through one. */
+  private hop: SshClient | null = null;
   private ready = false;
   private listener: Server | null = null;
   private stopped = false;
@@ -107,6 +145,8 @@ export class SshTunnel {
     this.client = null;
     this.ready = false;
     old?.end();
+    this.hop?.end();
+    this.hop = null;
     if (this.retry) clearTimeout(this.retry);
     this.connect();
   }
@@ -115,6 +155,7 @@ export class SshTunnel {
     this.stopped = true;
     if (this.retry) clearTimeout(this.retry);
     this.client?.end();
+    this.hop?.end();
     for (const socket of this.sockets) socket.destroy();
     this.listener?.close();
     this.flush();
@@ -155,6 +196,8 @@ export class SshTunnel {
       if (this.client !== client) return;
       this.ready = false;
       this.client = null;
+      this.hop?.end();
+      this.hop = null;
       if (this.stopped) return;
       this.setState({ state: 'offline', error: failure ?? 'The SSH connection closed.' });
       const delay = Math.min(MAX_BACKOFF_MS, 1_000 * 2 ** this.attempt++);
@@ -164,9 +207,7 @@ export class SshTunnel {
       this.auth.kind === 'invite'
         ? { username: 'invite', password: this.auth.token }
         : { username: 'workspace', privateKey: this.auth.privateKey };
-    client.connect({
-      host: this.target.host,
-      port: this.target.port,
+    const options = {
       ...auth,
       tryKeyboard: false,
       readyTimeout: 15_000,
@@ -174,6 +215,49 @@ export class SshTunnel {
       hostVerifier: (key: Buffer) => {
         seen = fingerprintOf(key);
         return seen === this.target.fingerprint;
+      },
+    };
+    const relay = this.target.relay;
+    if (!relay) {
+      client.connect({ host: this.target.host, port: this.target.port, ...options });
+      return;
+    }
+    // Through the relay: the VPS first, then the gateway inside a forward on it.
+    const hop = new Client();
+    this.hop = hop;
+    let hopSeen: string | null = null;
+    const hopFailed = (error: unknown) => {
+      failure ??= relayProblem(error, relay, hopSeen);
+      // The gateway connection never started: close it so a retry is scheduled.
+      client.emit('close');
+    };
+    hop.on('error', hopFailed);
+    hop.on('close', () => {
+      if (this.hop === hop) this.hop = null;
+      if (this.client === client && !this.ready) hopFailed(new Error('The relay closed.'));
+      else if (this.client === client) client.end();
+    });
+    hop.on('ready', () => {
+      try {
+        hop.forwardOut('127.0.0.1', 0, '127.0.0.1', relay.remotePort, (error, road) => {
+          if (error) return hopFailed(error);
+          client.connect({ sock: road, ...options });
+        });
+      } catch (error) {
+        hopFailed(error);
+      }
+    });
+    hop.connect({
+      host: relay.host,
+      port: relay.port,
+      username: relay.user,
+      privateKey: relay.key,
+      tryKeyboard: false,
+      readyTimeout: 15_000,
+      keepaliveInterval: 30_000,
+      hostVerifier: (key: Buffer) => {
+        hopSeen = fingerprintOf(key);
+        return hopSeen === relay.fingerprint;
       },
     });
   }

@@ -209,6 +209,7 @@ export function buildServer({
           },
           store,
           log: (message, details) => app.log.info(details ?? {}, message),
+          relay: config.ssh.relay,
         })
       : null,
     // Made just below: they need the context.

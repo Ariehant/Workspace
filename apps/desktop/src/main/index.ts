@@ -39,7 +39,7 @@ import { registerPresence } from './presence';
 import { ReminderScheduler, appWindows, openPage } from './reminders';
 import { buildMenu } from './menu';
 import { resolveDataDir } from './paths';
-import { broadcastSync, registerSyncIpc } from './sync/ipc';
+import { broadcastSync, isRemoteSetup, registerSyncIpc } from './sync/ipc';
 import { SyncService, type CarrySettings } from './sync/service';
 import { registerUpdates } from './updates';
 import { createZoom } from './zoom';
@@ -463,6 +463,12 @@ ipcMain.handle(IPC.localServerAutoSet, (_e, next: unknown) => serverAuto.set(nex
 const teammatesSsh = new TeammatesSshControl({ store, server: localServer });
 ipcMain.handle(IPC.localServerSshGet, () => teammatesSsh.get());
 ipcMain.handle(IPC.localServerSshSet, (_e, next: unknown) => teammatesSsh.set(next));
+// Through a VPS of yours: set up once with its login (not kept), removed, checked.
+ipcMain.handle(IPC.localServerRelaySet, (_e, setup: unknown) =>
+  isRemoteSetup(setup) ? teammatesSsh.setRelay(setup) : { error: 'Invalid request' },
+);
+ipcMain.handle(IPC.localServerRelayRemove, () => teammatesSsh.removeRelay());
+ipcMain.handle(IPC.localServerRelayCheck, () => teammatesSsh.checkRelay());
 registerPresence(sync);
 registerNotifications(sync, store, manager, reminders);
 registerUpdates(store);

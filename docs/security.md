@@ -175,6 +175,32 @@ unless `SSH_PORT` is set.
 - Requests through the tunnel all come from the server's own address, so per-address limits
   inside the server count them together; sign-ins are also limited per account.
 
+### Through your own VPS
+
+With a [relay](self-hosting.md#through-your-own-vps), the VPS sits between teammates and the
+gateway, but only as a pipe: teammates' SSH sessions to the gateway run inside the forward, end
+to end, so the VPS sees encrypted bytes and can't read pages, take a sign-in or pose as the
+gateway (its host key is pinned in invite codes as before).
+
+- **Two keys, each held to one port.** Their lines in the VPS account's `authorized_keys` start
+  with `restrict,port-forwarding,command="/bin/false"`: no shell, commands, agent or X11
+  forwarding, or terminal. Then:
+  - the server's key: `permitlisten` and `permitopen` only on `127.0.0.1:R`. It may only listen
+    on that loopback port (and open it, which leads back to itself);
+  - the join key: `permitopen` only on `127.0.0.1:R`, so it reaches the server's forward and
+    nothing else on the VPS or beyond. Its `permitlisten` names `127.0.0.1:1`, a privileged port
+    that account can't listen on (OpenSSH has no "none" for these options in `authorized_keys`).
+- **The join key is shared.** Every invite code carries it, so anyone with an old code can open
+  the forward. That gets them only to the gateway, which still needs a registered key or an
+  unused invite, and counts failed sign-ins from the relay together. Setting the relay up again
+  makes new keys, which retires the old codes' way in.
+- **The VPS's host key is pinned** on both sides: the server checks it on every connection (from
+  `SSH_RELAY_FINGERPRINT`), and teammates' apps check it from the invite code.
+- **The VPS login** (password or key file) is used once to add the keys and isn't kept. Its
+  private keys are kept in the server's `.env` (readable by its owner only), like its other
+  secrets. **Stop using it** shows the command that takes the keys off the VPS.
+- Needs OpenSSH 7.8 or later on the VPS (for `permitlisten`); the app checks before adding keys.
+
 ## Dependencies
 
 `pnpm audit` is kept clean for what the server runs. Where a package we use brings in an older

@@ -476,6 +476,13 @@ A server with no domain, such as one on a teammate's computer, can still be reac
 over SSH** on the server's card, and **Members → Invite** then gives an invite code with each
 link.
 
+When teammates can't reach that computer (carrier-grade NAT, no port open), its owner can set
+up **Through your own VPS** on the same card instead: a VPS of theirs passes the connection
+along, and nothing needs to be open at home
+([self-hosting](self-hosting.md#through-your-own-vps)). It takes the VPS's address and an
+account's password (once) or a key file; the card then says whether the server is connected
+through it, and **Stop using it** shows the command that takes its keys off the VPS.
+
 **Joining:** **Sync → Join with an invite code**, paste the code, give your name and a password.
 
 ![Joining a workspace with an invite code](images/ssh-join.png)
@@ -488,8 +495,12 @@ link.
    from then on. The key is kept encrypted with the keyring.
 4. Then you choose the workspace, as when you first start syncing.
 
+With a relay, the code says "Over SSH through the relay …": Workspace checks the VPS's host key
+too, goes through the VPS with the code's relay key, and runs the same SSH connection to the
+server inside it, so the VPS sees only encrypted bytes.
+
 The server is at `http://127.0.0.1:<port>` on this computer, through the tunnel, and stays in
-**Servers** with "Over SSH" and the tunnel's state. The tunnel reconnects by itself after sleep or
+**Servers** with "Over SSH" (or "through the relay") and the tunnel's state. The tunnel reconnects by itself after sleep or
 a dropped connection. If you're removed from the workspace, it stops with "didn't let this
 computer in".
 

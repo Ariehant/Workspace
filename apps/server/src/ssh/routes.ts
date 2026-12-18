@@ -34,6 +34,16 @@ export function sshRoutes(app: FastifyInstance, ctx: ServerContext) {
       host: ssh.publicHost,
       port: ssh.publicPort,
       fingerprint: ctx.ssh.fingerprint,
+      // The VPS relay, if any (its keys stay on the server and in invite codes).
+      relay:
+        ssh.relay && ctx.ssh.relay
+          ? {
+              host: ssh.relay.host,
+              port: ssh.relay.port,
+              fingerprint: ssh.relay.fingerprint,
+              ...ctx.ssh.relay.current,
+            }
+          : null,
     };
   });
 

@@ -143,6 +143,7 @@ describe('the SSH gateway', () => {
       host: 'lab.example.net',
       port: 2200,
       fingerprint: s.gateway.fingerprint,
+      relay: null,
     });
     expect(s.gateway.fingerprint).toMatch(/^SHA256:[\w+/]{43}$/);
     expect((await s.call('GET', '/api/ssh/info')).status).toBe(401);

@@ -261,6 +261,10 @@ These need the [self-hosted server](self-hosting.md).
   the connection can't be reached (carrier-grade NAT). Invites come with a code that the
   teammate's desktop app joins with: the server's host key checked, the invite used once, then
   the computer's own key.
+- **Through your own VPS:** for a computer the internet can't reach, the server keeps an SSH
+  connection out to a VPS of yours, set up from the server's card with the VPS's login (used
+  once). Teammates go through it with the same invite codes; the VPS only relays encrypted bytes,
+  and its two keys are held to one port.
 
 - **Sync between devices:** sign in with a password or single sign-on, upload this workspace or
   use one from the server, and keep working offline. Changes stay on the computer until you sync

@@ -12,5 +12,15 @@ services:
       # and the port open on the router (by default the same as SSH_LISTEN_PORT).
       SSH_PUBLIC_HOST: ${SSH_PUBLIC_HOST:-}
       SSH_PUBLIC_PORT: ${SSH_PUBLIC_PORT:-${SSH_LISTEN_PORT:-2222}}
+      # Through a VPS of yours instead (behind carrier-grade NAT, say): see
+      # docs/self-hosting.md#through-your-own-vps. Set by the desktop app's relay setup.
+      SSH_RELAY_HOST: ${SSH_RELAY_HOST:-}
+      SSH_RELAY_PORT: ${SSH_RELAY_PORT:-22}
+      SSH_RELAY_USER: ${SSH_RELAY_USER:-}
+      SSH_RELAY_FINGERPRINT: ${SSH_RELAY_FINGERPRINT:-}
+      SSH_RELAY_REMOTE_PORT: ${SSH_RELAY_REMOTE_PORT:-}
+      SSH_RELAY_KEY: ${SSH_RELAY_KEY:-}
+      SSH_RELAY_JOIN_KEY: ${SSH_RELAY_JOIN_KEY:-}
+    # Only through the relay: SSH_BIND=127.0.0.1 keeps the port off the network.
     ports:
       - '${SSH_BIND:-0.0.0.0}:${SSH_LISTEN_PORT:-2222}:2222'

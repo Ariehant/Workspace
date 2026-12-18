@@ -11,7 +11,7 @@
  * Every change refreshes the members doc, and a changed role or removal closes the
  * person's sockets so their access is checked again.
  */
-import { encodeInviteCode, seatOf, type WorkspaceRole } from '@workspace/core';
+import { encodeInviteCode, seatOf, type InviteCode, type WorkspaceRole } from '@workspace/core';
 import type { MemberAccess, MemberRole, ScopeRole } from '@workspace/storage-remote';
 import { normalizeEmail } from '@workspace/storage-remote';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -352,18 +352,12 @@ export function memberRoutes(app: FastifyInstance, ctx: ServerContext) {
           link,
           // Teammates over SSH: the same invite as a code for the desktop app (with the
           // gateway's address and host key), when the gateway is on and has an address.
-          code:
-            ctx.ssh && ctx.config.ssh?.publicHost
-              ? encodeInviteCode({
-                  host: ctx.config.ssh.publicHost,
-                  port: ctx.config.ssh.publicPort,
-                  fingerprint: ctx.ssh.fingerprint,
-                  token,
-                  email: invite.email,
-                  workspace: workspace.name,
-                  role: seatOf(invite.role as WorkspaceRole, invite.access),
-                })
-              : null,
+          code: inviteCode(ctx, {
+            token,
+            email: invite.email,
+            workspace: workspace.name,
+            role: seatOf(invite.role as WorkspaceRole, invite.access),
+          }),
           emailed,
         });
       }
@@ -568,4 +562,32 @@ export async function workspaceInviteFor(
 ): Promise<boolean> {
   const info = await ctx.store.teams.inviteInfo(invite);
   return info?.status === 'valid' && info.email === normalizeEmail(address);
+}
+
+/**
+ * An invite as a code for the desktop app (teammates over SSH): the gateway's address and host
+ * key, and the VPS relay with its join key when there is one; null without either way in.
+ */
+function inviteCode(
+  ctx: ServerContext,
+  invite: Pick<InviteCode, 'token' | 'email' | 'workspace' | 'role'>,
+): string | null {
+  const ssh = ctx.config.ssh;
+  if (!ctx.ssh || !ssh || (!ssh.publicHost && !ssh.relay)) return null;
+  return encodeInviteCode({
+    ...invite,
+    host: ssh.publicHost ?? '',
+    port: ssh.publicHost ? ssh.publicPort : 0,
+    fingerprint: ctx.ssh.fingerprint,
+    ...(ssh.relay && {
+      relay: {
+        host: ssh.relay.host,
+        port: ssh.relay.port,
+        user: ssh.relay.user,
+        fingerprint: ssh.relay.fingerprint,
+        remotePort: ssh.relay.remotePort,
+        key: ssh.relay.joinKey,
+      },
+    }),
+  });
 }

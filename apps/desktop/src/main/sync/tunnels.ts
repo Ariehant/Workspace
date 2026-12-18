@@ -26,7 +26,11 @@ export class ServerTunnels {
     if (running) return running;
     const privateKey = this.servers.secret(server.id, 'tunnelKey');
     if (!privateKey) return null;
-    const tunnel = new SshTunnel(server.ssh, { kind: 'key', privateKey }, () => this.changed());
+    const { relay, ...direct } = server.ssh;
+    const relayKey = relay ? this.servers.secret(server.id, 'relayKey') : null;
+    if (relay && !relayKey) return null;
+    const target = { ...direct, relay: relay && relayKey ? { ...relay, key: relayKey } : null };
+    const tunnel = new SshTunnel(target, { kind: 'key', privateKey }, () => this.changed());
     this.tunnels.set(server.id, tunnel);
     try {
       await tunnel.listen(server.ssh.localPort);

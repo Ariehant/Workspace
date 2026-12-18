@@ -1,6 +1,11 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { keyBody, keyFromBody } from '@workspace/core';
 import { describe, expect, it } from 'vitest';
 import {
   IMAGE_REPO,
+  LocalServer,
   dockerState,
   formatEnv,
   UNHEALTHY_AFTER_MS,
@@ -13,6 +18,7 @@ import {
   settingsFor,
   stepOf,
 } from './server-setup';
+import { newSshKeyPair } from './ssh-keys';
 
 describe('the server on this computer', () => {
   it('reads and writes .env, the last value winning', () => {
@@ -110,5 +116,80 @@ describe('the server on this computer', () => {
   it('starts with the computer unless asked not to', () => {
     expect(restartPolicy(true)).toBe('unless-stopped');
     expect(restartPolicy(false)).toBe('no');
+  });
+});
+
+describe('teammates over SSH on the server here', () => {
+  /** A server set up in a folder, with no Docker (so nothing runs: `applied` is false). */
+  function server() {
+    const dir = mkdtempSync(join(tmpdir(), 'local-server-'));
+    writeFileSync(join(dir, '.env'), 'PORT=8080\n');
+    const local = new LocalServer({
+      dir,
+      version: '0.0.0',
+      emit: () => {},
+      docker: join(dir, 'no-docker'),
+      platform: 'darwin',
+    });
+    const env = () => parseEnv(readFileSync(join(dir, '.env'), 'utf8'));
+    const composeFile = () => existsSync(join(dir, 'docker-compose.ssh.yml'));
+    return { dir, local, env, composeFile };
+  }
+  const relay = {
+    id: 'abc123',
+    host: 'vps.example.com',
+    port: 2200,
+    user: 'relay',
+    fingerprint: 'SHA256:abc',
+    remotePort: 41000,
+    // As the server reads them back (the same keys, wrapped at 70).
+    key: keyFromBody(keyBody(newSshKeyPair().private)),
+    joinKey: keyFromBody(keyBody(newSshKeyPair().private)),
+  };
+
+  it('keeps the gateway’s port off the network when teammates come only through the relay', async () => {
+    const { dir, local, env, composeFile } = server();
+    try {
+      expect(await local.relay()).toBeNull();
+      expect(await local.setRelay(relay)).toEqual({ ok: { applied: false } });
+      expect(await local.relay()).toEqual(relay);
+      expect(env().get('SSH_BIND')).toBe('127.0.0.1');
+      expect(env().get('SSH_RELAY_KEY')).not.toContain('BEGIN');
+      expect(composeFile()).toBe(true);
+      expect((await local.ssh()).enabled).toBe(false);
+      // Straight to this computer too: the port is published.
+      await local.setSsh({
+        enabled: true,
+        listenPort: 2222,
+        publicHost: 'home.example.com',
+        publicPort: 2222,
+      });
+      expect(env().has('SSH_BIND')).toBe(false);
+      expect((await local.ssh()).enabled).toBe(true);
+      expect(await local.relay()).toEqual(relay);
+      // The relay goes; direct stays.
+      await local.setRelay(null);
+      expect(await local.relay()).toBeNull();
+      expect([...env().keys()].filter((name) => name.startsWith('SSH_RELAY'))).toEqual([]);
+      expect((await local.ssh()).enabled).toBe(true);
+      expect(composeFile()).toBe(true);
+      // Neither: the gateway goes.
+      await local.setSsh({ enabled: false, listenPort: 2222, publicHost: '', publicPort: 2222 });
+      expect(composeFile()).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('needs the server set up first', async () => {
+    const { dir, local } = server();
+    writeFileSync(join(dir, '.env'), '');
+    try {
+      expect(await local.setRelay(relay)).toEqual({
+        error: 'Set up the server on this computer first.',
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
