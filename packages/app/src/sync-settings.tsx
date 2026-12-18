@@ -278,6 +278,9 @@ function JoinWithCode({
           >
             <span>
               Join <b>{code.workspace || 'a workspace'}</b>
+              {code.owner && (
+                <span data-testid="sync-join-owner">{` (${code.owner}’s workspace)`}</span>
+              )}
               {code.role
                 ? ` as ${SEAT_LABELS[code.role as keyof typeof SEAT_LABELS] ?? code.role}`
                 : ''}
@@ -631,6 +634,23 @@ function serverName(url: string, localUrl: string | null): string {
   }
 }
 
+/** This computer's own server: the one set up here (not a teammate's or a team's). */
+const isOwnServer = (server: SavedServerInfo, localUrl: string | null) =>
+  !server.ssh && serverName(server.url, localUrl) === 'This computer';
+
+/**
+ * What a saved server is called: "This computer"; else the workspace on it (a teammate's,
+ * joined over SSH, or the team's), else its address (a server whose workspace isn't known
+ * yet).
+ */
+function serverTitle(server: SavedServerInfo, localUrl: string | null): string {
+  if (isOwnServer(server, localUrl)) return 'This computer';
+  if (server.workspace?.name) return server.workspace.name;
+  return server.ssh
+    ? server.ssh.host || server.ssh.relay || 'Over SSH'
+    : serverName(server.url, localUrl);
+}
+
 /**
  * The servers this workspace has signed in to: switch between them (the current one stops
  * syncing, its pages stay here, and its sign-in is kept), add one, forget one, and reach a
@@ -673,6 +693,111 @@ function SavedServers({
   // Leaving a workspace that syncs: say what happens first.
   const ask = (id: string | null) => (info.mode === 'on' ? setConfirm(id) : void go(id));
   const target = confirm === undefined ? null : servers.find((s) => s.id === confirm);
+  // This computer's own server (and its own address) first; everyone else's under the team.
+  const mine = servers.filter((server) => isOwnServer(server, localUrl));
+  const team = servers.filter((server) => !isOwnServer(server, localUrl));
+  const row = (server: SavedServerInfo) => (
+    <div
+      key={server.id}
+      className="flex flex-col gap-2 rounded-lg border border-line p-2"
+      data-testid="saved-server"
+    >
+      <div className="flex items-center gap-2">
+        <Cloud size={14} className="shrink-0 text-muted" />
+        <div className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate font-medium" data-testid="saved-server-name">
+            {serverTitle(server, localUrl)}
+          </span>
+          <span className="truncate text-xs text-muted">
+            {server.workspace?.owner && server.url !== localUrl && (
+              <span data-testid="saved-server-owner">
+                {server.account?.name === server.workspace.owner
+                  ? 'Your workspace · '
+                  : `${server.workspace.owner}’s workspace · `}
+              </span>
+            )}
+            {server.url === localUrl && server.workspace?.name && `${server.workspace.name} · `}
+            {server.ssh
+              ? server.ssh.relay
+                ? `Over SSH, through the relay ${server.ssh.relay}`
+                : `Over SSH, port ${server.ssh.port}`
+              : server.url}
+            {' · '}
+            {server.account && server.signedIn
+              ? server.account.email
+              : server.account
+                ? `${server.account.email} (signed out)`
+                : 'Not signed in'}
+          </span>
+        </div>
+        {server.current ? (
+          <span
+            className="rounded-full border border-accent/40 px-2 py-0.5 text-xs font-medium text-accent"
+            data-testid="saved-server-current"
+          >
+            In use
+          </span>
+        ) : (
+          <>
+            <Button
+              data-testid="saved-server-switch"
+              disabled={busy}
+              onClick={() => ask(server.id)}
+            >
+              Switch
+            </Button>
+            <button
+              type="button"
+              className="rounded p-1 text-muted hover:bg-hover hover:text-danger"
+              aria-label={`Forget ${serverTitle(server, localUrl)}`}
+              data-testid="saved-server-remove"
+              disabled={busy}
+              onClick={() =>
+                void sync.removeServer?.(server.id).then((result) => {
+                  if ('error' in result) setError(result.error);
+                })
+              }
+            >
+              <Trash2 size={14} />
+            </button>
+          </>
+        )}
+      </div>
+      {server.ssh && (
+        <span
+          className={cn(
+            'self-start text-xs',
+            server.ssh.state === 'offline' ? 'text-warning' : 'text-muted',
+          )}
+          data-testid="saved-server-ssh"
+          data-state={server.ssh.state}
+        >
+          {server.ssh.state === 'connected'
+            ? 'Connected over SSH'
+            : server.ssh.state === 'connecting'
+              ? 'Connecting over SSH…'
+              : server.current
+                ? (server.ssh.error ?? 'Not connected')
+                : 'Not connected (switch to it to connect)'}
+        </span>
+      )}
+      {sync.remote && server.url !== localUrl && !server.ssh && (
+        <>
+          <button
+            type="button"
+            className="flex items-center gap-1 self-start text-xs text-accent hover:underline"
+            data-testid="saved-server-machine"
+            aria-expanded={open === server.id}
+            onClick={() => setOpen(open === server.id ? null : server.id)}
+          >
+            <Terminal size={12} />
+            {server.remote ? 'Its machine (over SSH)' : 'Control its machine over SSH…'}
+          </button>
+          {open === server.id && <RemoteMachine remote={sync.remote} server={server} />}
+        </>
+      )}
+    </div>
+  );
 
   return (
     <section
@@ -680,103 +805,24 @@ function SavedServers({
       data-testid="saved-servers"
       aria-label="Servers"
     >
-      <span className="text-xs font-medium text-muted">Servers</span>
-      {servers.map((server) => (
-        <div
-          key={server.id}
-          className="flex flex-col gap-2 rounded-lg border border-line p-2"
-          data-testid="saved-server"
-        >
-          <div className="flex items-center gap-2">
-            <Cloud size={14} className="shrink-0 text-muted" />
-            <div className="flex min-w-0 flex-1 flex-col">
-              <span className="truncate font-medium">
-                {server.ssh
-                  ? server.ssh.host || server.ssh.relay
-                  : serverName(server.url, localUrl)}
-              </span>
-              <span className="truncate text-xs text-muted">
-                {server.ssh
-                  ? server.ssh.relay
-                    ? `Over SSH, through the relay ${server.ssh.relay}`
-                    : `Over SSH, port ${server.ssh.port}`
-                  : server.url}
-                {' · '}
-                {server.account && server.signedIn
-                  ? server.account.email
-                  : server.account
-                    ? `${server.account.email} (signed out)`
-                    : 'Not signed in'}
-              </span>
-            </div>
-            {server.current ? (
-              <span
-                className="rounded-full border border-accent/40 px-2 py-0.5 text-xs font-medium text-accent"
-                data-testid="saved-server-current"
-              >
-                In use
-              </span>
-            ) : (
-              <>
-                <Button
-                  data-testid="saved-server-switch"
-                  disabled={busy}
-                  onClick={() => ask(server.id)}
-                >
-                  Switch
-                </Button>
-                <button
-                  type="button"
-                  className="rounded p-1 text-muted hover:bg-hover hover:text-danger"
-                  aria-label={`Forget ${serverName(server.url, localUrl)}`}
-                  data-testid="saved-server-remove"
-                  disabled={busy}
-                  onClick={() =>
-                    void sync.removeServer?.(server.id).then((result) => {
-                      if ('error' in result) setError(result.error);
-                    })
-                  }
-                >
-                  <Trash2 size={14} />
-                </button>
-              </>
-            )}
-          </div>
-          {server.ssh && (
-            <span
-              className={cn(
-                'self-start text-xs',
-                server.ssh.state === 'offline' ? 'text-warning' : 'text-muted',
-              )}
-              data-testid="saved-server-ssh"
-              data-state={server.ssh.state}
-            >
-              {server.ssh.state === 'connected'
-                ? 'Connected over SSH'
-                : server.ssh.state === 'connecting'
-                  ? 'Connecting over SSH…'
-                  : server.current
-                    ? (server.ssh.error ?? 'Not connected')
-                    : 'Not connected (switch to it to connect)'}
-            </span>
-          )}
-          {sync.remote && server.url !== localUrl && !server.ssh && (
-            <>
-              <button
-                type="button"
-                className="flex items-center gap-1 self-start text-xs text-accent hover:underline"
-                data-testid="saved-server-machine"
-                aria-expanded={open === server.id}
-                onClick={() => setOpen(open === server.id ? null : server.id)}
-              >
-                <Terminal size={12} />
-                {server.remote ? 'Its machine (over SSH)' : 'Control its machine over SSH…'}
-              </button>
-              {open === server.id && <RemoteMachine remote={sync.remote} server={server} />}
-            </>
-          )}
+      {mine.length > 0 && <span className="text-xs font-medium text-muted">Servers</span>}
+      {mine.map(row)}
+      {team.length > 0 && (
+        <div className="flex flex-col gap-0.5" data-testid="team-servers-heading">
+          <span className="text-xs font-medium text-muted">
+            Team shared connections & workspaces
+          </span>
+          <span className="text-xs text-muted">
+            Teammates’ workspaces you joined (over SSH or at their address), and servers your team
+            runs elsewhere.
+          </span>
         </div>
-      ))}
+      )}
+      {team.length > 0 && (
+        <div className="flex flex-col gap-2" data-testid="team-servers">
+          {team.map(row)}
+        </div>
+      )}
       {confirm !== undefined && (
         <div
           className="flex flex-col gap-2 rounded-lg bg-hover p-3 text-xs"
@@ -785,7 +831,7 @@ function SavedServers({
           <span>
             Stop syncing <b>{info.workspace?.name}</b> with{' '}
             {serverName(info.server ?? '', localUrl)} and switch to{' '}
-            {target ? serverName(target.url, localUrl) : 'another server'}? Your pages stay on this
+            {target ? serverTitle(target, localUrl) : 'another server'}? Your pages stay on this
             computer
             {info.pending > 0 &&
               `, and the ${plural(info.pending, 'change')} not synced yet stay here only`}

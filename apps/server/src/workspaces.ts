@@ -19,6 +19,8 @@ export function workspaceRoutes(app: FastifyInstance, ctx: ServerContext) {
       id: w.id,
       name: w.name,
       role: w.role,
+      // Whose workspace it is: shown to teammates (Settings → Sync lists it by name and owner).
+      owner: w.owner,
       createdAt: w.createdAt,
     })),
   }));

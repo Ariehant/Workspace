@@ -388,6 +388,8 @@ export interface SavedServerInfo {
   id: string;
   url: string;
   account: { email: string; name: string } | null;
+  /** The workspace synced with it, and whose it is (null when not known yet). */
+  workspace?: { name: string; owner: string | null } | null;
   /** Its sign-in is kept. */
   signedIn: boolean;
   current: boolean;

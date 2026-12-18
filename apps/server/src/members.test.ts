@@ -159,7 +159,8 @@ describe('invites', () => {
     const bob = await s.signup('bob@lab.io', token);
     expect(bob.status).toBe(201);
     expect((await s.call('GET', '/api/workspaces', bob.token)).body.workspaces).toEqual([
-      expect.objectContaining({ id: ws, name: 'Lab', role: 'member' }),
+      // Whose workspace it is, for teammates' lists.
+      expect.objectContaining({ id: ws, name: 'Lab', role: 'member', owner: 'Ada' }),
     ]);
     // Accepting again (the web app does after signing up) is harmless.
     expect((await s.call('POST', `/api/invites/${token}/accept`, bob.token)).body).toEqual({

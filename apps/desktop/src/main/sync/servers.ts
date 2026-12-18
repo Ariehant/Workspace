@@ -40,6 +40,14 @@ export interface StoredServer {
   tunnelKey?: StoredSecret | null;
   /** The invite's join key for the relay (when the gateway is reached through a VPS). */
   relayKey?: StoredSecret | null;
+  /** The workspace synced with it, and whose it is (from the invite code, or the server). */
+  workspace?: ServerWorkspace | null;
+}
+
+export interface ServerWorkspace {
+  name: string;
+  /** The owner's name (null when the server didn't say). */
+  owner: string | null;
 }
 
 export interface SshRoute {

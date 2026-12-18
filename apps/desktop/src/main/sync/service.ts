@@ -60,7 +60,7 @@ import { connectHub, hubEnabled, syncAuto, type HubLink } from './hub';
 import { signInWithBrowser } from './oidc';
 import { SecretSlot, secretPolicy, type StoredSecret } from '../secrets';
 import ssh2 from 'ssh2';
-import { SERVERS, SavedServers } from './servers';
+import { SERVERS, SavedServers, type ServerWorkspace } from './servers';
 import { SshTunnel } from './ssh-tunnel';
 import { ServerTunnels } from './tunnels';
 import { newSshKeyPair } from '../ssh-keys';
@@ -302,6 +302,38 @@ export class SyncService {
   }
 
   /** Tell the server where this person is: their reminders fire at 9:00 there. */
+  /** The workspace's name and owner, kept with its saved server (once a run). */
+  private workspaceNoted = false;
+  private async noteWorkspace() {
+    const config = this.config;
+    const account = this.account;
+    const token = this.token;
+    if (this.workspaceNoted || !config || !account || !token) return;
+    this.workspaceNoted = true;
+    const found = await new ServerApi(account.server, token)
+      .workspaces()
+      .then((list) => list.find((w) => w.id === config.workspaceId) ?? null)
+      .catch(() => null);
+    if (!found) {
+      this.workspaceNoted = false;
+      return;
+    }
+    this.rememberWorkspace(account.server, { name: found.name, owner: found.owner ?? null });
+  }
+
+  /** Keep a workspace's name and owner with the saved server it's on. */
+  private rememberWorkspace(url: string, workspace: ServerWorkspace) {
+    const saved = this.servers.list().find((s) => s.url === url);
+    if (!saved) return;
+    const before = saved.workspace;
+    if (before?.name === workspace.name && before.owner === workspace.owner) return;
+    // An older server says no owner: keep the one the invite code gave.
+    this.servers.update(saved.id, {
+      workspace: { name: workspace.name, owner: workspace.owner ?? before?.owner ?? null },
+    });
+    this.emitSoon();
+  }
+
   private async sendTimeZone() {
     if (this.zoneSent) return;
     this.zoneSent = true;
@@ -416,6 +448,12 @@ export class SyncService {
       .map((server) => ({
         id: server.id,
         url: server.url,
+        // The current one's name is known even before the server said whose it is.
+        workspace:
+          server.workspace ??
+          (server.url === current && this.config
+            ? { name: this.config.workspaceName, owner: null }
+            : null),
         account: server.account ? { email: server.account.email, name: server.account.name } : null,
         current: server.url === current,
         signedIn:
@@ -495,6 +533,7 @@ export class SyncService {
     // (uploads are queued again from the database once connected).
     this.transfers.cancel();
     this.uploads.clear();
+    this.workspaceNoted = false;
     this.status = { state: 'stopped' };
   }
 
@@ -787,7 +826,10 @@ export class SyncService {
     for (const docId of this.presenceDocs) client.presence.watch(docId);
     client.onStatus((status) => {
       this.signalStatus = status;
-      if (status.state === 'live') void this.sendTimeZone();
+      if (status.state === 'live') {
+        void this.sendTimeZone();
+        void this.noteWorkspace();
+      }
       this.emit();
     });
     this.signal = client;
@@ -944,7 +986,10 @@ export class SyncService {
       this.status = status;
       if (status.state === 'live') {
         this.queueUploads();
-        if (target.kind === 'server') void this.sendTimeZone();
+        if (target.kind === 'server') {
+          void this.sendTimeZone();
+          void this.noteWorkspace();
+        }
         // A new hub (or a restarted one) needs the server and the token again.
         else void this.linkUpstream();
       }
@@ -1067,13 +1112,18 @@ export class SyncService {
     const api = new ServerApi(account.server, token);
     try {
       let workspace: { id: string; name: string };
+      let owner: string | null = null;
       if (request.mode === 'upload') {
         workspace = await api.createWorkspace(request.name.trim() || 'Workspace');
+        // Theirs: they made it.
+        owner = account.name;
       } else {
         const found = (await api.workspaces()).find((w) => w.id === request.workspaceId);
         if (!found) return { error: 'That workspace isn’t available to this account.' };
         workspace = found;
+        owner = found.owner ?? null;
       }
+      this.rememberWorkspace(account.server, { name: workspace.name, owner });
       const config: SyncConfig = {
         workspaceId: workspace.id,
         workspaceName: workspace.name,
@@ -1304,6 +1354,8 @@ export class SyncService {
     const saved = this.servers.remember(server, this.account);
     this.servers.update(saved.id, {
       ssh: { host: code.host, port: code.port, fingerprint: code.fingerprint, localPort, relay },
+      // Whose workspace this is, as the invite code says (the server confirms once synced).
+      workspace: code.workspace ? { name: code.workspace, owner: code.owner ?? null } : null,
     });
     this.servers.setSecret(saved.id, 'tunnelKey', pair.private);
     this.servers.setSecret(saved.id, 'relayKey', code.relay?.key ?? null);

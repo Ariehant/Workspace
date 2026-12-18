@@ -164,6 +164,8 @@ describe('the SSH gateway', () => {
       token: (invite.link as string).split('/invite/')[1],
       email: 'cy@lab.io',
       workspace: 'Lab',
+      // Whose workspace it is: the joining app shows it.
+      owner: 'ada',
       role: 'viewer',
     });
   });

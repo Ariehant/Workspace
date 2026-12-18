@@ -99,6 +99,7 @@ test('a teammate joins over SSH with an invite code, and is cut off when removed
     token: invites[0]!.link.split('/invite/')[1]!,
     email: 'bob@lab.io',
     workspace: 'Lab',
+    owner: 'Ada',
     role: 'editor',
   });
 
@@ -129,8 +130,10 @@ test('a teammate joins over SSH with an invite code, and is cut off when removed
   await expect(indicator(window)).toHaveText('Synced', { timeout: 30_000 });
   await expect(sidebarTitles(window).filter({ hasText: /^Calendars$/ })).toHaveCount(1);
   await indicator(window).click();
-  const row = window.getByTestId('saved-server');
-  await expect(row).toContainText('127.0.0.1');
+  // A teammate's workspace: named, with whose it is, under the team's connections.
+  const row = window.getByTestId('team-servers').getByTestId('saved-server');
+  await expect(row.getByTestId('saved-server-name')).toHaveText('Lab');
+  await expect(row.getByTestId('saved-server-owner')).toContainText('Ada’s workspace');
   await expect(row).toContainText(`Over SSH, port ${info.port}`);
   await expect(row.getByTestId('saved-server-ssh')).toHaveAttribute('data-state', 'connected');
   // Not the server's own address: a local one that stands for it.

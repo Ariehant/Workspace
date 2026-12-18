@@ -27,6 +27,8 @@ export interface RemoteWorkspace {
   id: string;
   name: string;
   role: string;
+  /** Whose it is (the owner's name; older servers don't say). */
+  owner?: string | null;
 }
 
 /** A refusal from the server, with its message (shown to the user as is). */

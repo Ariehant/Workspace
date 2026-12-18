@@ -90,6 +90,13 @@ test('a desktop adds a second server, and switches back without signing in again
   await indicator(window).click();
   const labRow = servers.getByTestId('saved-server').filter({ hasText: lab!.base });
   await expect(labRow).toContainText('ada@lab.io');
+  // Named by its workspace (theirs: they uploaded it), with the team's connections: a server
+  // run elsewhere isn't this computer's.
+  await expect(labRow.getByTestId('saved-server-name')).toHaveText('Lab');
+  await expect(labRow.getByTestId('saved-server-owner')).toContainText('Your workspace');
+  await expect(servers.getByTestId('team-servers-heading')).toContainText(
+    'Team shared connections & workspaces',
+  );
   await labRow.getByTestId('saved-server-switch').click();
   await servers.getByTestId('saved-server-confirm-switch').click();
   await expect(dialog).toContainText(`on ${lab!.base}`);

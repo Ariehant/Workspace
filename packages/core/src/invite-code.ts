@@ -5,7 +5,8 @@
  * - `host`, `port`: the server's SSH gateway, as teammates reach it;
  * - `fp`: the gateway's host key fingerprint (`SHA256:…`), checked before anything is sent;
  * - `t`: the invite's token (the one-time SSH password, then the sign-up's invite);
- * - `e`: the email the invite is for; `w`: the workspace's name; `r`: the role, to show;
+ * - `e`: the email the invite is for; `w`: the workspace's name; `o`: its owner's name (absent
+ *   in older codes); `r`: the role, to show;
  * - `v`, when the server is reached through a VPS of its owner's (the relay): the VPS's SSH
  *   address (`h`, `p`), user (`u`), host key fingerprint (`fp`), the port on it that leads to the
  *   gateway (`r`), and the join key (`k`: the body of an OpenSSH private key) that may only open
@@ -35,6 +36,8 @@ export interface InviteCode {
   token: string;
   email: string;
   workspace: string;
+  /** Whose workspace it is (the owner's name), when the code says. */
+  owner?: string | null;
   role: string;
   relay?: InviteRelay;
 }
@@ -77,6 +80,7 @@ export function encodeInviteCode(code: InviteCode): string {
         t: code.token,
         e: code.email,
         w: code.workspace,
+        ...(code.owner && { o: code.owner }),
         r: code.role,
         ...(code.relay && {
           v: {
@@ -105,7 +109,7 @@ export function decodeInviteCode(text: string): InviteCode | null {
   } catch {
     return null;
   }
-  const { host, port, fp, t, e, w, r, v } = data;
+  const { host, port, fp, t, e, w, o, r, v } = data;
   const relay = v === undefined ? undefined : readRelay(v);
   if (relay === null) return null;
   if (!(relay && host === '' && port === 0)) {
@@ -121,6 +125,7 @@ export function decodeInviteCode(text: string): InviteCode | null {
     token: t,
     email: e,
     workspace: typeof w === 'string' ? w.slice(0, 200) : '',
+    owner: typeof o === 'string' && o ? o.slice(0, 200) : null,
     role: typeof r === 'string' ? r.slice(0, 40) : '',
     ...(relay && { relay }),
   };
