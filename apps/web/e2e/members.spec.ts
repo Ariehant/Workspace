@@ -89,12 +89,12 @@ test('the owner invites a teammate, who joins from the link and can be mentioned
   await expect(profile.locator('img')).toHaveAttribute('src', /^data:image\/(webp|png);base64,/);
   await ada.keyboard.press('Escape');
 
-  // Invite Bob as a member: no mail server here, so Ada gets the link to send.
+  // Invite Bob as an editor: no mail server here, so Ada gets the link to send.
   await ada.getByRole('button', { name: 'Members', exact: true }).click();
   await expect(memberRows(ada)).toHaveCount(1);
   await expect(memberRows(ada)).toContainText('Ada(you)');
   await dialog(ada).getByLabel('Emails to invite').fill('bob@lab.io, not an email');
-  await dialog(ada).getByLabel('Invite as').selectOption('member');
+  await dialog(ada).getByLabel('Invite as').selectOption('editor');
   await dialog(ada).getByRole('button', { name: 'Invite' }).click();
   const linkField = dialog(ada).getByLabel('Invite link for bob@lab.io');
   await expect(linkField).toHaveValue(/\/invite\/[\w-]+$/);
@@ -113,7 +113,7 @@ test('the owner invites a teammate, who joins from the link and can be mentioned
   await bob.goto(link);
   await expect(bob.getByRole('heading', { name: 'Join Robotics lab' })).toBeVisible();
   await expect(bob.getByTestId('invite-intro')).toHaveText(
-    'Ada invited bob@lab.io to join Robotics lab as a member.',
+    'Ada invited bob@lab.io to join Robotics lab as an editor.',
   );
   await expect(bob.getByLabel('Email')).toHaveValue('bob@lab.io');
   await expect(bob.getByLabel('Invite code')).toHaveCount(0);
@@ -133,21 +133,22 @@ test('the owner invites a teammate, who joins from the link and can be mentioned
   );
   await again.close();
 
-  // Both see each other: Ada (with her picture) the owner, Bob a member.
+  // Both see each other: Ada (with her picture) the owner, Bob an editor.
   await bob.getByRole('button', { name: 'Members', exact: true }).click();
   await expect(memberRows(bob)).toHaveCount(2);
   await expect(memberRows(bob).nth(0)).toContainText('Ada');
   await expect(memberRows(bob).nth(0).getByTestId('member-role')).toHaveText('Owner');
   await expect(memberRows(bob).nth(0).locator('img')).toBeVisible();
   await expect(memberRows(bob).nth(1)).toContainText('Bob(you)');
-  // Members don't manage: no invite form, no role menus.
+  await expect(memberRows(bob).nth(1).getByTestId('member-role')).toHaveText('Editor');
+  // Editors don't manage: no invite form, no role menus.
   await expect(dialog(bob).getByLabel('Emails to invite')).toHaveCount(0);
   await expect(dialog(bob).getByLabel('Role of Ada')).toHaveCount(0);
   await bob.keyboard.press('Escape');
 
   await ada.getByRole('button', { name: 'Members', exact: true }).click();
   await expect(memberRows(ada)).toHaveCount(2);
-  await expect(dialog(ada).getByLabel('Role of Bob')).toHaveValue('member');
+  await expect(dialog(ada).getByLabel('Role of Bob')).toHaveValue('editor');
   await dialog(ada).getByRole('tab', { name: 'Groups' }).click();
   await dialog(ada).getByLabel('New group name').fill('Hardware');
   await dialog(ada).getByRole('button', { name: 'Create group' }).click();
@@ -211,5 +212,32 @@ test('the owner invites a teammate, who joins from the link and can be mentioned
   await expect(await cell(ada, 'Gearbox', 'Owner')).toHaveText(/^B?Bob Builder$/);
   await sidebarTitles(ada).filter({ hasText: 'Design review' }).click();
   await expect(editor(ada).getByTestId('mention')).toHaveText('@Bob Builder');
+
+  // Ada makes Bob a viewer: his open page turns read-only at once, and he can't add pages.
+  await bob.keyboard.press('Escape');
+  await sidebarTitles(bob).filter({ hasText: 'Design review' }).click();
+  await expect(editor(bob)).toHaveAttribute('contenteditable', 'true');
+  await ada.getByRole('button', { name: 'Members', exact: true }).click();
+  await dialog(ada).getByLabel('Role of Bob Builder').selectOption('viewer');
+  await expect(dialog(ada).getByLabel('Role of Bob Builder')).toHaveValue('viewer');
+  await shot(ada, 'members-7-viewer');
+  await expect(bob.getByTestId('access-badge')).toHaveText('View only', { timeout: 15_000 });
+  await expect(editor(bob)).toHaveAttribute('contenteditable', 'false');
+  await expect(editor(bob)).toContainText('Motor sizing: @Bob Builder please check the torque.');
+  await expect(bob.getByRole('button', { name: 'Add a page to Robotics lab' })).toHaveCount(0);
+
+  await expect(bob.getByLabel('Page title')).toHaveAttribute('readonly', '');
+
+  // A commenter may comment (and type suggestions), but still not edit the page.
+  await dialog(ada).getByLabel('Role of Bob Builder').selectOption('commenter');
+  await expect(bob.getByTestId('access-badge')).toHaveText('Can comment', { timeout: 15_000 });
+  await expect(bob.getByLabel('Page title')).toHaveAttribute('readonly', '');
+
+  // Back to editor: he edits again.
+  await dialog(ada).getByLabel('Role of Bob Builder').selectOption('editor');
+  await expect(bob.getByTestId('access-badge')).toHaveCount(0, { timeout: 15_000 });
+  await expect(editor(bob)).toHaveAttribute('contenteditable', 'true');
+  await expect(bob.getByLabel('Page title')).not.toHaveAttribute('readonly', '');
+  await ada.keyboard.press('Escape');
   await bobContext.close();
 });

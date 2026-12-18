@@ -69,6 +69,7 @@ export class MembersDoc {
         name: m.name,
         avatar: m.avatar,
         role: m.role as WorkspaceRole,
+        access: m.access,
       })),
     );
     const map = getMembersMap(doc);

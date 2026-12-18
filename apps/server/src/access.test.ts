@@ -9,6 +9,7 @@
  *
  * People: Ada (owner), Mo (member), Gus (guest), Xo (not in the workspace).
  */
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -474,6 +475,106 @@ describe('access', () => {
     );
     await until(() => mo.text('diary') === 'my secret', 'shared through the group');
   });
+  it('viewers and commenters: every scope is capped at once, and they create nothing', async () => {
+    const w = await world();
+    const base = `/api/workspaces/${w.ws}`;
+    const mo = w.device('mo-1', w.mo.token);
+    mo.client.start();
+    await w.live(mo);
+    const moPrivate = mo.scopes.find((s) => s.kind === 'private')!;
+    const roles = () => Object.fromEntries(mo.scopes.map((s) => [s.id, s.role]));
+    const setAccess = (access: 'edit' | 'comment' | 'view') =>
+      w.call('PATCH', `${base}/members/${w.mo.id}`, w.ada.token, { role: 'member', access });
+    const state = async (docId: string) => {
+      const Y = await import('yjs');
+      const doc = new Y.Doc();
+      const update = await w.store.docState(w.ws, docId);
+      if (update) Y.applyUpdate(doc, update);
+      return doc;
+    };
+
+    // Viewer: everything read-only, live (no reconnect), even their own private pages.
+    const closes = mo.closes.length;
+    expect((await setAccess('view')).status).toBe(200);
+    const members = await w.call('GET', `${base}/members`, w.mo.token);
+    expect(members.body.access).toBe('view');
+    expect(members.body.members.find((m: { id: string }) => m.id === w.mo.id)).toMatchObject({
+      role: 'member',
+      access: 'view',
+    });
+    await until(() => mo.scopes.every((s) => s.role === 'view'), 'capped at view');
+    expect(roles()).toEqual({
+      [w.T]: 'view',
+      [w.V.id]: 'view',
+      [w.S.id]: 'view',
+      [moPrivate.id]: 'view',
+    });
+    expect(mo.closes.length).toBe(closes);
+    expect(mo.text('plan')).toBe('plan body');
+    mo.doc('plan').getText('t').insert(0, 'viewer: ');
+    await until(() => mo.resets.includes('plan'), 'the edit refused');
+    expect(mo.text('plan')).toBe('plan body');
+    createThread(mo.doc('comments:spec'), {
+      anchor: { kind: 'page' },
+      author: w.mo.id,
+      body: 'a viewer’s comment',
+    });
+    await until(() => mo.resets.includes('comments:spec'), 'the comment refused');
+    expect(readThreads(await state('comments:spec'))).toHaveLength(1);
+    expect((await w.call('POST', `${base}/teamspaces`, w.mo.token, { name: 'Mine' })).status).toBe(
+      403,
+    );
+    expect((await w.call('POST', `${base}/private`, w.mo.token)).status).toBe(403);
+    expect(
+      (
+        await w.app.inject({
+          method: 'PUT',
+          url: `${base}/files/${createHash('sha256').update('hello').digest('hex')}.txt`,
+          headers: {
+            authorization: `Bearer ${w.mo.token}`,
+            'content-type': 'application/octet-stream',
+          },
+          payload: Buffer.from('hello'),
+        })
+      ).statusCode,
+    ).toBe(403);
+
+    // Commenter: comments go through; edits still don't.
+    expect((await setAccess('comment')).status).toBe(200);
+    await until(() => roles()[w.T] === 'comment', 'capped at comment');
+    expect(roles()).toEqual({
+      [w.T]: 'comment',
+      [w.V.id]: 'view', // never more than the scope gives
+      [w.S.id]: 'comment',
+      [moPrivate.id]: 'comment',
+    });
+    createThread(mo.doc('comments:spec'), {
+      anchor: { kind: 'page' },
+      author: w.mo.id,
+      body: 'looks good',
+    });
+    await w.settled(mo);
+    await until(
+      async () => readThreads(await state('comments:spec')).length === 2,
+      'the comment stored',
+    );
+    mo.resets.length = 0;
+    mo.doc('plan').getText('t').insert(0, 'commenter: ');
+    await until(() => mo.resets.includes('plan'), 'the edit refused');
+    expect(mo.text('plan')).toBe('plan body');
+
+    // Editor again: back to what the scopes give.
+    expect((await setAccess('edit')).status).toBe(200);
+    await until(() => roles()[w.T] === 'edit', 'editing again');
+    expect(roles()[moPrivate.id]).toBe('full');
+    mo.doc('plan').getText('t').insert(0, 'mo: ');
+    await w.settled(mo);
+    await until(
+      async () => (await state('plan')).getText('t').toString() === 'mo: plan body',
+      'the edit stored',
+    );
+  });
+
   it('teamspaces: details, finding and joining them, leaving; private pages for members', async () => {
     const w = await world();
     const base = `/api/workspaces/${w.ws}`;

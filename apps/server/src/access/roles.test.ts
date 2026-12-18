@@ -36,14 +36,22 @@ const model: AccessModel = {
     { scopeId: 'spec', principal: 'user:gus', role: 'comment' },
     { scopeId: 'secret', principal: 'user:cy', role: 'full' },
     { scopeId: 'from-private', principal: 'user:bob', role: 'view' },
+    { scopeId: 'secret', principal: 'user:vi', role: 'full' },
   ],
   members: [
-    { userId: 'ada', role: 'owner' },
-    { userId: 'bob', role: 'member' },
-    { userId: 'cy', role: 'member' },
-    { userId: 'gus', role: 'guest' },
+    { userId: 'ada', role: 'owner', access: 'edit' },
+    { userId: 'bob', role: 'member', access: 'edit' },
+    { userId: 'cy', role: 'member', access: 'edit' },
+    { userId: 'gus', role: 'guest', access: 'edit' },
+    // A Commenter and a Viewer, in the engineers group too, one with full access to a page.
+    { userId: 'cam', role: 'member', access: 'comment' },
+    { userId: 'vi', role: 'member', access: 'view' },
   ],
-  groups: [{ userId: 'bob', groupId: 'engineers' }],
+  groups: [
+    { userId: 'bob', groupId: 'engineers' },
+    { userId: 'cam', groupId: 'engineers' },
+    { userId: 'vi', groupId: 'engineers' },
+  ],
 };
 
 const roles = (userId: string) => Object.fromEntries(rolesFor(model, userId));
@@ -70,6 +78,21 @@ describe('rolesFor', () => {
   it('guests only get what is shared with them; outsiders nothing', () => {
     expect(roles('gus')).toEqual({ spec: 'comment' });
     expect(roles('stranger')).toEqual({});
+  });
+
+  it('commenters and viewers get no more than their workspace role allows, anywhere', () => {
+    expect(roles('cam')).toEqual({
+      general: 'comment',
+      eng: 'comment',
+      spec: 'comment',
+    });
+    // Full access to a page, edit through a group or the workspace: still only view.
+    expect(roles('vi')).toEqual({
+      general: 'view',
+      eng: 'view',
+      spec: 'view',
+      secret: 'view',
+    });
   });
 
   it('ranks roles', () => {

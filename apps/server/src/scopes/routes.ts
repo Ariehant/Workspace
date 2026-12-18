@@ -9,7 +9,12 @@
  * (for devices that were away), and the open connections get what they gained or lost.
  */
 import { MEMBERS_DOC_ID } from '@workspace/core';
-import type { Scope, ScopeRole, ScopeVisibility } from '@workspace/storage-remote';
+import {
+  contributes,
+  type Scope,
+  type ScopeRole,
+  type ScopeVisibility,
+} from '@workspace/storage-remote';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { atLeast, rolesFor } from '../access/roles';
 import type { Roles } from '../access/service';
@@ -181,10 +186,17 @@ export function scopeRoutes(app: FastifyInstance, ctx: ServerContext) {
       },
     },
     async (request, reply) => {
-      const memberRole = await store.roleOf(request.params.id, request.auth!.user.id);
-      if (!memberRole) return fail(reply, 404, 'not_found', 'No such workspace.');
-      if (memberRole === 'guest') {
-        return fail(reply, 403, 'forbidden', 'Guests can’t create teamspaces.');
+      const membership = await store.membership(request.params.id, request.auth!.user.id);
+      if (!membership) return fail(reply, 404, 'not_found', 'No such workspace.');
+      if (!contributes(membership)) {
+        return fail(
+          reply,
+          403,
+          'forbidden',
+          membership.role === 'guest'
+            ? 'Guests can’t create teamspaces.'
+            : 'Viewers and commenters can’t create teamspaces.',
+        );
       }
       const name = request.body.name.trim();
       if (!name) return fail(reply, 400, 'invalid', 'Name the teamspace.');
@@ -280,10 +292,18 @@ export function scopeRoutes(app: FastifyInstance, ctx: ServerContext) {
     '/api/workspaces/:id/private',
     { preHandler: signedIn, schema: { params: { type: 'object', properties: { id: uuid } } } },
     async (request, reply) => {
-      const memberRole = await store.roleOf(request.params.id, request.auth!.user.id);
-      if (!memberRole) return fail(reply, 404, 'not_found', 'No such workspace.');
-      if (memberRole === 'guest')
-        return fail(reply, 403, 'forbidden', 'Guests have no private pages.');
+      const membership = await store.membership(request.params.id, request.auth!.user.id);
+      if (!membership) return fail(reply, 404, 'not_found', 'No such workspace.');
+      if (!contributes(membership)) {
+        return fail(
+          reply,
+          403,
+          'forbidden',
+          membership.role === 'guest'
+            ? 'Guests have no private pages.'
+            : 'Viewers and commenters have no private pages.',
+        );
+      }
       const scope = await store.scopes.privateScope(request.params.id, request.auth!.user.id);
       await ctx.access.changed(request.params.id);
       return { scope: describe(scope, 'full') };

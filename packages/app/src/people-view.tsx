@@ -5,7 +5,7 @@
  * it). A server workspace adds email and role, and its groups; guests may not see those,
  * so they get the names alone.
  */
-import { isInTrash, listPages, workspaceDataDoc, type PageId } from '@workspace/core';
+import { isInTrash, listPages, seatOf, workspaceDataDoc, type PageId } from '@workspace/core';
 import { PageIcon } from '@workspace/editor';
 import { Avatar, IconButton, cn } from '@workspace/ui';
 import { ArrowLeft, ArrowRight, ChevronsRight, FileText, Users } from 'lucide-react';
@@ -14,7 +14,7 @@ import { timeAgo } from './comments';
 import { useApp } from './context';
 import type { ChromeProps } from './page-view';
 import { usePeople } from './people';
-import { ROLE_LABELS, type GroupInfo, type MemberInfo } from './team';
+import { SEAT_LABELS, type GroupInfo, type MemberInfo } from './team';
 
 /** What the server says about the members (null: none to ask, or not allowed). */
 interface Directory {
@@ -143,7 +143,7 @@ export function PeopleView({
                       </span>
                       {info && (
                         <span className="shrink-0 text-xs text-muted" data-testid="person-role">
-                          {ROLE_LABELS[info.role]}
+                          {SEAT_LABELS[seatOf(info.role, info.access)]}
                         </span>
                       )}
                       <span className="w-16 shrink-0 text-right text-xs text-muted tabular-nums">

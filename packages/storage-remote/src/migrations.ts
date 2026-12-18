@@ -778,6 +778,15 @@ export const MIGRATIONS: string[] = [
     expires_at timestamptz NOT NULL
   );
   `,
+  // 26: Workspace roles for members: Editor (edit), Commenter (comment) or Viewer (view), the
+  // most a member may do anywhere in the workspace. Owners, admins, guests and bots keep "edit"
+  // (guests are limited by what's shared with them).
+  `
+  ALTER TABLE workspace_members ADD COLUMN access text NOT NULL DEFAULT 'edit'
+    CHECK (access IN ('edit', 'comment', 'view'));
+  ALTER TABLE workspace_invites ADD COLUMN access text NOT NULL DEFAULT 'edit'
+    CHECK (access IN ('edit', 'comment', 'view'));
+  `,
 ];
 
 /** Bring the schema up to date. Safe with several servers starting at once (a lock). */

@@ -286,7 +286,8 @@ export function WorkspacePicker({
   );
 }
 
-const ROLE_NAMES = { admin: 'an admin', member: 'a member', guest: 'a guest' } as const;
+const ROLE_NAMES = { admin: 'an admin', member: 'an editor', guest: 'a guest' } as const;
+const ACCESS_NAMES = { edit: 'an editor', comment: 'a commenter', view: 'a viewer' } as const;
 
 /**
  * An invite link (`/invite/<token>`): who invited you where. Signed out, you sign in or
@@ -321,7 +322,8 @@ export function InviteScreen({
   const intro = (
     <p className="text-sm text-muted" data-testid="invite-intro">
       {invite.invitedBy ?? 'Someone'} invited <strong className="text-fg">{invite.email}</strong> to
-      join <strong className="text-fg">{invite.workspace}</strong> as {ROLE_NAMES[invite.role]}.
+      join <strong className="text-fg">{invite.workspace}</strong> as{' '}
+      {invite.role === 'member' ? ACCESS_NAMES[invite.access ?? 'edit'] : ROLE_NAMES[invite.role]}.
     </p>
   );
   const title = `Join ${invite.workspace}`;

@@ -7,6 +7,9 @@
  *   private pages stay private, even to them)
  * - the parent scope's role, when the scope inherits (a shared page keeps the access of
  *   where it was shared from, plus its own entries)
+ *
+ * and then no more than a member's workspace role allows: a Viewer can only view and a
+ * Commenter only comment, wherever they are (an Editor is limited only by the scopes).
  */
 import type { AccessModel, ScopeRole } from '@workspace/storage-remote';
 
@@ -55,9 +58,10 @@ export function rolesFor(model: AccessModel, userId: string): Map<string, ScopeR
     memo.set(scopeId, role);
     return role;
   };
+  const cap = member.role === 'member' && member.access !== 'edit' ? member.access : undefined;
   for (const scope of model.scopes) {
     const role = roleOf(scope.id, new Set());
-    if (role) roles.set(scope.id, role);
+    if (role) roles.set(scope.id, cap && RANK[role] > RANK[cap] ? cap : role);
   }
   return roles;
 }

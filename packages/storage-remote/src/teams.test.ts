@@ -92,6 +92,7 @@ describe('Teams', () => {
       ok: true,
       workspaceId: ws.id,
       role: 'member',
+      access: 'edit',
     });
     expect(await store.roleOf(ws.id, cy.id)).toBe('member');
     // Again as the same person: no change; as someone else: used up.
@@ -99,6 +100,7 @@ describe('Teams', () => {
       ok: true,
       workspaceId: ws.id,
       role: 'member',
+      access: 'edit',
     });
     expect(await t.acceptInvite('tok-cy', { id: eve.id, email: cy.email })).toEqual({
       ok: false,
@@ -121,6 +123,43 @@ describe('Teams', () => {
       reason: 'expired',
     });
     expect(await t.acceptInvite('missing', cy)).toEqual({ ok: false, reason: 'not_found' });
+  });
+
+  it('a viewer or commenter invite: accepted as such, and never lowers anyone', async () => {
+    const owner = await user('Own');
+    const vi = await user('Vi');
+    const ws = await store.createWorkspace('Seats', owner.id);
+    const t = store.teams;
+    const invite = (
+      token: string,
+      role: 'member' | 'guest',
+      access?: 'edit' | 'comment' | 'view',
+    ) =>
+      t.createInvite({
+        workspaceId: ws.id,
+        email: vi.email,
+        role,
+        ...(access ? { access } : {}),
+        token,
+        invitedBy: owner.id,
+        ttlMs: 60_000,
+      });
+    await invite('tok-view', 'member', 'view');
+    expect((await t.inviteInfo('tok-view'))?.access).toBe('view');
+    expect(await t.acceptInvite('tok-view', vi)).toMatchObject({ role: 'member', access: 'view' });
+    expect(await store.membership(ws.id, vi.id)).toEqual({ role: 'member', access: 'view' });
+    // A commenter invite raises a viewer; a guest or viewer invite lowers nobody.
+    await invite('tok-comment', 'member', 'comment');
+    await t.acceptInvite('tok-comment', vi);
+    expect(await store.membership(ws.id, vi.id)).toEqual({ role: 'member', access: 'comment' });
+    await invite('tok-guest', 'guest');
+    await t.acceptInvite('tok-guest', vi);
+    await invite('tok-view-2', 'member', 'view');
+    await t.acceptInvite('tok-view-2', vi);
+    expect(await store.membership(ws.id, vi.id)).toEqual({ role: 'member', access: 'comment' });
+    // Changing the role: access counts only for members.
+    await t.setRole(ws.id, vi.id, 'admin', 'view');
+    expect(await store.membership(ws.id, vi.id)).toEqual({ role: 'admin', access: 'edit' });
   });
 
   it('a new invite replaces the pending one; revoked invites stop working', async () => {

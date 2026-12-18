@@ -2,7 +2,8 @@
  * Members, invites and groups of a workspace:
  *
  * - Everyone but guests can see the members (with emails) and groups.
- * - Owners and admins invite people, change roles, remove people and manage groups.
+ * - Owners and admins invite people, change roles, remove people and manage groups. A
+ *   member is an Editor, Commenter or Viewer (`access`): the most they may do anywhere.
  *   Only owners can make someone an owner or change an owner; a workspace always keeps
  *   at least one owner.
  * - Anyone can leave.
@@ -10,7 +11,7 @@
  * Every change refreshes the members doc, and a changed role or removal closes the
  * person's sockets so their access is checked again.
  */
-import type { MemberRole, ScopeRole } from '@workspace/storage-remote';
+import type { MemberAccess, MemberRole, ScopeRole } from '@workspace/storage-remote';
 import { normalizeEmail } from '@workspace/storage-remote';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { fail, requireUser } from '../auth/context';
@@ -24,6 +25,7 @@ const uuid = { type: 'string', format: 'uuid' } as const;
 const groupName = { type: 'string', minLength: 1, maxLength: 100 } as const;
 const role = { type: 'string', enum: ['owner', 'admin', 'member', 'guest'] } as const;
 const inviteRole = { type: 'string', enum: ['admin', 'member', 'guest'] } as const;
+const access = { type: 'string', enum: ['edit', 'comment', 'view'] } as const;
 const email = { type: 'string', maxLength: 254, pattern: '^[^\\s@]+@[^\\s@]+$' } as const;
 const params = (...extra: string[]) =>
   ({
@@ -91,14 +93,17 @@ export function memberRoutes(app: FastifyInstance, ctx: ServerContext) {
       const me = await insider(request, reply);
       if (!me) return reply;
       const members = await teams.members(request.params.id);
+      const self = members.find((m) => m.userId === request.auth!.user.id);
       return {
         role: me,
+        access: self?.access ?? 'edit',
         members: members.map((m) => ({
           id: m.userId,
           name: m.name,
           email: m.email,
           avatar: m.avatar,
           role: m.role,
+          access: m.access,
           joinedAt: m.joinedAt,
           disabled: m.disabled,
         })),
@@ -106,29 +111,35 @@ export function memberRoutes(app: FastifyInstance, ctx: ServerContext) {
     },
   );
 
-  app.patch<{ Params: { id: string; userId: string }; Body: { role: MemberRole } }>(
+  // A new role, and for a member their access (Editor, Commenter or Viewer; Editor if not given).
+  app.patch<{
+    Params: { id: string; userId: string };
+    Body: { role: MemberRole; access?: MemberAccess };
+  }>(
     '/api/workspaces/:id/members/:userId',
     {
       preHandler: signedIn,
       schema: {
         params: params('userId'),
-        body: { type: 'object', required: ['role'], properties: { role } },
+        body: { type: 'object', required: ['role'], properties: { role, access } },
       },
     },
     async (request, reply) => {
       const me = await manager(request, reply);
       if (!me) return reply;
       const { id, userId } = request.params;
-      const current = await store.roleOf(id, userId);
+      const { role: next } = request.body;
+      const nextAccess = next === 'member' ? (request.body.access ?? 'edit') : 'edit';
+      const current = await store.membership(id, userId);
       if (!current) return fail(reply, 404, 'not_found', 'Not a member of this workspace.');
-      if ((current === 'owner' || request.body.role === 'owner') && me !== 'owner') {
+      if ((current.role === 'owner' || next === 'owner') && me !== 'owner') {
         return fail(reply, 403, 'forbidden', 'Only owners can change who is an owner.');
       }
-      if (current === request.body.role) return { ok: true };
-      if (!(await teams.setRole(id, userId, request.body.role))) {
+      if (current.role === next && current.access === nextAccess) return { ok: true };
+      if (!(await teams.setRole(id, userId, next, nextAccess))) {
         return fail(reply, 409, 'last_owner', 'A workspace needs at least one owner.');
       }
-      request.log.info({ workspaceId: id, userId, role: request.body.role }, 'role changed');
+      request.log.info({ workspaceId: id, userId, role: next, access: nextAccess }, 'role changed');
       await changed(id);
       // Their open connections get the new access (no reconnect needed).
       await ctx.access.changed(id);
@@ -206,6 +217,7 @@ export function memberRoutes(app: FastifyInstance, ctx: ServerContext) {
             id: i.id,
             email: i.email,
             role: i.role,
+            access: i.access,
             invitedBy: i.invitedBy,
             createdAt: i.createdAt,
             expiresAt: i.expiresAt,
@@ -220,6 +232,8 @@ export function memberRoutes(app: FastifyInstance, ctx: ServerContext) {
     Body: {
       emails: string[];
       role: Exclude<MemberRole, 'owner'>;
+      /** For a member: Editor (default), Commenter or Viewer. */
+      access?: MemberAccess;
       page?: { scopeId: string; role: ScopeRole };
     };
   }>(
@@ -239,6 +253,7 @@ export function memberRoutes(app: FastifyInstance, ctx: ServerContext) {
               items: email,
             },
             role: inviteRole,
+            access,
             page: {
               type: 'object',
               required: ['scopeId', 'role'],
@@ -297,6 +312,7 @@ export function memberRoutes(app: FastifyInstance, ctx: ServerContext) {
           workspaceId: id,
           email: address,
           role: request.body.role,
+          access: request.body.access,
           token,
           invitedBy: inviter.id,
           ttlMs: INVITE_TTL_MS,
@@ -327,6 +343,7 @@ export function memberRoutes(app: FastifyInstance, ctx: ServerContext) {
           id: invite.id,
           email: invite.email,
           role: invite.role,
+          access: invite.access,
           expiresAt: invite.expiresAt,
           // Only shown now: the server keeps just a hash of the token.
           link,
@@ -475,6 +492,7 @@ export function inviteRoutes(app: FastifyInstance, ctx: ServerContext) {
           workspace: info.workspace.name,
           email: info.email,
           role: info.role,
+          access: info.access,
           invitedBy: info.invitedByName,
           status: info.status,
         },
@@ -513,7 +531,14 @@ export function inviteRoutes(app: FastifyInstance, ctx: ServerContext) {
       await ctx.access.changed(result.workspaceId);
       const workspace = (await ctx.store.getWorkspace(result.workspaceId))!;
       request.log.info({ workspaceId: workspace.id, userId: user.id }, 'invite accepted');
-      return { workspace: { id: workspace.id, name: workspace.name, role: result.role } };
+      return {
+        workspace: {
+          id: workspace.id,
+          name: workspace.name,
+          role: result.role,
+          access: result.access,
+        },
+      };
     },
   );
 }

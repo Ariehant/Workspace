@@ -3,6 +3,7 @@
  * File ids are content hashes (`<sha256>.<ext>`), so an upload is checked against its id
  * and uploading the same file twice is a no-op.
  */
+import { contributes } from '@workspace/storage-remote';
 import { createHash, createHmac, randomUUID, timingSafeEqual, type Hash } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { rm } from 'node:fs/promises';
@@ -170,7 +171,10 @@ export function fileRoutes(app: FastifyInstance, ctx: ServerContext) {
     async (request, reply) => {
       const role = await access(request);
       if (!role) return fail(reply, 404, 'not_found', 'No such workspace.');
-      if (role === 'guest') return fail(reply, 403, 'forbidden', 'You can only read here.');
+      const membership = await ctx.store.membership(request.params.id, request.auth!.user.id);
+      if (!contributes(membership)) {
+        return fail(reply, 403, 'forbidden', 'You can only read here.');
+      }
       if (request.headers['content-type'] !== 'application/octet-stream') {
         return fail(reply, 415, 'invalid', 'Send the file as application/octet-stream.');
       }

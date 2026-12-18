@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
-import type { MemberRole } from './store';
+import type { MemberAccess, MemberRole } from './store';
 
 export type ScopeKind = 'teamspace' | 'private' | 'shared';
 export type ScopeRole = 'full' | 'edit' | 'content' | 'create' | 'comment' | 'view';
@@ -38,7 +38,7 @@ export interface AccessModel {
   defaultScopeId: string | null;
   scopes: Scope[];
   entries: AccessEntry[];
-  members: { userId: string; role: MemberRole }[];
+  members: { userId: string; role: MemberRole; access: MemberAccess }[];
   /** userId -> group ids */
   groups: { userId: string; groupId: string }[];
 }
@@ -98,8 +98,8 @@ export class Scopes {
          JOIN scopes s ON s.id = a.scope_id WHERE s.workspace_id = $1`,
         [workspaceId],
       ),
-      this.pool.query<{ user_id: string; role: MemberRole }>(
-        'SELECT user_id, role FROM workspace_members WHERE workspace_id = $1',
+      this.pool.query<{ user_id: string; role: MemberRole; access: MemberAccess }>(
+        'SELECT user_id, role, access FROM workspace_members WHERE workspace_id = $1',
         [workspaceId],
       ),
       this.pool.query<{ user_id: string; group_id: string }>(
@@ -116,7 +116,7 @@ export class Scopes {
         principal: r.principal,
         role: r.role,
       })),
-      members: members.rows.map((r) => ({ userId: r.user_id, role: r.role })),
+      members: members.rows.map((r) => ({ userId: r.user_id, role: r.role, access: r.access })),
       groups: groups.rows.map((r) => ({ userId: r.user_id, groupId: r.group_id })),
     };
   }

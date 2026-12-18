@@ -4,6 +4,7 @@
  * (new ids; links and relations between them point at the copies), then put in the trash
  * here. It needs full access to the page here, and membership (not as a guest) there.
  */
+import { contributes } from '@workspace/storage-remote';
 import { createWriteStream } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -60,7 +61,7 @@ export function moveRoutes(app: FastifyInstance, ctx: ServerContext) {
   const signedIn = requireUser(ctx);
   const { store } = ctx;
 
-  // The workspaces a page can be moved to: the person's others (not as a guest).
+  // The workspaces a page can be moved to: the person's others where they may add pages.
   app.get<{ Params: { id: string } }>(
     '/api/workspaces/:id/move-targets',
     { preHandler: signedIn, schema: { params: { type: 'object', properties: { id: uuid } } } },
@@ -70,7 +71,7 @@ export function moveRoutes(app: FastifyInstance, ctx: ServerContext) {
         return fail(reply, 404, 'not_found', 'No such workspace.');
       }
       const workspaces = (await store.workspacesOf(userId)).filter(
-        (w) => w.id !== request.params.id && w.role !== 'guest',
+        (w) => w.id !== request.params.id && contributes(w),
       );
       return { workspaces: workspaces.map((w) => ({ id: w.id, name: w.name })) };
     },
@@ -121,10 +122,10 @@ export function moveRoutes(app: FastifyInstance, ctx: ServerContext) {
         if (!atLeast(roles.get(scopeId ?? ''), 'full')) {
           return fail(reply, 403, 'forbidden', 'Moving a page needs full access to it.');
         }
-        const role = await store.roleOf(to, userId);
-        if (!role) return fail(reply, 404, 'not_found', 'No such workspace to move it to.');
-        if (role === 'guest') {
-          return fail(reply, 403, 'forbidden', 'Guests can’t add pages to that workspace.');
+        const membership = await store.membership(to, userId);
+        if (!membership) return fail(reply, 404, 'not_found', 'No such workspace to move it to.');
+        if (!contributes(membership)) {
+          return fail(reply, 403, 'forbidden', 'You can’t add pages to that workspace.');
         }
 
         // Packed up: every doc it takes, each one they can read here.

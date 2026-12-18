@@ -2,7 +2,7 @@
  * The workspace's people, through the host's `TeamPlatform`: members and their roles,
  * invites, groups, and the signed-in account's profile.
  */
-import type { PluginCall, WorkspaceRole } from '@workspace/core';
+import type { MemberAccess, PluginCall, WorkspaceRole, WorkspaceSeat } from '@workspace/core';
 import type { LinkPreview } from '@workspace/editor';
 import { useMemo } from 'react';
 import type { AutomationRun, Platform, SyncInfo, TeamPlatform } from './platform';
@@ -13,6 +13,8 @@ export interface MemberInfo {
   email: string;
   avatar: string | null;
   role: WorkspaceRole;
+  /** A member's most: Editor ("edit"), Commenter ("comment") or Viewer ("view"). */
+  access: MemberAccess;
   joinedAt: string;
   disabled: boolean;
 }
@@ -21,6 +23,7 @@ export interface PendingInvite {
   id: string;
   email: string;
   role: InviteRole;
+  access: MemberAccess;
   createdAt: string;
   expiresAt: string;
   /** Sent from a page's Share dialog: the access to it that accepting gives. */
@@ -98,6 +101,7 @@ export interface CreatedInvite {
   id: string;
   email: string;
   role: InviteRole;
+  access: MemberAccess;
   /** The link to send (shown once). */
   link: string;
   /** The server emailed it. */
@@ -117,17 +121,22 @@ export interface Profile {
   avatar: string | null;
 }
 
-export const ROLE_LABELS: Record<WorkspaceRole, string> = {
+/** What the people settings call someone (a member's access is in it). */
+export const SEAT_LABELS: Record<WorkspaceSeat, string> = {
   owner: 'Owner',
   admin: 'Admin',
-  member: 'Member',
+  editor: 'Editor',
+  commenter: 'Commenter',
+  viewer: 'Viewer',
   guest: 'Guest',
 };
 
-export const ROLE_HINTS: Record<WorkspaceRole, string> = {
+export const SEAT_HINTS: Record<WorkspaceSeat, string> = {
   owner: 'Everything, including who owns the workspace',
   admin: 'Manages members, groups and settings',
-  member: 'Sees and edits the workspace’s shared pages',
+  editor: 'Creates and edits the workspace’s pages',
+  commenter: 'Sees the workspace’s pages and comments on them',
+  viewer: 'Sees the workspace’s pages, read-only',
   guest: 'Only sees pages shared with them',
 };
 
@@ -288,9 +297,11 @@ export interface OauthClientInput {
 export function teamApi(team: TeamPlatform) {
   const r = team.request.bind(team);
   return {
-    members: () => r<{ role: WorkspaceRole; members: MemberInfo[] }>('GET', 'members'),
-    setRole: (userId: string, role: WorkspaceRole) =>
-      r<{ ok: true }>('PATCH', `members/${userId}`, { role }),
+    members: () =>
+      r<{ role: WorkspaceRole; access: MemberAccess; members: MemberInfo[] }>('GET', 'members'),
+    /** Change someone's role; a member's `access` makes them an Editor, Commenter or Viewer. */
+    setRole: (userId: string, role: WorkspaceRole, access: MemberAccess = 'edit') =>
+      r<{ ok: true }>('PATCH', `members/${userId}`, { role, access }),
     /** Remove someone, or leave (your own id). */
     remove: (userId: string) => r<{ ok: true }>('DELETE', `members/${userId}`),
     /** Pending invites: all (owners and admins), or a shared page's (its sharers). */
@@ -303,10 +314,16 @@ export function teamApi(team: TeamPlatform) {
      * Invite by email. With `page` (a shared page's scope, and a role in it): people already
      * in the workspace get the page at once (`added`), others an invite that gives it.
      */
-    invite: (emails: string[], role: InviteRole, page?: { scopeId: string; role: ScopeRole }) =>
+    invite: (
+      emails: string[],
+      role: InviteRole,
+      page?: { scopeId: string; role: ScopeRole } | null,
+      access: MemberAccess = 'edit',
+    ) =>
       r<{ invites: CreatedInvite[]; skipped: string[]; added?: string[] }>('POST', 'invites', {
         emails,
         role,
+        ...(role === 'member' ? { access } : {}),
         ...(page ? { page } : {}),
       }),
     revokeInvite: (id: string) => r<{ ok: true }>('DELETE', `invites/${id}`),

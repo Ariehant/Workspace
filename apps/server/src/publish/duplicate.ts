@@ -8,6 +8,7 @@
  * - `POST /api/published/:slug/duplicate`, `{ to }`: the copy, signed in, into a workspace
  *   they're a member of (not a guest).
  */
+import { contributes } from '@workspace/storage-remote';
 import { getPage, isInTrash } from '@workspace/core';
 import { captureBundle } from '@workspace/database';
 import { selectPages } from '@workspace/exporters';
@@ -69,10 +70,10 @@ export function duplicateRoutes(app: FastifyInstance, ctx: ServerContext) {
     async (request, reply) => {
       const userId = request.auth!.user.id;
       const { to } = request.body;
-      const role = await store.roleOf(to, userId);
-      if (!role) return fail(reply, 404, 'not_found', 'No such workspace.');
-      if (role === 'guest') {
-        return fail(reply, 403, 'forbidden', 'Guests can’t add pages to that workspace.');
+      const membership = await store.membership(to, userId);
+      if (!membership) return fail(reply, 404, 'not_found', 'No such workspace.');
+      if (!contributes(membership)) {
+        return fail(reply, 403, 'forbidden', 'You can’t add pages to that workspace.');
       }
       const found = await find(request.params.slug);
       if (!found) return gone(reply);

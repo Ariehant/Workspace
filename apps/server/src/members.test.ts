@@ -143,6 +143,7 @@ describe('invites', () => {
       workspace: 'Lab',
       email: 'bob@lab.io',
       role: 'member',
+      access: 'edit',
       invitedBy: 'Ada',
       status: 'valid',
     });
@@ -162,7 +163,7 @@ describe('invites', () => {
     ]);
     // Accepting again (the web app does after signing up) is harmless.
     expect((await s.call('POST', `/api/invites/${token}/accept`, bob.token)).body).toEqual({
-      workspace: { id: ws, name: 'Lab', role: 'member' },
+      workspace: { id: ws, name: 'Lab', role: 'member', access: 'edit' },
     });
     expect((await s.call('GET', `/api/invites/${token}`)).body.invite.status).toBe('accepted');
     expect((await s.call('GET', `/api/workspaces/${ws}/invites`, ada.token)).body.invites).toEqual(
@@ -225,6 +226,75 @@ describe('invites', () => {
     );
     const dee = await s.signup('dee@lab.io', s.tokenOf(again.body.invites[0].link));
     expect(dee.status).toBe(403);
+  });
+});
+
+describe('viewers and commenters', () => {
+  it('are invited as such, listed as such, and changed at any time', async () => {
+    const s = await setup({ mailer: false });
+    const { ada, ws } = await team(s);
+    const url = `/api/workspaces/${ws}`;
+    const invited = await s.call('POST', `${url}/invites`, ada.token, {
+      emails: ['vi@lab.io'],
+      role: 'member',
+      access: 'view',
+    });
+    expect(invited.body.invites[0]).toMatchObject({ role: 'member', access: 'view' });
+    const token = s.tokenOf(invited.body.invites[0].link);
+    expect((await s.call('GET', `/api/invites/${token}`)).body.invite).toMatchObject({
+      role: 'member',
+      access: 'view',
+    });
+    expect((await s.call('GET', `${url}/invites`, ada.token)).body.invites).toEqual([
+      expect.objectContaining({ email: 'vi@lab.io', role: 'member', access: 'view' }),
+    ]);
+    const vi = await s.signup('vi@lab.io', token);
+    expect(vi.status).toBe(201);
+
+    // Listed everywhere, the members doc too (so apps show the page read-only).
+    const a = s.device('ada-laptop', ada.token, ws);
+    a.client.start();
+    const accessOf = () =>
+      listMembers(a.doc(MEMBERS_DOC_ID)).find((m) => m.id === vi.id)?.access ?? null;
+    await until(() => accessOf() === 'view', 'listed as a viewer');
+    const list = await s.call('GET', `${url}/members`, vi.token);
+    expect(list.body).toMatchObject({ role: 'member', access: 'view' });
+
+    // Only members have an access; a bad one is refused.
+    expect(
+      (await s.call('PATCH', `${url}/members/${vi.id}`, ada.token, { role: 'member', access: 'x' }))
+        .status,
+    ).toBe(400);
+    expect(
+      (
+        await s.call('PATCH', `${url}/members/${vi.id}`, vi.token, {
+          role: 'member',
+          access: 'edit',
+        })
+      ).status,
+    ).toBe(403);
+    await s.call('PATCH', `${url}/members/${vi.id}`, ada.token, {
+      role: 'member',
+      access: 'comment',
+    });
+    await until(() => accessOf() === 'comment', 'now a commenter');
+    await s.call('PATCH', `${url}/members/${vi.id}`, ada.token, { role: 'admin', access: 'view' });
+    await until(
+      () => listMembers(a.doc(MEMBERS_DOC_ID)).find((m) => m.id === vi.id)?.role === 'admin',
+      'now an admin',
+    );
+    expect(accessOf()).toBe('edit');
+    expect((await s.call('GET', `${url}/members`, vi.token)).body.access).toBe('edit');
+
+    // A second invite never lowers what someone has: an editor invited as a viewer stays one.
+    await s.call('PATCH', `${url}/members/${vi.id}`, ada.token, { role: 'member' });
+    const again = await s.call('POST', `${url}/invites`, ada.token, {
+      emails: ['vi@lab.io'],
+      role: 'member',
+      access: 'view',
+    });
+    expect(again.body.skipped).toEqual(['vi@lab.io']);
+    expect((await s.call('GET', `${url}/members`, vi.token)).body.access).toBe('edit');
   });
 });
 

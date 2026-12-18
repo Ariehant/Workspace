@@ -10,6 +10,15 @@ Access is per _scope_: a teamspace, someone's private pages, or a page shared on
 and publishing all ask the same in-memory access model before they read or write a doc. See
 [Phase 5](PHASE5.md) for the model.
 
+**Workspace roles.** A member is an editor, a commenter or a viewer (`workspace_members.access`).
+The access model caps each of a commenter's or viewer's scope roles at `comment` or `view`, so
+every path that asks it (sync writes, the API, AI apps over MCP, automations, files, forms) gets
+the same answer, and the apps show those pages read-only. Commenters and viewers get no private
+pages, can't create teamspaces, upload files, or move or duplicate pages into the workspace.
+Changing someone's role or removing them reaches their open connections at once: a lower role
+narrows what they get (an edit they make after that is refused and undone on their device), and
+removal closes the connection.
+
 ## Attachments
 
 Attachments are stored once per workspace under their content hash (`<sha256>.<ext>`).
