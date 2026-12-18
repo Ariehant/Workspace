@@ -41,7 +41,9 @@ const indicator = (window: Page) => window.getByTestId('sync-indicator');
 /** On a new server: make the admin account and upload this workspace as `name`. */
 async function uploadTo(window: Page, server: TestServer, name: string) {
   const dialog = window.getByTestId('sync-dialog');
-  await dialog.getByTestId('sync-server').fill(server.base);
+  // The address field (the status view, still showing while a switch finishes, has the
+  // current server under the same test id).
+  await dialog.locator('input[data-testid="sync-server"]').fill(server.base);
   await dialog.getByRole('button', { name: 'Continue' }).click();
   await dialog.getByTestId('sync-name').fill('Ada');
   await dialog.getByTestId('sync-email').fill('ada@lab.io');
