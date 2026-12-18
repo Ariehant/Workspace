@@ -8,8 +8,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PgStore } from '@workspace/storage-remote';
 import { createTestDatabase } from '@workspace/storage-remote/testing';
+import { decodeInviteCode } from '@workspace/core';
 import ssh2, { type ClientChannel } from 'ssh2';
-import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, inject, it, vi } from 'vitest';
 import { buildServer } from './app';
 import { loadConfig } from './config';
 import { FsStorage } from './files';
@@ -146,6 +147,25 @@ describe('the SSH gateway', () => {
     expect((await s.call('GET', '/api/ssh/info')).status).toBe(401);
   });
 
+  it('gives each new invite a code for the desktop app, with the gateway and its key', async () => {
+    const s = await setup();
+    const res = await s.call('POST', `/api/workspaces/${s.ws}/invites`, s.ada.token, {
+      emails: ['cy@lab.io'],
+      role: 'member',
+      access: 'view',
+    });
+    const invite = res.body.invites[0];
+    expect(decodeInviteCode(invite.code)).toEqual({
+      host: 'lab.example.net',
+      port: 2200,
+      fingerprint: s.gateway.fingerprint,
+      token: (invite.link as string).split('/invite/')[1],
+      email: 'cy@lab.io',
+      workspace: 'Lab',
+      role: 'viewer',
+    });
+  });
+
   it('an invite works as the password until it is used; the tunnel still needs a sign-in', async () => {
     const s = await setup();
     const token = await s.invite('bob@lab.io');
@@ -188,9 +208,12 @@ describe('the SSH gateway', () => {
       'bob',
     );
     expect(await get(client, '/api/auth/me', bob.token)).toBe(200);
-    const list = await s.call('GET', '/api/ssh/keys', bob.token);
-    expect(list.body.keys).toHaveLength(1);
-    expect(list.body.keys[0].lastUsedAt).not.toBeNull();
+    // Its last use is noted (without holding up the sign-in).
+    await vi.waitFor(async () => {
+      const list = await s.call('GET', '/api/ssh/keys', bob.token);
+      expect(list.body.keys).toHaveLength(1);
+      expect(list.body.keys[0].lastUsedAt).not.toBeNull();
+    });
 
     // Removed from the workspace (his only one): closed, and not let in again.
     let ended = closed(client);

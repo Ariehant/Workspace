@@ -230,3 +230,81 @@ test('the server card: its status, stop, start, restart, and starting with the c
     await server.close();
   }
 });
+
+test('teammates over SSH: the gateway on a port, the address teammates use, and off again', async ({
+  dataDir,
+  launch,
+}) => {
+  mkdirSync(dataDir, { recursive: true });
+  const docker = fakeDocker(dataDir);
+  const server = await standIn(() => docker.up());
+  const dir = join(dataDir, 'server');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, '.env'),
+    `PORT=${server.port}\nPOSTGRES_PASSWORD=p\nSECRETS_KEY=k\nSERVER_IMAGE=${REPO}:main\n`,
+  );
+  writeFileSync(join(dataDir, 'docker.up'), '');
+  process.env.WORKSPACE_DOCKER = docker.script;
+  const sshFile = join(dir, 'docker-compose.ssh.yml');
+  const compose = `compose --project-directory ${dir} -f ${join(dir, 'docker-compose.yml')}`;
+  try {
+    const { window } = await launch();
+    await window.getByTestId('sync-indicator').click();
+    const card = window.getByTestId('sync-dialog').getByTestId('server-card');
+    await expect(card.getByTestId('server-state')).toHaveText('Running');
+    const ssh = card.getByTestId('server-ssh');
+    await expect(ssh).toHaveAttribute('data-enabled', 'false');
+
+    // On, with the address teammates use: the server is recreated with the gateway.
+    docker.clear();
+    await ssh.getByTestId('server-ssh-on').check();
+    await expect(ssh.getByTestId('server-ssh-listen')).toHaveValue('2222');
+    await ssh.getByTestId('server-ssh-host').fill('203.0.113.7');
+    await ssh.getByTestId('server-ssh-public-port').fill('22022');
+    await ssh.getByTestId('server-ssh-save').click();
+    await expect(ssh).toHaveAttribute('data-enabled', 'true');
+    await expect(ssh.getByTestId('server-ssh-save')).toBeHidden();
+    const env = readFileSync(join(dir, '.env'), 'utf8');
+    expect(env).toContain('SSH_LISTEN_PORT=2222\n');
+    expect(env).toContain('SSH_PUBLIC_HOST=203.0.113.7\n');
+    expect(env).toContain('SSH_PUBLIC_PORT=22022\n');
+    expect(readFileSync(sshFile, 'utf8')).toBe(
+      readFileSync(new URL('../../../infra/docker-compose.ssh.yml', import.meta.url), 'utf8'),
+    );
+    expect(docker.log()).toContain(
+      `${compose} -f ${sshFile} --env-file ${join(dir, '.env')} up -d --remove-orphans`,
+    );
+    // How to forward the port by hand.
+    await ssh.getByTestId('server-ssh-manual').locator('summary').click();
+    await expect(ssh.getByTestId('server-ssh-manual')).toContainText(
+      'Forward TCP port 22022 to this computer, port 2222.',
+    );
+    await shot(window, 'server-3-teammates-ssh');
+
+    // Later commands keep the gateway (a restart, here).
+    docker.clear();
+    await card.getByTestId('server-restart').click();
+    await expect(card.getByTestId('server-state')).toHaveText('Running');
+    expect(docker.log()).toContain(`-f ${sshFile} --env-file`);
+
+    // The server's own port can't be the gateway's.
+    await ssh.getByTestId('server-ssh-listen').fill(String(server.port));
+    await ssh.getByTestId('server-ssh-save').click();
+    await expect(ssh).toContainText('That port is the server’s own');
+    await ssh.getByTestId('server-ssh-listen').fill('2222');
+
+    // Off: the file goes, and the server is recreated without it.
+    docker.clear();
+    await ssh.getByTestId('server-ssh-on').uncheck();
+    await ssh.getByTestId('server-ssh-save').click();
+    await expect(ssh).toHaveAttribute('data-enabled', 'false');
+    expect(existsSync(sshFile)).toBe(false);
+    expect(docker.log()).toContain(
+      `${compose} --env-file ${join(dir, '.env')} up -d --remove-orphans`,
+    );
+  } finally {
+    delete process.env.WORKSPACE_DOCKER;
+    await server.close();
+  }
+});

@@ -30,6 +30,7 @@ import { asideDir, registerExport } from './export';
 import { registerFileScheme, registerFiles } from './files';
 import { registerLinkedFiles } from './linked-files';
 import { registerImport } from './import';
+import { TeammatesSshControl } from './teammates-ssh';
 import { ServerAutomation } from './server-auto';
 import { LocalServer } from './server-setup';
 import { registerIpc } from './ipc';
@@ -458,6 +459,10 @@ ipcMain.handle(IPC.localServerControl, async (_e, action: unknown) => {
 });
 ipcMain.handle(IPC.localServerAutoGet, () => serverAuto.get());
 ipcMain.handle(IPC.localServerAutoSet, (_e, next: unknown) => serverAuto.set(next));
+// Teammates over SSH: the gateway's settings and the router's port mapping (UPnP).
+const teammatesSsh = new TeammatesSshControl({ store, server: localServer });
+ipcMain.handle(IPC.localServerSshGet, () => teammatesSsh.get());
+ipcMain.handle(IPC.localServerSshSet, (_e, next: unknown) => teammatesSsh.set(next));
 registerPresence(sync);
 registerNotifications(sync, store, manager, reminders);
 registerUpdates(store);
@@ -498,6 +503,7 @@ app.whenReady().then(() => {
     void serverAuto.tick();
   });
   if (!smokeTest) serverAuto.start();
+  if (!smokeTest && !process.env.WORKSPACE_E2E) void teammatesSsh.start().catch(() => {});
   if (!smokeTest) {
     reminders.check();
     automations.start();
@@ -592,6 +598,7 @@ app.on('before-quit', (event) => {
 app.on('will-quit', () => {
   quitStep('will-quit');
   serverAuto.stop();
+  teammatesSsh.stop();
   reminders.stop();
   desktop?.stop();
   lock.stop();

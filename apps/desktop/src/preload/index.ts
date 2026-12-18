@@ -32,6 +32,7 @@ import {
   type ThemeSource,
   type TeamRequest,
   type UpdateState,
+  type TeammatesSsh,
 } from '../shared/ipc';
 
 type Unsubscribe = () => void;
@@ -260,6 +261,11 @@ const api = {
       auto: (): Promise<ServerAuto> => ipcRenderer.invoke(IPC.localServerAutoGet),
       setAuto: (next: ServerAuto): Promise<Result<{ auto: ServerAuto; applied: boolean }>> =>
         ipcRenderer.invoke(IPC.localServerAutoSet, next),
+      ssh: (): Promise<TeammatesSsh> => ipcRenderer.invoke(IPC.localServerSshGet),
+      setSsh: (
+        next: Omit<TeammatesSsh, 'router'>,
+      ): Promise<Result<{ ssh: TeammatesSsh; applied: boolean }>> =>
+        ipcRenderer.invoke(IPC.localServerSshSet, next),
     },
   },
   desktop: {

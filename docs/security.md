@@ -147,6 +147,34 @@ automations ([integrations guide](integrations.md)).
   when the user isn't in the `docker` group), never a shell. **Forget SSH access** removes its
   key from `authorized_keys`.
 
+## Teammates over SSH
+
+The server's [SSH gateway](self-hosting.md#teammates-over-ssh) (`ssh2`, in the server) is off
+unless `SSH_PORT` is set.
+
+- **What it allows:** only forwarding to the server's own HTTP port. Shells, commands,
+  subsystems, remote forwards and any other destination are refused.
+- **Who gets in:** a person's own registered key (ed25519, ECDSA, or RSA of 2048 bits or more),
+  while they're an enabled member of a workspace; or an unused, unexpired invite as the password
+  of the user `invite`, once. After 10 failed sign-ins in 10 minutes an address has to wait.
+- **The tunnel is only the road:** every request through it still needs the person's sign-in,
+  as from anywhere else.
+- **Revoking:** deleting a key, removing someone from a workspace, or disabling their account
+  closes their connections at once (they can connect again only while they're still in another
+  workspace). A connection made with an invite closes 15 minutes later, or when the invite is
+  revoked. Everything is checked again every minute.
+- **Host key pinning:** the gateway's ed25519 host key is made once and kept. The invite code
+  carries its SHA-256 fingerprint, and the desktop checks it on every connection; a different key
+  stops it with a warning. There's no trust on first use.
+- **The invite code** is a secret like the invite link: it holds the invite's token, and works
+  once, for 7 days.
+- **The desktop's key** for the server is made on that computer, and its private half is kept
+  encrypted with the keyring (in memory only, without one).
+- **UPnP** only asks the router on the local network to forward the one port to this computer,
+  with a one-hour lease that the app renews.
+- Requests through the tunnel all come from the server's own address, so per-address limits
+  inside the server count them together; sign-ins are also limited per account.
+
 ## Dependencies
 
 `pnpm audit` is kept clean for what the server runs. Where a package we use brings in an older

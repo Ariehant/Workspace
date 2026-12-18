@@ -30,8 +30,10 @@ import type {
   SyncInfo,
   SyncPlatform,
   SyncServerInfo,
+  TeammatesSsh,
 } from './platform';
 import { SettingsShell } from './settings/shell';
+import { SEAT_LABELS } from './team';
 
 /** The live sync status from the host. */
 export function useSyncInfo(sync: SyncPlatform | undefined): SyncInfo | null {
@@ -252,7 +254,10 @@ function JoinWithCode({
           >
             <span>
               Join <b>{code.workspace || 'a workspace'}</b>
-              {code.role ? ` as ${code.role}` : ''}, as {code.email}
+              {code.role
+                ? ` as ${SEAT_LABELS[code.role as keyof typeof SEAT_LABELS] ?? code.role}`
+                : ''}
+              , as {code.email}
             </span>
             <span className="text-xs text-muted">
               Over SSH to {code.host}:{code.port} · its key {code.fingerprint}
@@ -1309,7 +1314,204 @@ function ServerCard({ local }: { local: LocalServerPlatform }) {
           {note && <p className="text-xs text-muted">{note}</p>}
         </fieldset>
       )}
+      {local.ssh && local.setSsh && <TeammatesOverSsh local={local} />}
     </section>
+  );
+}
+
+type SshDraft = Omit<TeammatesSsh, 'router'>;
+const portInput = cn(input.replace('w-full ', ''), 'h-7 w-20');
+const sshDraft = (ssh: TeammatesSsh): SshDraft => ({
+  enabled: ssh.enabled,
+  listenPort: ssh.listenPort,
+  publicHost: ssh.publicHost,
+  publicPort: ssh.publicPort,
+  upnp: ssh.upnp,
+});
+
+/**
+ * Teammates over SSH: the server's SSH gateway on a port here, the address teammates use (in
+ * invite codes), and the router forwarding it (UPnP), or how to forward it by hand.
+ */
+function TeammatesOverSsh({ local }: { local: LocalServerPlatform }) {
+  const [ssh, setSsh] = useState<TeammatesSsh | null>(null);
+  const [draft, setDraft] = useState<SshDraft | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    void local.ssh!().then((next) => {
+      if (!alive) return;
+      setSsh(next);
+      setDraft(sshDraft(next));
+    });
+    return () => {
+      alive = false;
+    };
+  }, [local]);
+  if (!ssh || !draft) return null;
+
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    setNote(null);
+    const result = await local.setSsh!(draft);
+    setBusy(false);
+    if ('error' in result) return setError(result.error);
+    setSsh(result.ok.ssh);
+    setDraft(sshDraft(result.ok.ssh));
+    if (!result.ok.applied) setNote('The server takes this when it starts.');
+  };
+  const changed = JSON.stringify(draft) !== JSON.stringify(sshDraft(ssh));
+  const port = (value: string) => Math.max(0, Math.min(65535, Number(value) || 0));
+  const router = ssh.router;
+  return (
+    <form
+      className="flex flex-col gap-2 border-t border-line pt-3 text-sm"
+      data-testid="server-ssh"
+      data-enabled={ssh.enabled}
+      onSubmit={(e) => void save(e)}
+    >
+      <span className="text-xs font-medium text-muted">Teammates over SSH</span>
+      <label className="flex items-center gap-2">
+        <input
+          type="checkbox"
+          data-testid="server-ssh-on"
+          checked={draft.enabled}
+          onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })}
+        />
+        Let teammates reach this server over SSH
+      </label>
+      <p className="text-xs text-muted">
+        Encrypted, from anywhere, with no service in between. Teammates join with the Workspace
+        desktop app and an invite code from Members; each one still signs in.
+      </p>
+      {draft.enabled && (
+        <div className="flex flex-col gap-2 pl-6">
+          <label className="flex flex-col gap-1 text-xs">
+            Address teammates use
+            <input
+              className={input}
+              data-testid="server-ssh-host"
+              placeholder="Your public IP, or a name like home.example.com"
+              value={draft.publicHost}
+              onChange={(e) => setDraft({ ...draft, publicHost: e.target.value })}
+            />
+          </label>
+          <div className="flex flex-wrap gap-3 text-xs">
+            <label className="flex items-center gap-1.5 whitespace-nowrap">
+              Port on this computer
+              <input
+                className={portInput}
+                inputMode="numeric"
+                data-testid="server-ssh-listen"
+                value={draft.listenPort || ''}
+                onChange={(e) => setDraft({ ...draft, listenPort: port(e.target.value) })}
+              />
+            </label>
+            <label className="flex items-center gap-1.5 whitespace-nowrap">
+              Port teammates use
+              <input
+                className={portInput}
+                inputMode="numeric"
+                data-testid="server-ssh-public-port"
+                value={draft.publicPort || ''}
+                onChange={(e) => setDraft({ ...draft, publicPort: port(e.target.value) })}
+              />
+            </label>
+          </div>
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              data-testid="server-ssh-upnp"
+              checked={draft.upnp}
+              onChange={(e) => setDraft({ ...draft, upnp: e.target.checked })}
+            />
+            Ask the router to forward the port (UPnP)
+          </label>
+          {!draft.upnp && !draft.publicHost.trim() && (
+            <p className="text-xs text-muted">
+              Without UPnP, give the address teammates use: your public IP, or a dynamic DNS name if
+              it changes.
+            </p>
+          )}
+        </div>
+      )}
+      {ssh.enabled && router.state !== 'off' && <RouterStatus router={router} ssh={ssh} />}
+      {ssh.enabled && (
+        <details className="text-xs text-muted" data-testid="server-ssh-manual">
+          <summary className="cursor-pointer">Forward the port by hand</summary>
+          <ol className="mt-1 flex list-decimal flex-col gap-1 pl-5">
+            <li>Open your router’s settings (often http://192.168.1.1 or http://192.168.0.1).</li>
+            <li>
+              Forward TCP port {ssh.publicPort} to{' '}
+              {router.localAddress ? <b>{router.localAddress}</b> : 'this computer'}, port{' '}
+              {ssh.listenPort}.
+            </li>
+            <li>Allow port {ssh.listenPort} in this computer’s firewall, if it has one.</li>
+            <li>
+              Put your public IP (or a dynamic DNS name) in “Address teammates use”, then send new
+              invite codes.
+            </li>
+          </ol>
+        </details>
+      )}
+      <ErrorText error={error} />
+      {note && <p className="text-xs text-muted">{note}</p>}
+      {changed && (
+        <div>
+          <Button type="submit" variant="primary" data-testid="server-ssh-save" disabled={busy}>
+            {busy && <Loader2 size={14} className="animate-spin" />}
+            Save
+          </Button>
+        </div>
+      )}
+    </form>
+  );
+}
+
+function RouterStatus({ router, ssh }: { router: TeammatesSsh['router']; ssh: TeammatesSsh }) {
+  if (router.state === 'mapping') {
+    return (
+      <p className="flex items-center gap-1 text-xs text-muted" data-testid="server-ssh-router">
+        <Loader2 size={12} className="animate-spin" /> Asking the router…
+      </p>
+    );
+  }
+  const unreachable =
+    router.kind === 'cgnat'
+      ? `The router’s outside address (${router.externalAddress}) is shared by your internet provider (carrier-grade NAT), so the internet can’t reach it. Ask your provider for a public IP, or use a VPS of your own as a relay.`
+      : router.kind === 'private'
+        ? `The router’s outside address (${router.externalAddress}) is private: there’s another router in front of it. Forward the port on that one too, or use a VPS of your own as a relay.`
+        : null;
+  return (
+    <div
+      className="flex flex-col gap-1 rounded bg-hover p-2 text-xs"
+      data-testid="server-ssh-router"
+      data-state={router.state}
+    >
+      {router.state === 'mapped' ? (
+        <span className="flex items-center gap-1">
+          <Check size={12} className="text-green-600" /> The router forwards port {ssh.publicPort}{' '}
+          to this computer
+          {router.externalAddress && router.kind === 'public'
+            ? `; teammates reach it at ${router.externalAddress}.`
+            : '.'}
+        </span>
+      ) : (
+        <span className="flex items-start gap-1 text-red-600">
+          <AlertTriangle size={12} className="mt-0.5 shrink-0" /> {router.error}
+        </span>
+      )}
+      {unreachable && (
+        <span className="flex items-start gap-1 text-amber-700 dark:text-amber-400">
+          <AlertTriangle size={12} className="mt-0.5 shrink-0" /> {unreachable}
+        </span>
+      )}
+    </div>
   );
 }
 

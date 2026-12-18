@@ -4,12 +4,12 @@
  * as a one-time password, then this computer's own key), takes the workspace, and keeps
  * syncing through the tunnel after a restart. Removing the teammate cuts the tunnel off.
  */
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
-import { encodeInviteCode } from '@workspace/core';
+import { decodeInviteCode } from '@workspace/core';
 import { seedWorkspace, startTestServer, type TestServer } from '../../server/src/testing';
 import { expect, launchApp, sidebarTitles, test, type Launched } from './helpers';
 
@@ -19,6 +19,15 @@ const PASSWORD = 'correct horse battery';
 let server: TestServer | null = null;
 let root: string;
 let bob: Launched | null = null;
+
+/** Screenshots for the docs, when WORKSPACE_SHOTS names a folder. */
+async function shot(window: Page, name: string) {
+  const dir = process.env.WORKSPACE_SHOTS;
+  if (!dir) return;
+  mkdirSync(dir, { recursive: true });
+  await window.waitForTimeout(250);
+  await window.screenshot({ path: join(dir, `${name}.png`) });
+}
 
 const freePort = () =>
   new Promise<number>((resolve) => {
@@ -70,7 +79,8 @@ test('a teammate joins over SSH with an invite code, and is cut off when removed
   test.setTimeout(180_000);
   // The admin: a workspace with a page, an invite for Bob, and the gateway's details.
   const ada = await seedWorkspace(server!.base, 'Ada');
-  const { invites } = await api<{ invites: { link: string }[] }>(
+  // The server makes the code with the invite, as the Members dialog shows it.
+  const { invites } = await api<{ invites: { link: string; code: string | null }[] }>(
     'POST',
     `/api/workspaces/${ada.workspaceId}/invites`,
     ada.user.token,
@@ -81,14 +91,15 @@ test('a teammate joins over SSH with an invite code, and is cut off when removed
     '/api/ssh/info',
     ada.user.token,
   );
-  const code = encodeInviteCode({
+  const code = invites[0]!.code!;
+  expect(decodeInviteCode(code)).toEqual({
     host: info.host,
     port: info.port,
     fingerprint: info.fingerprint,
     token: invites[0]!.link.split('/invite/')[1]!,
     email: 'bob@lab.io',
     workspace: 'Lab',
-    role: 'Editor',
+    role: 'editor',
   });
 
   // Bob's desktop: Join with an invite code.
@@ -102,6 +113,7 @@ test('a teammate joins over SSH with an invite code, and is cut off when removed
   await expect(dialog.getByTestId('sync-join-summary')).toContainText(info.fingerprint);
   await dialog.getByTestId('sync-join-name').fill('Bob');
   await dialog.getByTestId('sync-join-password').fill(PASSWORD);
+  await shot(window, 'ssh-join');
   await dialog.getByTestId('sync-join').click();
 
   // Signed in through the tunnel: the workspace is there to take.

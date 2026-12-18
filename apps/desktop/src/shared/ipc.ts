@@ -102,6 +102,9 @@ export const IPC = {
   /** When it starts and stops by itself (with the computer, the app, a schedule). */
   localServerAutoGet: 'local-server:auto-get',
   localServerAutoSet: 'local-server:auto-set',
+  /** Teammates over SSH: the gateway's settings, the router mapping (UPnP). */
+  localServerSshGet: 'local-server:ssh-get',
+  localServerSshSet: 'local-server:ssh-set',
   /** Pause syncing (signed in, nothing sent or received) and resume. */
   syncPause: 'sync:pause',
   syncResume: 'sync:resume',
@@ -326,6 +329,32 @@ export interface ServerAuto {
   stopOnQuit: boolean;
   /** Run it only in these hours (checked while the app or its tray runs). */
   schedule: ServerSchedule;
+}
+
+/** Teammates over SSH on the server here: its gateway's port, and what teammates connect to. */
+export interface LocalServerSsh {
+  enabled: boolean;
+  /** Where the gateway listens on this computer. */
+  listenPort: number;
+  /** The address (name or IP) and port teammates use, put in invite codes. */
+  publicHost: string;
+  publicPort: number;
+}
+
+/** Teammates over SSH, as Settings shows it. */
+export interface TeammatesSsh extends LocalServerSsh {
+  /** Ask the router to forward the port (UPnP), renewed while the app runs. */
+  upnp: boolean;
+  /** How that went: off, working on it, mapped, or it failed (`error` says why). */
+  router: {
+    state: 'off' | 'mapping' | 'mapped' | 'failed';
+    /** The router's outside address, and whether it's reachable from the internet. */
+    externalAddress: string | null;
+    kind: 'public' | 'private' | 'cgnat' | 'invalid' | null;
+    /** This computer's address on the home network (for a manual port forward). */
+    localAddress: string | null;
+    error: string | null;
+  };
 }
 
 export type LocalServerStep = 'docker' | 'download' | 'start' | 'ready';
