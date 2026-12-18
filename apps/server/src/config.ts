@@ -1,6 +1,7 @@
 /** Server settings, read from the environment (see infra/.env.example). */
 import { isIP } from 'node:net';
 import { join } from 'node:path';
+import { keyFromBody } from '@workspace/core';
 import { MAIL_PROVIDERS, type MailEndpoints, type MailProviderId } from '@workspace/mail';
 
 /** The project's own source code. */
@@ -81,8 +82,31 @@ export interface Config {
    * anywhere, with their own key or, once, an invite. It only forwards to this server.
    * `port` is where it listens; `publicHost` and `publicPort` are what teammates connect to
    * (a router's port forward, say), put in invite codes; `hostKeyFile` keeps its host key.
+   * `relay`: a VPS of the owner's that teammates reach instead (behind carrier-grade NAT, say):
+   * the gateway keeps an SSH connection to it with a reverse forward on its loopback.
    */
-  ssh: { port: number; hostKeyFile: string; publicHost: string | null; publicPort: number } | null;
+  ssh: {
+    port: number;
+    hostKeyFile: string;
+    publicHost: string | null;
+    publicPort: number;
+    relay: RelayConfig | null;
+  } | null;
+}
+
+/** The VPS relay (SSH_RELAY_*). Keys are OpenSSH private keys. */
+export interface RelayConfig {
+  host: string;
+  port: number;
+  user: string;
+  /** The VPS's host key (`SHA256:…`), checked on every connection. */
+  fingerprint: string;
+  /** The port on the VPS's loopback that leads here (its `permitlisten`). */
+  remotePort: number;
+  /** The gateway's key there: it may only listen on `127.0.0.1:remotePort`. */
+  key: string;
+  /** The teammates' key there (in invite codes): it may only open `127.0.0.1:remotePort`. */
+  joinKey: string;
 }
 
 export interface OidcProvider {
@@ -230,6 +254,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const sshPublicPort = env.SSH_PUBLIC_PORT?.trim()
     ? int('SSH_PUBLIC_PORT', 0, 1, 65535)
     : (sshPort ?? 0);
+  const relay = readRelay(env, problems, sshPort !== null);
   const smtpFrom = env.SMTP_FROM?.trim() || null;
   if (smtpUrl && !smtpFrom) problems.push('SMTP_FROM is required with SMTP_URL');
   const config: Config = {
@@ -256,6 +281,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
             hostKeyFile: sshKeyFile,
             publicHost: sshPublicHost,
             publicPort: sshPublicPort,
+            relay,
           }
         : null,
     webhooks: {
@@ -283,4 +309,47 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   };
   if (problems.length) throw new ConfigError(`Invalid configuration:\n- ${problems.join('\n- ')}`);
   return config;
+}
+
+/** SSH_RELAY_*: all of them, or none (and only with SSH_PORT). */
+function readRelay(
+  env: NodeJS.ProcessEnv,
+  problems: string[],
+  gateway: boolean,
+): RelayConfig | null {
+  const host = env.SSH_RELAY_HOST?.trim();
+  if (!host) return null;
+  if (!gateway) problems.push('SSH_RELAY_HOST needs SSH_PORT (the gateway)');
+  if (!/^[A-Za-z0-9.:[\]-]+$/.test(host) || host.startsWith('-')) {
+    problems.push('SSH_RELAY_HOST must be a host name or IP address');
+  }
+  const port = Number(env.SSH_RELAY_PORT?.trim() || 22);
+  const remotePort = Number(env.SSH_RELAY_REMOTE_PORT?.trim());
+  for (const [name, value] of [
+    ['SSH_RELAY_PORT', port],
+    ['SSH_RELAY_REMOTE_PORT', remotePort],
+  ] as const) {
+    if (!Number.isInteger(value) || value < 1 || value > 65535) {
+      problems.push(`${name} must be a port number`);
+    }
+  }
+  const user = env.SSH_RELAY_USER?.trim() ?? '';
+  if (!/^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$/.test(user)) {
+    problems.push('SSH_RELAY_USER must be a user name');
+  }
+  const fingerprint = env.SSH_RELAY_FINGERPRINT?.trim() ?? '';
+  if (!/^SHA256:[A-Za-z0-9+/]{43}$/.test(fingerprint)) {
+    problems.push('SSH_RELAY_FINGERPRINT must be the VPS host key’s SHA256:… fingerprint');
+  }
+  const body = (name: string) => {
+    const value = env[name]?.replace(/\s+/g, '') ?? '';
+    if (!/^[A-Za-z0-9+/]{40,}={0,2}$/.test(value)) {
+      problems.push(`${name} must be an OpenSSH private key's base64 body`);
+      return '';
+    }
+    return keyFromBody(value);
+  };
+  const key = body('SSH_RELAY_KEY');
+  const joinKey = body('SSH_RELAY_JOIN_KEY');
+  return { host, port, user, fingerprint, remotePort, key, joinKey };
 }

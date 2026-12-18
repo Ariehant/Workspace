@@ -199,7 +199,7 @@ it changes. Then either:
 If the router's outside address is shared by your internet provider (carrier-grade NAT,
 `100.64.0.0/10`) or private (another router in front of yours), the internet can't reach it and
 Workspace says so: ask your provider for a public IP, forward the port on the other router too,
-or use a VPS of your own as a relay. A router only keeps a UPnP mapping while the app renews it;
+or use a VPS of your own as a [relay](#through-your-own-vps). A router only keeps a UPnP mapping while the app renews it;
 forward the port by hand if the server should be reachable when the app isn't running.
 
 **On a server set up with `install.sh` or by hand:** copy
@@ -222,6 +222,81 @@ In the desktop app they choose **Sync → Join with an invite code** ([desktop](
 
 What the gateway allows is in [security](security.md#teammates-over-ssh): only forwarding to
 the server itself, for a person's registered key or, once, an unused invite.
+
+### Through your own VPS
+
+When teammates can't reach your computer at all (carrier-grade NAT, no way to open a port), a
+VPS of yours can pass the connection along. The server keeps an SSH connection **out** to the VPS
+with a reverse forward on the VPS's loopback, so nothing needs to be open at home. Teammates
+connect to the VPS, go through that forward, and run their own SSH session to the server's
+gateway inside it. The VPS only passes encrypted bytes: it can't read pages or sign anyone in.
+
+You need a VPS with OpenSSH 7.8 or later (any current Linux), and an account on it you can sign
+in to with a password or a key. Nothing gets installed there.
+
+**On the server on your computer:** Settings → Sync → the server's card → **Through your own
+VPS** → **Use a VPS…**:
+
+1. Give the VPS's address, SSH port and user, and choose **Connect**.
+2. Check the host key it shows against the VPS's own (on the VPS:
+   `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`). Invite codes carry it, and teammates'
+   apps refuse a VPS with another key.
+3. Give that account's password (used once, not kept) or a key file on this computer, and choose
+   **Set up the relay**.
+
+![Setting up the relay with the VPS's login](images/teammates-relay-setup.png)
+
+Workspace adds two new keys to that account's `~/.ssh/authorized_keys`, each tagged
+`workspace-relay-<id>` and restricted to one port on the VPS's loopback (see
+[security](security.md#through-your-own-vps)), tries them both, and gives them to the server.
+The card then says whether the server is connected through it. Invite codes from **Members**
+go through the relay from then on; with **Teammates over SSH** left off, the gateway's port isn't
+published at all.
+
+![Through your own VPS on the server's card](images/teammates-relay.png)
+
+**Stop using it** takes the relay off the server, and shows the command that takes its two keys
+off the VPS (this computer doesn't keep the VPS login):
+
+```sh
+sed -i '/workspace-relay-<id>/d' ~/.ssh/authorized_keys
+```
+
+Invite codes sent before then stop working; send new ones. Setting it up again on the same VPS
+replaces the earlier keys there.
+
+**On a server set up with `install.sh` or by hand:** make two keys and pick a free port `R` on
+the VPS (say 41000):
+
+```sh
+ssh-keygen -t ed25519 -N '' -C workspace-relay-1 -f relay
+ssh-keygen -t ed25519 -N '' -C workspace-relay-1-join -f join
+```
+
+On the VPS, add them to the account's `~/.ssh/authorized_keys`:
+
+```text
+restrict,port-forwarding,command="/bin/false",permitlisten="127.0.0.1:41000",permitopen="127.0.0.1:41000" <relay.pub>
+restrict,port-forwarding,command="/bin/false",permitopen="127.0.0.1:41000",permitlisten="127.0.0.1:1" <join.pub>
+```
+
+Then set these in the server's `.env` (the keys as the base64 between the `BEGIN` and `END`
+lines of the private key files, joined into one line), add `docker-compose.ssh.yml` as above, and
+start it again:
+
+| Variable                | What it does                                                                 |
+| ----------------------- | ---------------------------------------------------------------------------- |
+| `SSH_RELAY_HOST`        | The VPS (needs `SSH_PORT`)                                                   |
+| `SSH_RELAY_PORT`        | Its SSH port (default 22)                                                    |
+| `SSH_RELAY_USER`        | The account the keys are in                                                  |
+| `SSH_RELAY_FINGERPRINT` | Its host key, `SHA256:…` as `ssh-keygen -lf` prints it                       |
+| `SSH_RELAY_REMOTE_PORT` | `R`, the port on the VPS's loopback the server listens on                    |
+| `SSH_RELAY_KEY`         | The server's key (`relay`)                                                   |
+| `SSH_RELAY_JOIN_KEY`    | Teammates' key (`join`), put in invite codes                                 |
+| `SSH_BIND`              | `127.0.0.1` to keep the gateway's port off the network (only the relay used) |
+
+The server's log and `GET /api/ssh/info` (admins) say whether the relay is connected; it
+reconnects by itself, waiting up to a minute between tries.
 
 ## Single sign-on
 

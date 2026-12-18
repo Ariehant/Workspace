@@ -52,6 +52,52 @@ async function gateway(key: string) {
   return { port, fingerprint, dropAll: () => clients.forEach((c) => c.end()) };
 }
 
+/**
+ * A stand-in relay (a VPS): signs in the join key only, and opens only its loopback port
+ * `remotePort`, which leads to the gateway (as the gateway's reverse forward would).
+ */
+async function relayTo(gatewayPort: number) {
+  const host = utils.generateKeyPairSync('ed25519');
+  const hostKey = utils.parseKey(host.private) as ssh2.ParsedKey;
+  const fingerprint = `SHA256:${createHash('sha256').update(hostKey.getPublicSSH()).digest('base64').replace(/=+$/, '')}`;
+  const join = utils.generateKeyPairSync('ed25519');
+  const allowed = (utils.parseKey(join.public) as ssh2.ParsedKey).getPublicSSH();
+  const remotePort = 41234;
+  const clients = new Set<Connection>();
+  const opened: number[] = [];
+  const server = new SshServer({ hostKeys: [host.private] }, (client) => {
+    clients.add(client);
+    client.on('close', () => clients.delete(client));
+    client.on('error', () => {});
+    client.on('authentication', (ctx) => {
+      if (ctx.method === 'publickey' && ctx.username === 'relay' && ctx.key.data.equals(allowed))
+        return ctx.accept();
+      ctx.reject(['publickey']);
+    });
+    client.on('ready', () => {
+      client.on('tcpip', (accept, reject, info) => {
+        opened.push(info.destPort);
+        if (info.destIP !== '127.0.0.1' || info.destPort !== remotePort) return reject();
+        const socket = tcpConnect(gatewayPort, '127.0.0.1', () => {
+          const channel = accept();
+          channel.pipe(socket).pipe(channel);
+        });
+      });
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const port = (server.address() as AddressInfo).port;
+  cleanups.push(
+    () => new Promise((r) => server.close(r)),
+    () => clients.forEach((c) => c.end()),
+  );
+  return {
+    relay: { host: '127.0.0.1', port, user: 'relay', fingerprint, remotePort, key: join.private },
+    opened,
+    dropAll: () => clients.forEach((c) => c.end()),
+  };
+}
+
 const until = async (done: () => boolean, what: string) => {
   const start = Date.now();
   while (!done()) {
@@ -108,5 +154,53 @@ describe('the SSH tunnel', () => {
     await tunnel.listen(0);
     const state = await tunnel.waitConnected();
     expect(state.state === 'offline' && state.error).toMatch(/didn’t let this computer in/);
+  });
+
+  it('goes through a relay: the VPS with the join key, then the gateway inside it', async () => {
+    const pair = utils.generateKeyPairSync('ed25519');
+    const g = await gateway(pair.public);
+    const r = await relayTo(g.port);
+    const tunnel = new SshTunnel(
+      { host: '', port: 0, fingerprint: g.fingerprint, relay: r.relay },
+      { kind: 'invite', token: 'good-token' },
+    );
+    cleanups.push(() => tunnel.stop());
+    const local = await tunnel.listen(0);
+    expect(await tunnel.waitConnected()).toEqual({ state: 'connected' });
+    expect(await (await fetch(`http://127.0.0.1:${local}/hop`)).text()).toBe('hello /hop');
+    expect(r.opened).toEqual([41234]);
+
+    tunnel.reconnectWith({ kind: 'key', privateKey: pair.private });
+    await until(() => tunnel.current.state === 'connected', 'reconnecting with the key');
+    // The relay drops: it comes back by itself.
+    r.dropAll();
+    expect(await (await fetch(`http://127.0.0.1:${local}/after`)).text()).toBe('hello /after');
+  });
+
+  it('through a relay: a wrong relay key, or the server not connected to it, says so', async () => {
+    const g = await gateway(utils.generateKeyPairSync('ed25519').public);
+    const r = await relayTo(g.port);
+    const wrongHost = new SshTunnel(
+      {
+        host: '',
+        port: 0,
+        fingerprint: g.fingerprint,
+        relay: { ...r.relay, fingerprint: `SHA256:${'x'.repeat(43)}` },
+      },
+      { kind: 'invite', token: 'good-token' },
+    );
+    cleanups.push(() => wrongHost.stop());
+    await wrongHost.listen(0);
+    const a = await wrongHost.waitConnected();
+    expect(a.state === 'offline' && a.error).toMatch(/relay’s SSH key isn’t the one/);
+
+    const noServer = new SshTunnel(
+      { host: '', port: 0, fingerprint: g.fingerprint, relay: { ...r.relay, remotePort: 41235 } },
+      { kind: 'invite', token: 'good-token' },
+    );
+    cleanups.push(() => noServer.stop());
+    await noServer.listen(0);
+    const b = await noServer.waitConnected();
+    expect(b.state === 'offline' && b.error).toMatch(/server isn’t connected to it/);
   });
 });

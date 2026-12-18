@@ -31,6 +31,7 @@ import type {
   SyncPlatform,
   SyncServerInfo,
   TeammatesSsh,
+  TeammatesSshDraft,
 } from './platform';
 import { SettingsShell } from './settings/shell';
 import { SEAT_LABELS } from './team';
@@ -260,7 +261,10 @@ function JoinWithCode({
               , as {code.email}
             </span>
             <span className="text-xs text-muted">
-              Over SSH to {code.host}:{code.port} · its key {code.fingerprint}
+              {code.relay
+                ? `Over SSH through the relay ${code.relay.host}:${code.relay.port}`
+                : `Over SSH to ${code.host}:${code.port}`}{' '}
+              · its key {code.fingerprint}
             </span>
           </div>
           <Field label="Your name">
@@ -326,7 +330,9 @@ export function SyncDialog({
       data-testid="sync-dialog"
     >
       <div className="flex flex-col gap-4 p-4 pt-2">
-        {sync.localServer?.control && <ServerCard local={sync.localServer} />}
+        {sync.localServer?.control && (
+          <ServerCard local={sync.localServer} probe={sync.remote?.probe} />
+        )}
         {info.mode === 'off' && (
           <SignIn
             key={pendingSignIn ?? ''}
@@ -662,10 +668,16 @@ function SavedServers({
             <Cloud size={14} className="shrink-0 text-muted" />
             <div className="flex min-w-0 flex-1 flex-col">
               <span className="truncate font-medium">
-                {server.ssh ? server.ssh.host : serverName(server.url, localUrl)}
+                {server.ssh
+                  ? server.ssh.host || server.ssh.relay
+                  : serverName(server.url, localUrl)}
               </span>
               <span className="truncate text-xs text-muted">
-                {server.ssh ? `Over SSH, port ${server.ssh.port}` : server.url}
+                {server.ssh
+                  ? server.ssh.relay
+                    ? `Over SSH, through the relay ${server.ssh.relay}`
+                    : `Over SSH, port ${server.ssh.port}`
+                  : server.url}
                 {' · '}
                 {server.account && server.signedIn
                   ? server.account.email
@@ -1075,7 +1087,9 @@ const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
  * starts and stops by itself. Separate from syncing: pausing sync leaves it running, and
  * stopping it leaves this device's pages and sync settings alone.
  */
-function ServerCard({ local }: { local: LocalServerPlatform }) {
+type Probe = RemotePlatform['probe'];
+
+function ServerCard({ local, probe }: { local: LocalServerPlatform; probe?: Probe }) {
   const [info, setInfo] = useState<LocalServerInfo | null>(null);
   const [auto, setAuto] = useState<ServerAuto | null>(null);
   const [busy, setBusy] = useState<'start' | 'stop' | 'restart' | null>(null);
@@ -1314,12 +1328,12 @@ function ServerCard({ local }: { local: LocalServerPlatform }) {
           {note && <p className="text-xs text-muted">{note}</p>}
         </fieldset>
       )}
-      {local.ssh && local.setSsh && <TeammatesOverSsh local={local} />}
+      {local.ssh && local.setSsh && <TeammatesOverSsh local={local} probe={probe} />}
     </section>
   );
 }
 
-type SshDraft = Omit<TeammatesSsh, 'router'>;
+type SshDraft = TeammatesSshDraft;
 const portInput = cn(input.replace('w-full ', ''), 'h-7 w-20');
 const sshDraft = (ssh: TeammatesSsh): SshDraft => ({
   enabled: ssh.enabled,
@@ -1333,7 +1347,7 @@ const sshDraft = (ssh: TeammatesSsh): SshDraft => ({
  * Teammates over SSH: the server's SSH gateway on a port here, the address teammates use (in
  * invite codes), and the router forwarding it (UPnP), or how to forward it by hand.
  */
-function TeammatesOverSsh({ local }: { local: LocalServerPlatform }) {
+function TeammatesOverSsh({ local, probe }: { local: LocalServerPlatform; probe?: Probe }) {
   const [ssh, setSsh] = useState<TeammatesSsh | null>(null);
   const [draft, setDraft] = useState<SshDraft | null>(null);
   const [busy, setBusy] = useState(false);
@@ -1369,107 +1383,426 @@ function TeammatesOverSsh({ local }: { local: LocalServerPlatform }) {
   const port = (value: string) => Math.max(0, Math.min(65535, Number(value) || 0));
   const router = ssh.router;
   return (
-    <form
-      className="flex flex-col gap-2 border-t border-line pt-3 text-sm"
-      data-testid="server-ssh"
-      data-enabled={ssh.enabled}
-      onSubmit={(e) => void save(e)}
+    <>
+      <form
+        className="flex flex-col gap-2 border-t border-line pt-3 text-sm"
+        data-testid="server-ssh"
+        data-enabled={ssh.enabled}
+        onSubmit={(e) => void save(e)}
+      >
+        <span className="text-xs font-medium text-muted">Teammates over SSH</span>
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            data-testid="server-ssh-on"
+            checked={draft.enabled}
+            onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })}
+          />
+          Let teammates reach this server over SSH
+        </label>
+        <p className="text-xs text-muted">
+          Encrypted, from anywhere, with no service in between. Teammates join with the Workspace
+          desktop app and an invite code from Members; each one still signs in.
+        </p>
+        {draft.enabled && (
+          <div className="flex flex-col gap-2 pl-6">
+            <label className="flex flex-col gap-1 text-xs">
+              Address teammates use
+              <input
+                className={input}
+                data-testid="server-ssh-host"
+                placeholder="Your public IP, or a name like home.example.com"
+                value={draft.publicHost}
+                onChange={(e) => setDraft({ ...draft, publicHost: e.target.value })}
+              />
+            </label>
+            <div className="flex flex-wrap gap-3 text-xs">
+              <label className="flex items-center gap-1.5 whitespace-nowrap">
+                Port on this computer
+                <input
+                  className={portInput}
+                  inputMode="numeric"
+                  data-testid="server-ssh-listen"
+                  value={draft.listenPort || ''}
+                  onChange={(e) => setDraft({ ...draft, listenPort: port(e.target.value) })}
+                />
+              </label>
+              <label className="flex items-center gap-1.5 whitespace-nowrap">
+                Port teammates use
+                <input
+                  className={portInput}
+                  inputMode="numeric"
+                  data-testid="server-ssh-public-port"
+                  value={draft.publicPort || ''}
+                  onChange={(e) => setDraft({ ...draft, publicPort: port(e.target.value) })}
+                />
+              </label>
+            </div>
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                data-testid="server-ssh-upnp"
+                checked={draft.upnp}
+                onChange={(e) => setDraft({ ...draft, upnp: e.target.checked })}
+              />
+              Ask the router to forward the port (UPnP)
+            </label>
+            {!draft.upnp && !draft.publicHost.trim() && (
+              <p className="text-xs text-muted">
+                Without UPnP, give the address teammates use: your public IP, or a dynamic DNS name
+                if it changes.
+              </p>
+            )}
+          </div>
+        )}
+        {ssh.enabled && router.state !== 'off' && <RouterStatus router={router} ssh={ssh} />}
+        {ssh.enabled && (
+          <details className="text-xs text-muted" data-testid="server-ssh-manual">
+            <summary className="cursor-pointer">Forward the port by hand</summary>
+            <ol className="mt-1 flex list-decimal flex-col gap-1 pl-5">
+              <li>Open your router’s settings (often http://192.168.1.1 or http://192.168.0.1).</li>
+              <li>
+                Forward TCP port {ssh.publicPort} to{' '}
+                {router.localAddress ? <b>{router.localAddress}</b> : 'this computer'}, port{' '}
+                {ssh.listenPort}.
+              </li>
+              <li>Allow port {ssh.listenPort} in this computer’s firewall, if it has one.</li>
+              <li>
+                Put your public IP (or a dynamic DNS name) in “Address teammates use”, then send new
+                invite codes.
+              </li>
+            </ol>
+          </details>
+        )}
+        <ErrorText error={error} />
+        {note && <p className="text-xs text-muted">{note}</p>}
+        {changed && (
+          <div>
+            <Button type="submit" variant="primary" data-testid="server-ssh-save" disabled={busy}>
+              {busy && <Loader2 size={14} className="animate-spin" />}
+              Save
+            </Button>
+          </div>
+        )}
+      </form>
+      {probe && local.setRelay && local.removeRelay && local.checkRelay && (
+        <RelaySection local={local} probe={probe} ssh={ssh} onChange={setSsh} />
+      )}
+    </>
+  );
+}
+
+/**
+ * Through your own VPS: for a server teammates can't reach directly (carrier-grade NAT, no
+ * port open at home). Set up once with the VPS account's login, which isn't kept.
+ */
+function RelaySection({
+  local,
+  probe,
+  ssh,
+  onChange,
+}: {
+  local: LocalServerPlatform;
+  probe: Probe;
+  ssh: TeammatesSsh;
+  onChange(ssh: TeammatesSsh): void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [host, setHost] = useState('');
+  const [port, setPort] = useState('22');
+  const [username, setUsername] = useState('root');
+  const [fingerprint, setFingerprint] = useState<string | null>(null);
+  const [useKey, setUseKey] = useState(false);
+  const [password, setPassword] = useState('');
+  const [keyPath, setKeyPath] = useState('~/.ssh/id_ed25519');
+  /** The last check, for the relay it was made for (none yet: "Checking…"). */
+  const [checked, setChecked] = useState<{
+    relay: string;
+    result: { state: 'connected' } | { state: 'offline'; error: string } | null;
+  } | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [command, setCommand] = useState<string | null>(null);
+  const relay = ssh.relay;
+  const relayId = relay ? `${relay.host}:${relay.port}:${relay.remotePort}` : null;
+
+  const check = relayId && checked?.relay === relayId ? checked.result : null;
+
+  const refresh = useCallback(async () => {
+    if (!relayId) return;
+    setChecked({ relay: relayId, result: (await local.checkRelay!()) ?? null });
+  }, [local, relayId]);
+  useEffect(() => {
+    if (!relayId) return;
+    let alive = true;
+    const run = () =>
+      void local.checkRelay!().then(
+        (result) => alive && setChecked({ relay: relayId, result: result ?? null }),
+      );
+    run();
+    // While it's open: every 30 s (each check signs in to the VPS).
+    const timer = setInterval(run, 30_000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [local, relayId]);
+
+  const act = async (label: string, task: () => Promise<void>) => {
+    setBusy(label);
+    setError(null);
+    setNote(null);
+    await task();
+    setBusy(null);
+  };
+  const spinner = (label: string) =>
+    busy === label ? <Loader2 size={14} className="animate-spin" /> : null;
+
+  const removed = command && (
+    <div
+      className="flex flex-col gap-1 rounded bg-hover p-2 text-xs"
+      data-testid="server-relay-removed"
     >
-      <span className="text-xs font-medium text-muted">Teammates over SSH</span>
-      <label className="flex items-center gap-2">
-        <input
-          type="checkbox"
-          data-testid="server-ssh-on"
-          checked={draft.enabled}
-          onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })}
-        />
-        Let teammates reach this server over SSH
-      </label>
+      <span>
+        The server no longer uses the relay. To take its keys off the VPS too, run this there (as
+        the same user):
+      </span>
+      <code className="font-mono break-all select-all" data-testid="server-relay-command">
+        {command}
+      </code>
+    </div>
+  );
+
+  if (relay) {
+    const pill =
+      check?.state === 'connected'
+        ? { label: 'Connected', className: 'bg-green-600/15 text-green-800 dark:text-green-300' }
+        : check?.state === 'offline'
+          ? { label: 'Offline', className: 'bg-red-600/15 text-red-700 dark:text-red-300' }
+          : { label: 'Checking…', className: 'bg-hover text-muted' };
+    return (
+      <div
+        className="flex flex-col gap-2 border-t border-line pt-3 text-sm"
+        data-testid="server-relay"
+        data-state={check?.state ?? 'checking'}
+      >
+        <span className="text-xs font-medium text-muted">Through your own VPS</span>
+        <div className="flex items-center gap-2">
+          <span className="min-w-0 flex-1 truncate text-xs" data-testid="server-relay-host">
+            {relay.user}@{relay.host}
+            {relay.port !== 22 && `:${relay.port}`}
+          </span>
+          <span
+            className={cn('rounded-full px-2 py-0.5 text-xs font-medium', pill.className)}
+            data-testid="server-relay-state"
+          >
+            {pill.label}
+          </span>
+        </div>
+        {check?.state === 'offline' && (
+          <p className="flex items-start gap-1 text-xs text-red-600">
+            <AlertTriangle size={12} className="mt-0.5 shrink-0" /> {check.error}
+          </p>
+        )}
+        <p className="text-xs text-muted">
+          Invite codes from Members go through it. The VPS only passes encrypted bytes along: it
+          can’t read your pages or sign anyone in.
+        </p>
+        <div className="flex gap-2">
+          <Button
+            data-testid="server-relay-check"
+            disabled={busy !== null}
+            onClick={() => void act('check', refresh)}
+          >
+            {spinner('check')}
+            Check
+          </Button>
+          <Button
+            data-testid="server-relay-remove"
+            disabled={busy !== null}
+            onClick={() =>
+              void act('remove', async () => {
+                const result = await local.removeRelay!();
+                if ('error' in result) return setError(result.error);
+                onChange(result.ok.ssh);
+                setCommand(result.ok.command);
+                if (!result.ok.applied) setNote('The server takes this when it starts.');
+              })
+            }
+          >
+            {spinner('remove')}
+            Stop using it
+          </Button>
+        </div>
+        <ErrorText error={error} />
+        {note && <p className="text-xs text-muted">{note}</p>}
+      </div>
+    );
+  }
+
+  const portNumber = Number(port);
+  const loginOk = host.trim() && username.trim() && portNumber > 0 && portNumber < 65536;
+  return (
+    <div
+      className="flex flex-col gap-2 border-t border-line pt-3 text-sm"
+      data-testid="server-relay"
+    >
+      <span className="text-xs font-medium text-muted">Through your own VPS</span>
+      {removed}
       <p className="text-xs text-muted">
-        Encrypted, from anywhere, with no service in between. Teammates join with the Workspace
-        desktop app and an invite code from Members; each one still signs in.
+        Teammates can’t reach this computer (shared address from your provider, no port open at
+        home)? A VPS of yours can pass the connection along. The server keeps a connection out to
+        it, so nothing needs to be open here. Needs OpenSSH 7.8 or later there.
       </p>
-      {draft.enabled && (
-        <div className="flex flex-col gap-2 pl-6">
-          <label className="flex flex-col gap-1 text-xs">
-            Address teammates use
+      {!open ? (
+        <Button
+          className="self-start"
+          data-testid="server-relay-open"
+          onClick={() => setOpen(true)}
+        >
+          Use a VPS…
+        </Button>
+      ) : (
+        <div className="flex flex-col gap-2" data-testid="server-relay-form">
+          <div className="grid grid-cols-[1fr_5rem] gap-2">
+            <Field label="VPS host">
+              <input
+                className={input}
+                data-testid="server-relay-host-input"
+                placeholder="vps.example.com"
+                value={host}
+                onChange={(e) => {
+                  setHost(e.target.value);
+                  setFingerprint(null);
+                }}
+              />
+            </Field>
+            <Field label="Port">
+              <input
+                className={input}
+                inputMode="numeric"
+                data-testid="server-relay-port"
+                value={port}
+                onChange={(e) => {
+                  setPort(e.target.value);
+                  setFingerprint(null);
+                }}
+              />
+            </Field>
+          </div>
+          <Field label="User">
             <input
               className={input}
-              data-testid="server-ssh-host"
-              placeholder="Your public IP, or a name like home.example.com"
-              value={draft.publicHost}
-              onChange={(e) => setDraft({ ...draft, publicHost: e.target.value })}
+              data-testid="server-relay-user"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
             />
-          </label>
-          <div className="flex flex-wrap gap-3 text-xs">
-            <label className="flex items-center gap-1.5 whitespace-nowrap">
-              Port on this computer
-              <input
-                className={portInput}
-                inputMode="numeric"
-                data-testid="server-ssh-listen"
-                value={draft.listenPort || ''}
-                onChange={(e) => setDraft({ ...draft, listenPort: port(e.target.value) })}
-              />
-            </label>
-            <label className="flex items-center gap-1.5 whitespace-nowrap">
-              Port teammates use
-              <input
-                className={portInput}
-                inputMode="numeric"
-                data-testid="server-ssh-public-port"
-                value={draft.publicPort || ''}
-                onChange={(e) => setDraft({ ...draft, publicPort: port(e.target.value) })}
-              />
-            </label>
-          </div>
-          <label className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              data-testid="server-ssh-upnp"
-              checked={draft.upnp}
-              onChange={(e) => setDraft({ ...draft, upnp: e.target.checked })}
-            />
-            Ask the router to forward the port (UPnP)
-          </label>
-          {!draft.upnp && !draft.publicHost.trim() && (
-            <p className="text-xs text-muted">
-              Without UPnP, give the address teammates use: your public IP, or a dynamic DNS name if
-              it changes.
-            </p>
+          </Field>
+          {!fingerprint ? (
+            <Button
+              className="self-start"
+              data-testid="server-relay-probe"
+              disabled={!loginOk || busy !== null}
+              onClick={() =>
+                void act('probe', async () => {
+                  const result = await probe(host.trim(), portNumber);
+                  if ('error' in result) setError(result.error);
+                  else setFingerprint(result.ok.fingerprint);
+                })
+              }
+            >
+              {spinner('probe')}
+              Connect
+            </Button>
+          ) : (
+            <>
+              <div className="flex flex-col gap-1 rounded-md bg-hover p-2 text-xs">
+                <span>Its host key:</span>
+                <code className="font-mono break-all" data-testid="server-relay-fingerprint">
+                  SHA256:{fingerprint}
+                </code>
+                <span className="text-muted">
+                  Check that it’s the VPS’s (on it: ssh-keygen -lf
+                  /etc/ssh/ssh_host_ed25519_key.pub). It goes into invite codes, and a different one
+                  is refused.
+                </span>
+              </div>
+              <div className="flex gap-4 text-xs">
+                <label className="flex items-center gap-1">
+                  <input type="radio" checked={!useKey} onChange={() => setUseKey(false)} />
+                  Password (once)
+                </label>
+                <label className="flex items-center gap-1">
+                  <input
+                    type="radio"
+                    data-testid="server-relay-auth-key"
+                    checked={useKey}
+                    onChange={() => setUseKey(true)}
+                  />
+                  A key file on this computer
+                </label>
+              </div>
+              {useKey ? (
+                <Field label="Private key file">
+                  <input
+                    className={input}
+                    data-testid="server-relay-key-path"
+                    value={keyPath}
+                    onChange={(e) => setKeyPath(e.target.value)}
+                  />
+                </Field>
+              ) : (
+                <Field label="Password">
+                  <input
+                    className={input}
+                    type="password"
+                    data-testid="server-relay-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                  />
+                </Field>
+              )}
+              <p className="text-xs text-muted">
+                Used once to add two keys to that account’s authorized_keys, each allowed only to
+                pass connections along on one port (no shell). The login isn’t kept.
+              </p>
+              <Button
+                variant="primary"
+                className="self-start"
+                data-testid="server-relay-setup"
+                disabled={busy !== null || (useKey ? !keyPath.trim() : !password)}
+                onClick={() =>
+                  void act('setup', async () => {
+                    const result = await local.setRelay!({
+                      host: host.trim(),
+                      port: portNumber,
+                      username: username.trim(),
+                      fingerprint,
+                      auth: useKey
+                        ? { kind: 'key', path: keyPath.trim() }
+                        : { kind: 'password', password },
+                    });
+                    setPassword('');
+                    if ('error' in result) return setError(result.error);
+                    setCommand(null);
+                    setOpen(false);
+                    setFingerprint(null);
+                    onChange(result.ok.ssh);
+                    if (!result.ok.applied) setNote('The server takes this when it starts.');
+                  })
+                }
+              >
+                {spinner('setup')}
+                {busy === 'setup' ? 'Setting up and trying it…' : 'Set up the relay'}
+              </Button>
+            </>
           )}
         </div>
       )}
-      {ssh.enabled && router.state !== 'off' && <RouterStatus router={router} ssh={ssh} />}
-      {ssh.enabled && (
-        <details className="text-xs text-muted" data-testid="server-ssh-manual">
-          <summary className="cursor-pointer">Forward the port by hand</summary>
-          <ol className="mt-1 flex list-decimal flex-col gap-1 pl-5">
-            <li>Open your router’s settings (often http://192.168.1.1 or http://192.168.0.1).</li>
-            <li>
-              Forward TCP port {ssh.publicPort} to{' '}
-              {router.localAddress ? <b>{router.localAddress}</b> : 'this computer'}, port{' '}
-              {ssh.listenPort}.
-            </li>
-            <li>Allow port {ssh.listenPort} in this computer’s firewall, if it has one.</li>
-            <li>
-              Put your public IP (or a dynamic DNS name) in “Address teammates use”, then send new
-              invite codes.
-            </li>
-          </ol>
-        </details>
-      )}
       <ErrorText error={error} />
       {note && <p className="text-xs text-muted">{note}</p>}
-      {changed && (
-        <div>
-          <Button type="submit" variant="primary" data-testid="server-ssh-save" disabled={busy}>
-            {busy && <Loader2 size={14} className="animate-spin" />}
-            Save
-          </Button>
-        </div>
-      )}
-    </form>
+    </div>
   );
 }
 

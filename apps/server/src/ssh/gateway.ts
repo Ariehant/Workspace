@@ -13,13 +13,19 @@
  *
  * The host key (ed25519) is made once and kept in `hostKeyFile`; invite codes carry its
  * fingerprint, so the teammate's app checks it before sending anything.
+ *
+ * With a VPS relay (`relay`), teammates' connections also arrive through the VPS
+ * (`SshRelay`); they're handled exactly like direct ones, counted under the address `relay`.
  */
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { connect as tcpConnect, type AddressInfo } from 'node:net';
 import { dirname } from 'node:path';
+import type { Duplex } from 'node:stream';
 import type { PgStore } from '@workspace/storage-remote';
 import ssh2, { type Connection, type ParsedKey } from 'ssh2';
+import type { RelayConfig } from '../config';
+import { SshRelay } from './relay';
 
 const { Server, utils } = ssh2;
 
@@ -48,6 +54,8 @@ export interface GatewayOptions {
   log?: (message: string, details?: Record<string, unknown>) => void;
   /** How often open connections are checked again (tests make it shorter). */
   recheckMs?: number;
+  /** A VPS that relays teammates' connections here. */
+  relay?: RelayConfig | null;
 }
 
 interface Session {
@@ -109,6 +117,8 @@ export class SshGateway {
   private readonly failures = new Map<string, { count: number; since: number }>();
   private recheck: ReturnType<typeof setInterval> | null = null;
   private readonly log: NonNullable<GatewayOptions['log']>;
+  /** The VPS relay, when there is one. */
+  readonly relay: SshRelay | null;
 
   constructor(private readonly options: GatewayOptions) {
     const { pem, key } = hostKey(options.hostKeyFile);
@@ -116,8 +126,16 @@ export class SshGateway {
     this.fingerprint = sshFingerprint(key.getPublicSSH());
     this.log = options.log ?? (() => {});
     this.server = new Server({ hostKeys: [this.hostKeyPem], ident: 'Workspace' }, (client, info) =>
-      this.accept(client, info.ip),
+      // Through the relay there's no address: those count together.
+      this.accept(client, info.ip ?? 'relay'),
     );
+    this.relay = options.relay
+      ? new SshRelay({
+          relay: options.relay,
+          onConnection: (stream) => this.inject(stream),
+          log: this.log,
+        })
+      : null;
     this.server.on('error', (error: Error) =>
       this.log('ssh gateway error', { err: error.message }),
     );
@@ -131,6 +149,7 @@ export class SshGateway {
         this.server.off('error', reject);
         this.recheck = setInterval(() => void this.checkAll(), this.options.recheckMs ?? 60_000);
         this.recheck.unref();
+        this.relay?.start();
         resolve((this.server.address() as AddressInfo).port);
       });
     });
@@ -138,8 +157,14 @@ export class SshGateway {
 
   async close(): Promise<void> {
     if (this.recheck) clearInterval(this.recheck);
+    this.relay?.close();
     for (const session of this.sessions) session.client.end();
     await new Promise<void>((resolve) => this.server.close(() => resolve()));
+  }
+
+  /** A connection that arrived some other way (through the relay). */
+  inject(stream: Duplex): void {
+    (this.server as unknown as { injectSocket(socket: Duplex): void }).injectSocket(stream);
   }
 
   /** How many are signed in now (for tests and the admin view). */

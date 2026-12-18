@@ -10,7 +10,15 @@
  * so and points to a manual port forward or a VPS relay.
  */
 import type { SqliteStore } from '@workspace/storage-local';
-import type { LocalServerSsh, Result, TeammatesSsh } from '../shared/ipc';
+import type {
+  LocalServerSsh,
+  RelayCheck,
+  RemoteSetup,
+  Result,
+  TeammatesRelay,
+  TeammatesSsh,
+} from '../shared/ipc';
+import { checkRelay, removeRelayCommand, setUpRelay, type RelaySettings } from './relay-setup';
 import { sshProblem, type LocalServer } from './server-setup';
 import * as upnp from './upnp';
 
@@ -29,9 +37,11 @@ const OFF: Router = {
 
 export interface TeammatesSshDeps {
   store: Pick<SqliteStore, 'getSetting' | 'setSetting'>;
-  server: Pick<LocalServer, 'ssh' | 'setSsh'>;
+  server: Pick<LocalServer, 'ssh' | 'setSsh' | 'relay' | 'setRelay'>;
   /** The UPnP client (tests give a fake). */
   upnp?: Pick<typeof upnp, 'discover' | 'externalAddress' | 'addMapping' | 'removeMapping'>;
+  /** The VPS side of the relay (tests give a fake). */
+  relay?: { setUp: typeof setUpRelay; check: typeof checkRelay };
   renewMs?: number;
 }
 
@@ -41,9 +51,11 @@ export class TeammatesSshControl {
   /** The external port mapped last (to remove it when it changes or goes off). */
   private mapped: { gateway: upnp.Gateway; port: number } | null = null;
   private readonly upnp: NonNullable<TeammatesSshDeps['upnp']>;
+  private readonly vps: NonNullable<TeammatesSshDeps['relay']>;
 
   constructor(private readonly deps: TeammatesSshDeps) {
     this.upnp = deps.upnp ?? upnp;
+    this.vps = deps.relay ?? { setUp: setUpRelay, check: checkRelay };
   }
 
   private get upnpOn(): boolean {
@@ -51,8 +63,54 @@ export class TeammatesSshControl {
   }
 
   async get(): Promise<TeammatesSsh> {
-    const ssh = await this.deps.server.ssh();
-    return { ...ssh, upnp: this.upnpOn, router: ssh.enabled && this.upnpOn ? this.router : OFF };
+    const [ssh, relay] = await Promise.all([this.deps.server.ssh(), this.deps.server.relay()]);
+    return {
+      ...ssh,
+      upnp: this.upnpOn,
+      router: ssh.enabled && this.upnpOn ? this.router : OFF,
+      relay: relay && shown(relay),
+    };
+  }
+
+  /**
+   * Set up the relay on a VPS (its login is used once, not kept) and give it to the server. A
+   * relay set up before is replaced, its lines taken out of the VPS's `authorized_keys`.
+   */
+  async setRelay(setup: RemoteSetup): Promise<Result<{ ssh: TeammatesSsh; applied: boolean }>> {
+    const before = await this.deps.server.relay();
+    const made = await this.vps.setUp(
+      setup,
+      before && before.host === setup.host ? before.id : null,
+    );
+    if ('error' in made) return made;
+    const result = await this.deps.server.setRelay(made.ok);
+    if ('error' in result) return result;
+    return { ok: { ssh: await this.get(), applied: result.ok.applied } };
+  }
+
+  /**
+   * Stop using the relay. Its keys stay in the VPS's `authorized_keys` (this computer doesn't
+   * keep that login): `command` takes them out there.
+   */
+  async removeRelay(): Promise<
+    Result<{ ssh: TeammatesSsh; applied: boolean; command: string | null }>
+  > {
+    const before = await this.deps.server.relay();
+    const result = await this.deps.server.setRelay(null);
+    if ('error' in result) return result;
+    return {
+      ok: {
+        ssh: await this.get(),
+        applied: result.ok.applied,
+        command: before ? removeRelayCommand(before.id) : null,
+      },
+    };
+  }
+
+  /** Whether the server's gateway answers through the relay, going the teammates' way. */
+  async checkRelay(): Promise<RelayCheck | null> {
+    const relay = await this.deps.server.relay();
+    return relay ? this.vps.check(relay) : null;
   }
 
   /** At start: renew the mapping of a server that has teammates over SSH on. */
@@ -160,6 +218,15 @@ export class TeammatesSshControl {
     if (mapped) await this.upnp.removeMapping(mapped.gateway, mapped.port);
   }
 }
+
+/** The relay as Settings shows it (no keys). */
+const shown = (relay: RelaySettings): TeammatesRelay => ({
+  host: relay.host,
+  port: relay.port,
+  user: relay.user,
+  fingerprint: relay.fingerprint,
+  remotePort: relay.remotePort,
+});
 
 const isPort = (n: unknown): n is number =>
   typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= 65535;

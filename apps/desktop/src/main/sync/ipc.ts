@@ -31,7 +31,7 @@ const isHost = (v: unknown): v is string =>
 const isUser = (v: unknown): v is string =>
   isString(v, 64) && /^[A-Za-z0-9._][A-Za-z0-9._-]*$/.test(v);
 
-const isRemoteSetup = (v: unknown): v is RemoteSetup => {
+export const isRemoteSetup = (v: unknown): v is RemoteSetup => {
   const r = v as Partial<RemoteSetup> | null;
   if (!r || typeof r !== 'object' || !isHost(r.host) || !isPort(r.port) || !isUser(r.username)) {
     return false;

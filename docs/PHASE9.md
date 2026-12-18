@@ -239,6 +239,37 @@ keep the change small.
   joins with a code over a real gateway, syncs after a restart and is cut off when removed; the
   server card turns the gateway on and off with a stand-in `docker`.
 
+## Later: the VPS relay (S4)
+
+- **Keys on the VPS** (`relayAuthorizedKeys` in `packages/core/src/relay-keys.ts`): two lines
+  tagged `workspace-relay-<id>`, both `restrict,port-forwarding,command="/bin/false"`; the
+  server's key with `permitlisten`/`permitopen` on `127.0.0.1:R`, the join key with `permitopen`
+  on it and `permitlisten="127.0.0.1:1"` (sshd refuses `none` in `authorized_keys`: "bad key
+  options: invalid permission port").
+- **The server** (`apps/server/src/ssh/relay.ts`, `SshRelay`): with `SSH_RELAY_*` (and
+  `SSH_PORT`), the gateway keeps an `ssh2` client to the VPS, host key pinned, keepalive every
+  15 s, `forwardIn('127.0.0.1', R)`; each forwarded connection goes into the gateway with
+  `Server.injectSocket` (counted as the address `relay`). Backoff 1 s to 60 s. `/api/ssh/info`
+  has `relay` (host, port, fingerprint, state, error). Invite codes carry `relay` (`v`: host,
+  port, user, fingerprint, R, the join key's base64) and `host: ''` when the gateway has no
+  address of its own.
+- **Joining** (`SshTunnel`): with a relay, a first `ssh2` client signs in to the VPS with the
+  join key (its host key pinned), `forwardOut` to `127.0.0.1:R`, and the gateway connection runs
+  over that stream (`sock`). Saved servers keep the route's relay, the join key sealed
+  (`relayKey`).
+- **The host** (`relay-setup.ts`): signs in with the VPS login (password or key file), checks
+  OpenSSH ≥ 7.8 (the server's banner), finds a free loopback port by listening on it, appends
+  the two lines (or swaps out an earlier relay's on the same VPS), and tries them: the server's
+  key listens, the join key gets through. `LocalServer.setRelay` writes `.env` and the compose
+  file; relay only sets `SSH_BIND=127.0.0.1`. `checkRelay` goes the teammates' way and expects
+  an SSH banner. **Stop using it** clears it and shows the `sed` command for the VPS.
+- Tests against a real OpenSSH sshd (`apps/server/src/ssh/test-sshd.ts`, skipped without one;
+  the admin's key gets its own `HOME` through `environment=`, so the real one is never
+  touched): the reverse forward and a teammate through it; each key's limits (other ports, other
+  listens, exec); a wrong VPS key; the desktop setup (keys added and tried, replaced, a wrong
+  host key or login refused, the check); desktop e2e: a teammate joins and syncs through the
+  relay, and the host sets it up from the card, sees it connected, and stops it.
+
 ## Later: logos
 
 The directory shows each app's logo where Simple Icons (CC0) has one, as an SVG path in

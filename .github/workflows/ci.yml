@@ -33,6 +33,10 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/radicale"
           "$RUNNER_TEMP/radicale/bin/pip" install --quiet radicale==3.9.2
           echo "$RUNNER_TEMP/radicale/bin" >> "$GITHUB_PATH"
+      # The VPS relay's tests run against a real OpenSSH sshd, started as the runner's user on a
+      # free port with its own keys (apps/server/src/ssh/test-sshd.ts); they skip without one.
+      - name: Install OpenSSH's sshd (for the VPS relay's tests)
+        run: test -x /usr/sbin/sshd || (sudo apt-get update && sudo apt-get install -y openssh-server)
       - run: pnpm format:check
       - run: pnpm lint
       - run: pnpm typecheck
@@ -54,6 +58,10 @@ jobs:
       # unpackaged Electron binary used here has none, so lift the restriction.
       - name: Allow user namespaces for the Chromium sandbox
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # The VPS relay's tests run against a real OpenSSH sshd, started as the runner's user on a
+      # free port with its own keys (apps/server/src/ssh/test-sshd.ts); they skip without one.
+      - name: Install OpenSSH's sshd (for the VPS relay's tests)
+        run: test -x /usr/sbin/sshd || (sudo apt-get update && sudo apt-get install -y openssh-server)
       - run: pnpm --filter @workspace/desktop build
       # The sync tests serve the web app and drive it in Chromium too.
       - run: pnpm --filter @workspace/web build

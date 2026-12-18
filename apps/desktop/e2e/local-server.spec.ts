@@ -11,6 +11,9 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
+import { keyFromBody } from '@workspace/core';
+import ssh2 from 'ssh2';
+import { SSHD, startSshd } from '../../server/src/ssh/test-sshd';
 import { expect, test } from './helpers';
 
 /** Screenshots for the docs, when WORKSPACE_SHOTS names a folder. */
@@ -306,5 +309,114 @@ test('teammates over SSH: the gateway on a port, the address teammates use, and 
   } finally {
     delete process.env.WORKSPACE_DOCKER;
     await server.close();
+  }
+});
+
+test('teammates through a VPS relay: set up with the VPS login, checked, and stopped', async ({
+  dataDir,
+  launch,
+}) => {
+  test.skip(!SSHD, 'needs OpenSSH’s sshd');
+  test.setTimeout(120_000);
+  mkdirSync(dataDir, { recursive: true });
+  const docker = fakeDocker(dataDir);
+  const server = await standIn(() => docker.up());
+  const dir = join(dataDir, 'server');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, '.env'),
+    `PORT=${server.port}\nPOSTGRES_PASSWORD=p\nSECRETS_KEY=k\nSERVER_IMAGE=${REPO}:main\n`,
+  );
+  writeFileSync(join(dataDir, 'docker.up'), '');
+  process.env.WORKSPACE_DOCKER = docker.script;
+  // The VPS: a real sshd, and the account's login as a key file.
+  const vps = (await startSshd())!;
+  const admin = ssh2.utils.generateKeyPairSync('ed25519');
+  const keyFile = join(dataDir, 'vps-key');
+  writeFileSync(keyFile, admin.private, { mode: 0o600 });
+  vps.authorizeAdmin(admin.public);
+  const sshFile = join(dir, 'docker-compose.ssh.yml');
+  const env = () =>
+    new Map(
+      readFileSync(join(dir, '.env'), 'utf8')
+        .split('\n')
+        .map((line) => line.split(/=(.*)/s).slice(0, 2) as [string, string])
+        .filter(([name]) => name),
+    );
+  let gateway: InstanceType<typeof ssh2.Client> | null = null;
+  try {
+    const { window } = await launch();
+    await window.getByTestId('sync-indicator').click();
+    const card = window.getByTestId('sync-dialog').getByTestId('server-card');
+    await expect(card.getByTestId('server-state')).toHaveText('Running');
+    const relay = card.getByTestId('server-relay');
+    await relay.getByTestId('server-relay-open').click();
+    await relay.getByTestId('server-relay-host-input').fill(vps.host);
+    await relay.getByTestId('server-relay-port').fill(String(vps.port));
+    await relay.getByTestId('server-relay-user').fill(vps.user);
+    await relay.getByTestId('server-relay-probe').click();
+    await expect(relay.getByTestId('server-relay-fingerprint')).toHaveText(vps.fingerprint);
+    await relay.getByTestId('server-relay-auth-key').check();
+    await relay.getByTestId('server-relay-key-path').fill(keyFile);
+    await shot(window, 'server-4-relay-setup');
+    docker.clear();
+    await relay.getByTestId('server-relay-setup').click();
+
+    // Set up: the server has the relay, its gateway kept off the network, and is recreated.
+    await expect(relay.getByTestId('server-relay-host')).toHaveText(
+      `${vps.user}@${vps.host}:${vps.port}`,
+      { timeout: 30_000 },
+    );
+    const settings = env();
+    expect(settings.get('SSH_RELAY_HOST')).toBe(vps.host);
+    expect(settings.get('SSH_RELAY_FINGERPRINT')).toBe(vps.fingerprint);
+    expect(settings.get('SSH_BIND')).toBe('127.0.0.1');
+    expect(existsSync(sshFile)).toBe(true);
+    expect(docker.log()).toContain(`-f ${sshFile} --env-file`);
+    expect(readFileSync(join(vps.home, '.ssh', 'authorized_keys'), 'utf8')).toContain(
+      `workspace-relay-${settings.get('SSH_RELAY_ID')}-join`,
+    );
+    // Nothing listens at the VPS yet (the stand-in docker runs no server).
+    await expect(relay).toHaveAttribute('data-state', 'offline');
+    await expect(relay).toContainText('isn’t connected to it');
+
+    // The server's gateway connects with its key: the relay is up.
+    gateway = new ssh2.Client();
+    await new Promise<void>((resolve, reject) =>
+      gateway!
+        .on('ready', () => resolve())
+        .on('error', reject)
+        .connect({
+          host: vps.host,
+          port: vps.port,
+          username: vps.user,
+          privateKey: keyFromBody(settings.get('SSH_RELAY_KEY')!),
+        }),
+    );
+    gateway.on('tcp connection', (_info, accept) => accept().write('SSH-2.0-gateway\r\n'));
+    await new Promise<void>((resolve, reject) =>
+      gateway!.forwardIn('127.0.0.1', Number(settings.get('SSH_RELAY_REMOTE_PORT')), (error) =>
+        error ? reject(error) : resolve(),
+      ),
+    );
+    await relay.getByTestId('server-relay-check').click();
+    await expect(relay).toHaveAttribute('data-state', 'connected');
+    await expect(relay.getByTestId('server-relay-state')).toHaveText('Connected');
+    await shot(window, 'server-5-relay');
+
+    // Stopped: the settings and the gateway go; the command to clean the VPS is shown.
+    docker.clear();
+    await relay.getByTestId('server-relay-remove').click();
+    await expect(relay.getByTestId('server-relay-command')).toHaveText(
+      `sed -i '/workspace-relay-${settings.get('SSH_RELAY_ID')}/d' ~/.ssh/authorized_keys`,
+    );
+    expect([...env().keys()].filter((name) => name.startsWith('SSH_RELAY'))).toEqual([]);
+    expect(env().has('SSH_BIND')).toBe(false);
+    expect(existsSync(sshFile)).toBe(false);
+  } finally {
+    gateway?.end();
+    delete process.env.WORKSPACE_DOCKER;
+    await server.close();
+    await vps.stop();
   }
 });

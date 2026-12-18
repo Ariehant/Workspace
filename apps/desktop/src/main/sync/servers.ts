@@ -8,6 +8,7 @@
  * held for this run only. A `sync.` setting, so backups leave all of it out.
  */
 import { randomUUID } from 'node:crypto';
+import type { TunnelRelay } from './ssh-tunnel';
 import type { RemoteAccess } from '../remote-server';
 import {
   readSecret,
@@ -37,16 +38,21 @@ export interface StoredServer {
   ssh?: SshRoute | null;
   /** This computer's key for that gateway. */
   tunnelKey?: StoredSecret | null;
+  /** The invite's join key for the relay (when the gateway is reached through a VPS). */
+  relayKey?: StoredSecret | null;
 }
 
 export interface SshRoute {
+  /** The gateway's address ('' when it's reached only through `relay`). */
   host: string;
   port: number;
   fingerprint: string;
   localPort: number;
+  /** Through a VPS of the server owner's. */
+  relay?: TunnelRelay | null;
 }
 
-type Secret = 'token' | 'key' | 'tunnelKey';
+type Secret = 'token' | 'key' | 'tunnelKey' | 'relayKey';
 
 interface Settings {
   getSetting<T>(key: string): T | undefined;
@@ -109,6 +115,7 @@ export class SavedServers {
     this.memory.delete(`${id}:token`);
     this.memory.delete(`${id}:key`);
     this.memory.delete(`${id}:tunnelKey`);
+    this.memory.delete(`${id}:relayKey`);
     this.save(this.list().filter((s) => s.id !== id));
   }
 

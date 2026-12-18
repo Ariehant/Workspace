@@ -27,10 +27,12 @@ import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import backupScript from '../../../../infra/backup.sh?raw';
+import { keyBody, keyFromBody } from '@workspace/core';
 import composeFile from '../../../../infra/docker-compose.local.yml?raw';
 import sshComposeFile from '../../../../infra/docker-compose.ssh.yml?raw';
 import installScript from '../../../../infra/install.sh?raw';
 import restoreScript from '../../../../infra/restore.sh?raw';
+import type { RelaySettings } from './relay-setup';
 import type {
   LocalServerAction,
   LocalServerSsh,
@@ -168,6 +170,18 @@ export function sshProblem(ssh: LocalServerSsh): string | null {
   }
   return null;
 }
+
+/** The VPS relay's settings in .env (`SSH_RELAY_KEY`s are OpenSSH keys' base64 bodies). */
+const RELAY_KEYS = [
+  'SSH_RELAY_ID',
+  'SSH_RELAY_HOST',
+  'SSH_RELAY_PORT',
+  'SSH_RELAY_USER',
+  'SSH_RELAY_FINGERPRINT',
+  'SSH_RELAY_REMOTE_PORT',
+  'SSH_RELAY_KEY',
+  'SSH_RELAY_JOIN_KEY',
+];
 
 export const restartPolicy = (withComputer: boolean) => (withComputer ? 'unless-stopped' : 'no');
 
@@ -383,16 +397,37 @@ export class LocalServer {
     const env = await this.readEnv();
     const listenPort = Number(env.get('SSH_LISTEN_PORT')) || DEFAULT_SSH_PORT;
     return {
-      enabled: existsSync(this.sshPath),
+      // Only through the relay, the gateway runs with its port kept off the network.
+      enabled: existsSync(this.sshPath) && env.get('SSH_BIND') !== '127.0.0.1',
       listenPort,
       publicHost: env.get('SSH_PUBLIC_HOST') ?? '',
       publicPort: Number(env.get('SSH_PUBLIC_PORT')) || listenPort,
     };
   }
 
+  /** The VPS relay the server keeps up (null: none). */
+  async relay(): Promise<RelaySettings | null> {
+    const env = await this.readEnv();
+    const host = env.get('SSH_RELAY_HOST');
+    const key = env.get('SSH_RELAY_KEY');
+    const joinKey = env.get('SSH_RELAY_JOIN_KEY');
+    if (!host || !key || !joinKey) return null;
+    return {
+      id: env.get('SSH_RELAY_ID') ?? '',
+      host,
+      port: Number(env.get('SSH_RELAY_PORT')) || 22,
+      user: env.get('SSH_RELAY_USER') ?? '',
+      fingerprint: env.get('SSH_RELAY_FINGERPRINT') ?? '',
+      remotePort: Number(env.get('SSH_RELAY_REMOTE_PORT')) || 0,
+      key: keyFromBody(key),
+      joinKey: keyFromBody(joinKey),
+    };
+  }
+
   /**
-   * Turn teammates over SSH on or off, with its ports and address (.env and the gateway's
-   * compose file). A running server takes it at once (`applied`); a stopped one when it starts.
+   * Turn teammates over SSH (straight to this computer) on or off, with its ports and address
+   * (.env and the gateway's compose file). A running server takes it at once (`applied`); a
+   * stopped one when it starts.
    */
   async setSsh(next: LocalServerSsh): Promise<Result<{ applied: boolean }>> {
     const problem = sshProblem(next);
@@ -407,8 +442,42 @@ export class LocalServer {
     if (next.publicHost.trim()) env.set('SSH_PUBLIC_HOST', next.publicHost.trim());
     else env.delete('SSH_PUBLIC_HOST');
     env.set('SSH_PUBLIC_PORT', String(next.publicPort));
+    return this.applySsh(env, next.enabled);
+  }
+
+  /** Keep a VPS relay up (its settings from `setUpRelay`), or none. */
+  async setRelay(relay: RelaySettings | null): Promise<Result<{ applied: boolean }>> {
+    if (this.busy) return { error: 'The server is being set up; try again in a moment.' };
+    if (!(await this.isSetUp())) return { error: 'Set up the server on this computer first.' };
+    const direct = (await this.ssh()).enabled;
+    const env = await this.readEnv();
+    for (const name of RELAY_KEYS) env.delete(name);
+    if (relay) {
+      env.set('SSH_RELAY_ID', relay.id);
+      env.set('SSH_RELAY_HOST', relay.host);
+      env.set('SSH_RELAY_PORT', String(relay.port));
+      env.set('SSH_RELAY_USER', relay.user);
+      env.set('SSH_RELAY_FINGERPRINT', relay.fingerprint);
+      env.set('SSH_RELAY_REMOTE_PORT', String(relay.remotePort));
+      env.set('SSH_RELAY_KEY', keyBody(relay.key));
+      env.set('SSH_RELAY_JOIN_KEY', keyBody(relay.joinKey));
+    }
+    return this.applySsh(env, direct);
+  }
+
+  /**
+   * Write the settings and the gateway's compose file (there while teammates reach it either
+   * way; its port published only for direct ones), then recreate a running server with them.
+   */
+  private async applySsh(
+    env: Map<string, string>,
+    direct: boolean,
+  ): Promise<Result<{ applied: boolean }>> {
+    const relay = !!env.get('SSH_RELAY_HOST');
+    if (direct || !relay) env.delete('SSH_BIND');
+    else env.set('SSH_BIND', '127.0.0.1');
     await this.writeEnv(env);
-    if (next.enabled) await writeFile(this.sshPath, sshComposeFile, { mode: 0o644 });
+    if (direct || relay) await writeFile(this.sshPath, sshComposeFile, { mode: 0o644 });
     else await rm(this.sshPath, { force: true });
     // Only a server that runs now is recreated with it; a stopped one takes it when it starts.
     const info = await this.check();

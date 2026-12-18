@@ -19,6 +19,7 @@ import {
   type LocalServerAction,
   type RemoteServerInfo,
   type RemoteSetup,
+  type RelayCheck,
   type LocalServerInfo,
   type LocalServerProgress,
   type LinkPreview,
@@ -263,9 +264,15 @@ const api = {
         ipcRenderer.invoke(IPC.localServerAutoSet, next),
       ssh: (): Promise<TeammatesSsh> => ipcRenderer.invoke(IPC.localServerSshGet),
       setSsh: (
-        next: Omit<TeammatesSsh, 'router'>,
+        next: Omit<TeammatesSsh, 'router' | 'relay'>,
       ): Promise<Result<{ ssh: TeammatesSsh; applied: boolean }>> =>
         ipcRenderer.invoke(IPC.localServerSshSet, next),
+      setRelay: (setup: RemoteSetup): Promise<Result<{ ssh: TeammatesSsh; applied: boolean }>> =>
+        ipcRenderer.invoke(IPC.localServerRelaySet, setup),
+      removeRelay: (): Promise<
+        Result<{ ssh: TeammatesSsh; applied: boolean; command: string | null }>
+      > => ipcRenderer.invoke(IPC.localServerRelayRemove),
+      checkRelay: (): Promise<RelayCheck | null> => ipcRenderer.invoke(IPC.localServerRelayCheck),
     },
   },
   desktop: {

@@ -363,6 +363,8 @@ export interface SavedServerInfo {
   ssh?: {
     host: string;
     port: number;
+    /** The VPS it goes through, if any. */
+    relay?: string | null;
     state: 'connecting' | 'connected' | 'offline';
     error?: string | null;
   } | null;
@@ -457,7 +459,21 @@ export interface TeammatesSsh {
     localAddress: string | null;
     error: string | null;
   };
+  /** Through a VPS of yours, when set up. */
+  relay: TeammatesRelay | null;
 }
+
+/** The relay on a VPS, and the port on its loopback the server listens on. */
+export interface TeammatesRelay {
+  host: string;
+  port: number;
+  user: string;
+  /** The VPS's host key, `SHA256:…` */
+  fingerprint: string;
+  remotePort: number;
+}
+
+export type TeammatesSshDraft = Omit<TeammatesSsh, 'router' | 'relay'>;
 
 export interface LocalServerProgress {
   step: 'docker' | 'download' | 'start' | 'ready';
@@ -480,9 +496,15 @@ export interface LocalServerPlatform {
   /** Teammates over SSH. */
   ssh?(): Promise<TeammatesSsh>;
   /** Change it; `applied` false: a stopped server takes it when it starts. */
-  setSsh?(
-    next: Omit<TeammatesSsh, 'router'>,
-  ): Promise<SyncResult<{ ssh: TeammatesSsh; applied: boolean }>>;
+  setSsh?(next: TeammatesSshDraft): Promise<SyncResult<{ ssh: TeammatesSsh; applied: boolean }>>;
+  /** Set up the relay on a VPS (its login is used once, not kept). */
+  setRelay?(setup: RemoteSetup): Promise<SyncResult<{ ssh: TeammatesSsh; applied: boolean }>>;
+  /** Stop using it; `command` takes its keys out on the VPS. */
+  removeRelay?(): Promise<
+    SyncResult<{ ssh: TeammatesSsh; applied: boolean; command: string | null }>
+  >;
+  /** Whether the server answers through the relay. */
+  checkRelay?(): Promise<{ state: 'connected' } | { state: 'offline'; error: string } | null>;
 }
 
 export interface SyncPlatform {

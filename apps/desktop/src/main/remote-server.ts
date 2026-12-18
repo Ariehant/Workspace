@@ -87,7 +87,7 @@ export function hostFingerprint(
 }
 
 /** An open connection that checks the host key. */
-async function open(
+export async function open(
   login: RemoteLogin & { fingerprint: string },
   auth: { password: string } | { privateKey: string | Buffer },
 ): Promise<Client> {
@@ -122,6 +122,33 @@ async function open(
       })
       .connect(config);
   });
+}
+
+/** Sign in with the password or key file, the host key checked (the caller ends it). */
+export async function signIn(setup: RemoteSetup): Promise<Result<Client>> {
+  try {
+    if (setup.auth.kind === 'password') {
+      return { ok: await open(setup, { password: setup.auth.password }) };
+    }
+    const keyPath = setup.auth.path.trim();
+    let key: Buffer;
+    try {
+      key = await readFile(expandHome(keyPath));
+    } catch {
+      return { error: `Can’t read the key file ${keyPath}.` };
+    }
+    const parsed = utils.parseKey(key);
+    if (parsed instanceof Error) {
+      return {
+        error: /passphrase/i.test(parsed.message)
+          ? 'That key has a passphrase. Use the password instead: the app makes a key of its own.'
+          : `That isn’t a private key the app can use (${parsed.message}).`,
+      };
+    }
+    return { ok: await open(setup, { privateKey: key }) };
+  } catch (error) {
+    return { error: reason(error) };
+  }
 }
 
 /** Run a command there: its exit code and output (stdout, then stderr). */
@@ -170,33 +197,11 @@ export async function setUpRemote(
   setup: RemoteSetup,
   comment = 'workspace-desktop',
 ): Promise<Result<{ access: RemoteAccess; privateKey: string | null }>> {
-  let client: Client;
+  const signedIn = await signIn(setup);
+  if ('error' in signedIn) return signedIn;
+  const client = signedIn.ok;
   let privateKey: string | null = null;
-  let keyPath: string | null = null;
-  try {
-    if (setup.auth.kind === 'password') {
-      client = await open(setup, { password: setup.auth.password });
-    } else {
-      keyPath = setup.auth.path.trim();
-      let key: Buffer;
-      try {
-        key = await readFile(expandHome(keyPath));
-      } catch {
-        return { error: `Can’t read the key file ${keyPath}.` };
-      }
-      const parsed = utils.parseKey(key);
-      if (parsed instanceof Error) {
-        return {
-          error: /passphrase/i.test(parsed.message)
-            ? 'That key has a passphrase. Use the password instead: the app makes a key of its own.'
-            : `That isn’t a private key the app can use (${parsed.message}).`,
-        };
-      }
-      client = await open(setup, { privateKey: key });
-    }
-  } catch (error) {
-    return { error: reason(error) };
-  }
+  const keyPath = setup.auth.kind === 'key' ? setup.auth.path.trim() : null;
   try {
     if (setup.auth.kind === 'password') {
       const pair = utils.generateKeyPairSync('ed25519', { comment });

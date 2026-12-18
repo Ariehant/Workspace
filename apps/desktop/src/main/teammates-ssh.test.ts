@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { LocalServerSsh } from '../shared/ipc';
+import type { LocalServerSsh, RemoteSetup } from '../shared/ipc';
+import type { RelaySettings } from './relay-setup';
 import { sshProblem } from './server-setup';
 import { TeammatesSshControl, parseSsh } from './teammates-ssh';
 import type { Gateway } from './upnp';
@@ -19,12 +20,36 @@ function setup(router: { gateway?: Gateway | null; external?: string; fault?: st
     publicHost: '',
     publicPort: 2222,
   };
+  let relay: RelaySettings | null = null;
   const server = {
     ssh: vi.fn(async () => saved),
     setSsh: vi.fn(async (next: LocalServerSsh) => {
       saved = next;
       return { ok: { applied: true } } as const;
     }),
+    relay: vi.fn(async () => relay),
+    setRelay: vi.fn(async (next: RelaySettings | null) => {
+      relay = next;
+      return { ok: { applied: false } } as const;
+    }),
+  };
+  let made = 0;
+  const vps = {
+    setUp: vi.fn(
+      async (login: RemoteSetup): Promise<{ ok: RelaySettings } | { error: string }> => ({
+        ok: {
+          id: `relay${++made}`,
+          host: login.host,
+          port: login.port,
+          user: login.username,
+          fingerprint: `SHA256:${login.fingerprint}`,
+          remotePort: 40_000 + made,
+          key: 'relay key',
+          joinKey: 'join key',
+        },
+      }),
+    ),
+    check: vi.fn(async () => ({ state: 'connected' }) as const),
   };
   const upnp = {
     discover: vi.fn(async () => (router.gateway === undefined ? GATEWAY : router.gateway)),
@@ -39,9 +64,10 @@ function setup(router: { gateway?: Gateway | null; external?: string; fault?: st
     } as never,
     server: server as never,
     upnp,
+    relay: vps,
     renewMs: 20,
   });
-  return { control, server, upnp };
+  return { control, server, upnp, vps };
 }
 
 const on = { enabled: true, listenPort: 2222, publicHost: '', publicPort: 22022, upnp: true };
@@ -120,5 +146,63 @@ describe('teammates over SSH', () => {
       error: 'The address teammates use must be a host name or IP address.',
     });
     expect(server.setSsh).not.toHaveBeenCalled();
+  });
+
+  it('sets up a relay on a VPS, replaces it there, and stops using it', async () => {
+    const { control, server, vps } = setup({});
+    expect((await control.get()).relay).toBeNull();
+    expect(await control.checkRelay()).toBeNull();
+    const login: RemoteSetup = {
+      host: 'vps.example.com',
+      port: 22,
+      username: 'root',
+      fingerprint: 'abc',
+      auth: { kind: 'password', password: 'secret' },
+    };
+    const result = await control.setRelay(login);
+    expect(vps.setUp).toHaveBeenLastCalledWith(login, null);
+    expect('ok' in result && result.ok).toEqual({
+      applied: false,
+      ssh: expect.objectContaining({
+        // No keys reach the window.
+        relay: {
+          host: 'vps.example.com',
+          port: 22,
+          user: 'root',
+          fingerprint: 'SHA256:abc',
+          remotePort: 40_001,
+        },
+      }),
+    });
+    expect(server.setRelay).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: 'relay1', key: 'relay key', joinKey: 'join key' }),
+    );
+    expect(await control.checkRelay()).toEqual({ state: 'connected' });
+    // Again on the same VPS: the earlier relay's lines are taken out there.
+    await control.setRelay(login);
+    expect(vps.setUp).toHaveBeenLastCalledWith(login, 'relay1');
+    // On another VPS the first one's lines can't be reached: they stay (Remove gives the command).
+    await control.setRelay({ ...login, host: 'other.example.com' });
+    expect(vps.setUp).toHaveBeenLastCalledWith({ ...login, host: 'other.example.com' }, null);
+    const removed = await control.removeRelay();
+    expect('ok' in removed && removed.ok.command).toBe(
+      "sed -i '/workspace-relay-relay3/d' ~/.ssh/authorized_keys",
+    );
+    expect('ok' in removed && removed.ok.ssh.relay).toBeNull();
+    expect(server.setRelay).toHaveBeenLastCalledWith(null);
+  });
+
+  it('keeps the server as it was when the VPS can’t be set up', async () => {
+    const { control, server, vps } = setup({});
+    vps.setUp.mockResolvedValueOnce({ error: 'The relay needs OpenSSH 7.8 or later.' });
+    const result = await control.setRelay({
+      host: 'old.example.com',
+      port: 22,
+      username: 'root',
+      fingerprint: 'abc',
+      auth: { kind: 'key', path: '~/.ssh/id_ed25519' },
+    });
+    expect(result).toEqual({ error: 'The relay needs OpenSSH 7.8 or later.' });
+    expect(server.setRelay).not.toHaveBeenCalled();
   });
 });
