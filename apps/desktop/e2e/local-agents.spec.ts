@@ -14,7 +14,7 @@ type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-ex
 
 async function openPanel(window: Page) {
   await window.keyboard.press('Control+,');
-  await window.getByRole('tab', { name: 'AI apps on this computer' }).click();
+  await window.getByRole('tab', { name: 'Connect AI' }).click();
   return window.getByTestId('local-agents');
 }
 

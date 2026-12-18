@@ -265,6 +265,12 @@ These need the [self-hosted server](self-hosting.md).
   connection out to a VPS of yours, set up from the server's card with the VPS's login (used
   once). Teammates go through it with the same invite codes; the VPS only relays encrypted bytes,
   and its two keys are held to one port.
+- **Whose workspace is whose:** a workspace joined over SSH is listed by its name and owner
+  ("Lab · Ada's workspace"), under **Team shared connections & workspaces** with every other
+  server that isn't this computer's, a hosted one included (by its address until you sync).
+- **Files in order:** attachments wait for changes to go first; a file you open downloads ahead
+  of the rest; then oldest first, one upload and two downloads at a time. A failed one retries
+  without holding up the others. Settings → Sync shows the queue with progress and retries.
 
 - **Sync between devices:** sign in with a password or single sign-on, upload this workspace or
   use one from the server, and keep working offline. Changes stay on the computer until you sync
@@ -394,7 +400,7 @@ The [API guide](api.md) has the details.
   replace content, and comment.
 - **Settings → Integrations:** the address with a copy button, every connected app with its workspace,
   access and last use, and Disconnect. Owners can turn AI apps off for a workspace.
-- **On a desktop, without a server:** Settings → **AI apps on this computer** sets up Claude
+- **On a desktop, without a server:** Settings → **Connect AI** sets up Claude
   Desktop, Claude Code, Cursor, Gemini CLI, Codex or another MCP app, each Read only or Read and
   edit, through the local hub. Off until turned on.
 

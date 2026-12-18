@@ -256,7 +256,7 @@ export function localApi(
           res,
           403,
           'agents_off',
-          'AI apps on this computer are turned off. Turn them on in Workspace: Settings → AI apps on this computer.',
+          'AI apps on this computer are turned off. Turn them on in Workspace: Settings → Connect AI.',
         );
       }
       if (!store.hasWorkspace(workspaceId)) {
@@ -275,7 +275,7 @@ export function localApi(
           res,
           403,
           'not_set_up',
-          'This app isn’t set up in Workspace. Add it in Settings → AI apps on this computer, and use the setup shown there.',
+          'This app isn’t set up in Workspace. Add it in Settings → Connect AI, and use the setup shown there.',
         );
       }
       const canWrite = agent.access === 'write';

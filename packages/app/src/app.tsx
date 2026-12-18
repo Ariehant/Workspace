@@ -956,7 +956,7 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
       ? [
           {
             id: 'localAgents' as const,
-            label: 'AI apps on this computer',
+            label: 'Connect AI',
             icon: <Laptop size={15} />,
             content: <LocalAgentsPanel agents={platform.localAgents} />,
           },

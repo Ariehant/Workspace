@@ -106,7 +106,7 @@ Grok and others that support MCP connectors.
 - **With a server:** in the AI app, add a connector with the server's address and `/mcp`
   (Settings → **AI apps** shows it). Workspace opens to sign in and asks which workspace, and
   whether the app may only read or also edit.
-- **On this computer:** Settings → **AI apps on this computer**, turn it on, pick the app, and
+- **On this computer:** Settings → **Connect AI**, turn it on, pick the app, and
   paste the config it shows into the app.
 
 Pages can hold text written by others, so choose **Read only** when that's enough. More in

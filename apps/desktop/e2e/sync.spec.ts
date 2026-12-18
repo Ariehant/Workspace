@@ -304,6 +304,7 @@ test('offline changes wait in the outbox, and a restart keeps syncing', async ()
   await expect(A.window.getByTestId('sync-transfers-counts')).toHaveText(
     '1 to send · 0 to receive',
   );
+  if (shotsDir) await queue.screenshot({ path: join(shotsDir, 'sync-file-queue.png') });
   await shot(A.window, '9-offline');
 
   await startServer();

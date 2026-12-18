@@ -294,6 +294,29 @@ its letter, as custom apps do.
   private pages or upload; a commenter's comment stored; back to editor), and the web E2E (a
   viewer's open page turns read-only live, then commenter, then editor).
 
+## Later: file queue, whose workspace, Connect AI (Q1–Q3)
+
+- **File queue** (`packages/sync/src/transfers.ts`, no I/O): `TransferQueue` orders attachment
+  transfers on the desktop (`SyncService`) and in the hub (`Upstream`). Uploads wait while
+  changes are unsent (`ready`, kicked on every ack); a download someone is waiting for is
+  priority 0; then oldest first (the hub's `files.added_at`, a new column); one upload and two
+  downloads at a time; a failure backs off (1 s … 5 min) without blocking the line, and a 413
+  is dropped. `putFile`/`getFile` report progress and take an abort signal. `SyncInfo.transfers`
+  (this app's queue and the hub's, from `/hub/status`) feeds the sidebar label and Settings →
+  Sync's **File queue**.
+- **Whose workspace:** `GET /api/workspaces` adds `owner` (the first owner's name), and invite
+  codes carry it (`o`). The desktop keeps `{name, owner}` with each saved server (from the code
+  on join, from the server on enable and once a run). Settings → Sync lists this computer's
+  server under **Servers** and every other one under **Team shared connections & workspaces**,
+  named by its workspace (its address until known).
+- **Connect AI:** Settings → AI apps on this computer is now **Connect AI** (the hub's
+  messages, the e2e and the docs' anchor `#connect-ai-on-this-computer-no-server` follow).
+- Tests: the queue's order, priority, de-duplication, gate, retries, give-up, pause and cancel
+  (unit); the hub's status after a sync; the core invite code with and without an owner; the
+  server's owner in workspaces and codes; desktop e2e: a file added offline waits in the queue
+  and goes when the server is back, and the SSH join, relay and servers lists show the workspace
+  and owner.
+
 ## Not done yet
 
 - Integration calls from a desktop with no server (through the local hub).

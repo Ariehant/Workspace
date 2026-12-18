@@ -53,7 +53,7 @@ async function setup() {
   return { dir, hub, desktop };
 }
 
-/** Set an app up, as Settings → AI apps on this computer does (through the hub's API). */
+/** Set an app up, as Settings → Connect AI does (through the hub's API). */
 async function setUp(hub: RunningHub, access: 'read' | 'write', workspaceId = 'ws1') {
   const res = await fetch(`http://127.0.0.1:${hub.port}/hub/agents/clients`, {
     method: 'POST',

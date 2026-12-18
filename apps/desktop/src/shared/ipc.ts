@@ -498,7 +498,7 @@ export type ImportStatus =
 /** What an AI app on this computer may do in the workspace (the hub enforces it). */
 export type LocalAgentAccess = 'read' | 'write';
 
-/** An AI app set up in Settings → AI apps on this computer. */
+/** An AI app set up in Settings → Connect AI. */
 export interface LocalAgentClient {
   /** Its id: the bridge names it (`--client`), and the hub looks it up. */
   id: string;
