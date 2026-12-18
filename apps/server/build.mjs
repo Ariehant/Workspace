@@ -31,8 +31,8 @@ await build({
   format: 'esm',
   target: 'node22',
   sourcemap: true,
-  // pg's optional native binding isn't used.
-  external: ['pg-native'],
+  // pg's optional native binding isn't used, nor ssh2's optional native helpers.
+  external: ['pg-native', 'cpu-features', '*.node'],
   // Bundled CommonJS dependencies still call require().
   banner: {
     js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);",

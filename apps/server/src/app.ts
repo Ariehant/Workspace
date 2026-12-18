@@ -47,6 +47,8 @@ import { pluginRoutes } from './plugins/routes';
 import { MailService } from './mail/service';
 import { mailRoutes } from './mail/routes';
 import { settingsRoutes } from './settings-routes';
+import { SshGateway } from './ssh/gateway';
+import { sshRoutes } from './ssh/routes';
 import { webApp } from './web';
 import { workspaceRoutes } from './workspaces';
 
@@ -68,6 +70,8 @@ declare module 'fastify' {
     automations: Automations;
     /** Integrations' webhook events (main.ts starts their catch-up after listening). */
     webhooks: WebhookEvents;
+    /** The SSH gateway, when SSH_PORT is set (main.ts starts it after listening). */
+    ssh: SshGateway | null;
   }
 }
 
@@ -191,6 +195,22 @@ export function buildServer({
     docs: new DocEditor(store, access, realtime),
     members: new MembersDoc({ store, append: realtime.appendFromServer }),
     mailer: mailer === undefined ? smtpMailer(config) : mailer,
+    ssh: config.ssh
+      ? new SshGateway({
+          port: config.ssh.port,
+          hostKeyFile: config.ssh.hostKeyFile,
+          // Forwards go to this server's own port, on this machine (where it listens).
+          upstream: () => {
+            const address = app.server.address();
+            const bound = typeof address === 'object' && address ? address : null;
+            const listening = bound?.address ?? config.host;
+            const host = listening === '0.0.0.0' || listening === '::' ? '127.0.0.1' : listening;
+            return { host, port: bound?.port ?? config.port };
+          },
+          store,
+          log: (message, details) => app.log.info(details ?? {}, message),
+        })
+      : null,
     // Made just below: they need the context.
     sharing: null as unknown as Sharing,
     automations: null as unknown as Automations,
@@ -219,6 +239,7 @@ export function buildServer({
   app.decorate('docs', ctx.docs);
   app.decorate('automations', ctx.automations);
   app.decorate('webhooks', ctx.webhooks);
+  app.decorate('ssh', ctx.ssh);
   app.addHook('onClose', () =>
     Promise.all([
       indexer.close(),
@@ -227,6 +248,7 @@ export function buildServer({
       ctx.automations.close(),
       ctx.webhooks.close(),
       jobs.close(),
+      ctx.ssh?.close(),
     ]),
   );
   const site = new Site(ctx);
@@ -293,6 +315,7 @@ export function buildServer({
     adminRoutes(scope, ctx);
     fileRoutes(scope, ctx);
     settingsRoutes(scope, ctx);
+    sshRoutes(scope, ctx);
     memberRoutes(scope, ctx);
     inviteRoutes(scope, ctx);
     scopeRoutes(scope, ctx);

@@ -175,6 +175,8 @@ export function memberRoutes(app: FastifyInstance, ctx: ServerContext) {
       await changed(id);
       await ctx.access.changed(id);
       ctx.realtime.disconnect(id, userId, true);
+      // Their SSH connections too (they connect again if they're still in another workspace).
+      ctx.ssh?.closeUser(userId);
       return { ok: true };
     },
   );

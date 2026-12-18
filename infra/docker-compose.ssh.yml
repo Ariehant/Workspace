@@ -1,0 +1,16 @@
+# Teammates over SSH: the server's SSH gateway, published on SSH_LISTEN_PORT (2222) on every
+# address of this machine. Add it after the main compose file when it's on:
+#   docker compose -f docker-compose.yml -f docker-compose.ssh.yml --env-file .env up -d
+# install.sh adds it by itself when it's next to docker-compose.yml, and the desktop app's
+# Settings → Sync → Teammates over SSH puts it there. The gateway only forwards to this server;
+# see docs/self-hosting.md#teammates-over-ssh.
+services:
+  server:
+    environment:
+      SSH_PORT: '2222'
+      # What teammates connect to (in invite codes): this machine's public address or name,
+      # and the port open on the router (by default the same as SSH_LISTEN_PORT).
+      SSH_PUBLIC_HOST: ${SSH_PUBLIC_HOST:-}
+      SSH_PUBLIC_PORT: ${SSH_PUBLIC_PORT:-${SSH_LISTEN_PORT:-2222}}
+    ports:
+      - '${SSH_BIND:-0.0.0.0}:${SSH_LISTEN_PORT:-2222}:2222'

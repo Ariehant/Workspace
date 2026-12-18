@@ -1,5 +1,6 @@
 /** Server settings, read from the environment (see infra/.env.example). */
 import { isIP } from 'node:net';
+import { join } from 'node:path';
 import { MAIL_PROVIDERS, type MailEndpoints, type MailProviderId } from '@workspace/mail';
 
 /** The project's own source code. */
@@ -75,6 +76,13 @@ export interface Config {
    * pose as another address to get round per-address rate limits.
    */
   trustProxy: false | number | string[];
+  /**
+   * The SSH gateway (null: off, the default): teammates reach this server through it from
+   * anywhere, with their own key or, once, an invite. It only forwards to this server.
+   * `port` is where it listens; `publicHost` and `publicPort` are what teammates connect to
+   * (a router's port forward, say), put in invite codes; `hostKeyFile` keeps its host key.
+   */
+  ssh: { port: number; hostKeyFile: string; publicHost: string | null; publicPort: number } | null;
 }
 
 export interface OidcProvider {
@@ -210,6 +218,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (secretsKey && secretsKey.length < 32) {
     problems.push('SECRETS_KEY must be at least 32 characters (try: openssl rand -base64 32)');
   }
+  const sshPort = env.SSH_PORT?.trim() ? int('SSH_PORT', 0, 1, 65535) : null;
+  const sshKeyFile =
+    env.SSH_HOST_KEY_FILE?.trim() ||
+    (files.driver === 'fs' ? join(files.dir, '.ssh-host-key') : null);
+  if (sshPort && !sshKeyFile) problems.push('SSH_HOST_KEY_FILE is required with S3 and SSH_PORT');
+  const sshPublicHost = env.SSH_PUBLIC_HOST?.trim() || null;
+  if (sshPublicHost && !/^[A-Za-z0-9.:[\]-]+$/.test(sshPublicHost)) {
+    problems.push('SSH_PUBLIC_HOST must be a host name or IP address');
+  }
+  const sshPublicPort = env.SSH_PUBLIC_PORT?.trim()
+    ? int('SSH_PUBLIC_PORT', 0, 1, 65535)
+    : (sshPort ?? 0);
   const smtpFrom = env.SMTP_FROM?.trim() || null;
   if (smtpUrl && !smtpFrom) problems.push('SMTP_FROM is required with SMTP_URL');
   const config: Config = {
@@ -229,6 +249,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     unsplash: unsplashKey ? { accessKey: unsplashKey, apiUrl: unsplashUrl } : null,
     sourceUrl,
     trustProxy: typeof trustProxy === 'string' ? false : trustProxy,
+    ssh:
+      sshPort && sshKeyFile
+        ? {
+            port: sshPort,
+            hostKeyFile: sshKeyFile,
+            publicHost: sshPublicHost,
+            publicPort: sshPublicPort,
+          }
+        : null,
     webhooks: {
       allowPrivate: env.WEBHOOK_ALLOW_PRIVATE === 'true',
       allowHttp: env.WEBHOOK_ALLOW_HTTP === 'true',
