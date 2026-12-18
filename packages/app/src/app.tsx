@@ -207,6 +207,26 @@ async function loadSettings(platform: Platform): Promise<Settings> {
 const MAX_RECENT = 20;
 
 /** Page a window was opened on (`#page=<id>`), e.g. by "Open in new window". */
+const SETTINGS_OPEN = 'workspace.settings-open';
+
+/** The Settings section open before this window reloaded (null: none). */
+function openSettingsAtStart(): SettingsSection | null {
+  try {
+    return (sessionStorage.getItem(SETTINGS_OPEN) as SettingsSection | null) || null;
+  } catch {
+    return null;
+  }
+}
+
+function keepSettingsOpen(section: SettingsSection | null) {
+  try {
+    if (section) sessionStorage.setItem(SETTINGS_OPEN, section);
+    else sessionStorage.removeItem(SETTINGS_OPEN);
+  } catch {
+    // No session storage (a private window): Settings closes on a reload.
+  }
+}
+
 function pageFromLocation(): PageId | null {
   return new URLSearchParams(window.location.hash.slice(1)).get('page');
 }
@@ -676,8 +696,11 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
   useEffect(() => {
     if (local) upsertUser(workspaceDataDoc(workspace), user);
   }, [local, workspace, user]);
-  // The Settings window, at a section (null: closed).
-  const [settings, setSettings] = useState<SettingsSection | null>(null);
+  // The Settings window, at a section (null: closed). Kept for this window's session: the
+  // desktop reloads its windows when the server replaces a doc (after switching servers,
+  // say), and Settings is still open where it was afterwards.
+  const [settings, setSettings] = useState<SettingsSection | null>(openSettingsAtStart);
+  useEffect(() => keepSettingsOpen(settings), [settings]);
   // A block asking for a section (a linked file's folder, say).
   useEffect(() => onOpenSettings(setSettings), []);
 

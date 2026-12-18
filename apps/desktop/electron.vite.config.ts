@@ -57,6 +57,10 @@ export default defineConfig({
           // to its JavaScript versions. Bundled, they'd become empty objects and break it.
           'bufferutil',
           'utf-8-validate',
+          // ssh2's optional native helpers (CPU features, its crypto binding): the same, so
+          // it uses its JavaScript ciphers (no node_modules are shipped).
+          'cpu-features',
+          /\.node$/,
         ],
       },
     },

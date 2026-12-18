@@ -7,4 +7,6 @@ onlyBuiltDependencies:
   - esbuild
 
 ignoredBuiltDependencies:
+  - cpu-features
   - electron-winstaller
+  - ssh2

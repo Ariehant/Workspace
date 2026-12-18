@@ -133,6 +133,20 @@ automations ([integrations guide](integrations.md)).
   - AI apps set up on this computer keep their access through the local hub.
   - Details are in [the desktop guide](desktop.md#lock-workspace).
 
+## The desktop: saved servers and SSH
+
+- Each saved server's sign-in is encrypted with the system keyring, like the one in use; without
+  a keyring, none is written to disk.
+- **SSH to a server's machine** checks its host key against the fingerprint you confirmed when
+  you set it up (SHA-256), every time; a changed key stops it with a warning.
+- A password is used once, to add the app's own ed25519 key to that user's
+  `~/.ssh/authorized_keys`, and is never stored. The key's private half is kept encrypted with
+  the keyring (in memory only, without one). A key file you choose is read from disk each time
+  and not copied.
+- The app runs only `docker compose` commands for the Workspace server there (with `sudo -n`
+  when the user isn't in the `docker` group), never a shell. **Forget SSH access** removes its
+  key from `authorized_keys`.
+
 ## Dependencies
 
 `pnpm audit` is kept clean for what the server runs. Where a package we use brings in an older

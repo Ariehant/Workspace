@@ -105,6 +105,15 @@ export const IPC = {
   /** Pause syncing (signed in, nothing sent or received) and resume. */
   syncPause: 'sync:pause',
   syncResume: 'sync:resume',
+  /** Saved servers: switch to one (or to a new one: null), and forget one. */
+  syncServerSwitch: 'sync:server-switch',
+  syncServerRemove: 'sync:server-remove',
+  /** A saved server's machine, over SSH: its host key, access, status and power. */
+  remoteProbe: 'remote:probe',
+  remoteSetup: 'remote:setup',
+  remoteCheck: 'remote:check',
+  remoteControl: 'remote:control',
+  remoteForget: 'remote:forget',
   /** The "This computer" settings: the tray, start at login, the morning summary, capture. */
   desktopGet: 'desktop:get',
   desktopSet: 'desktop:set',
@@ -179,6 +188,45 @@ export interface SyncInfo {
   secureStorage: boolean;
   /** The scopes the person can read (`null` until the server has said, or not syncing). */
   scopes: SyncScope[] | null;
+  /** The servers this workspace has signed in to (the current one first). */
+  servers?: SavedServerInfo[];
+}
+
+/** A server signed in to before: switch to it without typing its address (or password). */
+export interface SavedServerInfo {
+  id: string;
+  url: string;
+  account: { email: string; name: string } | null;
+  /** Its sign-in is kept: switching needs no password. */
+  signedIn: boolean;
+  /** The server this workspace uses now. */
+  current: boolean;
+  /** Its machine is reachable over SSH to start, stop and restart it. */
+  remote: { host: string; port: number; username: string; project: string } | null;
+}
+
+/** How to reach a server's machine over SSH (a VPS, or another computer). */
+export interface RemoteLogin {
+  host: string;
+  port: number;
+  username: string;
+}
+
+/**
+ * Set up SSH access to a saved server's machine: with its password once (the app then makes
+ * its own key and adds it to the account's authorized_keys; the password isn't kept), or a
+ * key file on this computer. `fingerprint` is the host key the person checked (`remoteProbe`).
+ */
+export interface RemoteSetup extends RemoteLogin {
+  fingerprint: string;
+  auth: { kind: 'password'; password: string } | { kind: 'key'; path: string };
+}
+
+/** A server's machine as seen over SSH. */
+export interface RemoteServerInfo {
+  state: LocalServerState | 'unreachable';
+  /** Why: can't connect, Docker's answer, or the last lines of a server that doesn't answer. */
+  detail: string | null;
 }
 
 /** A scope the person can read (teamspace, private pages, shared page), with their role. */

@@ -3,11 +3,13 @@ import { BrowserWindow, ipcMain } from 'electron';
 import {
   IPC,
   type LocalAgentChange,
+  type RemoteSetup,
   type SyncEnable,
   type SyncInfo,
   type SyncSignIn,
   type TeamRequest,
 } from '../../shared/ipc';
+import { ServerMachines } from './machines';
 import type { SyncService } from './service';
 
 const isString = (v: unknown, max = 1000): v is string => typeof v === 'string' && v.length <= max;
@@ -20,6 +22,30 @@ const isAgentChange = (v: unknown): v is LocalAgentChange => {
   if (c.kind === 'access') return access && isString(c.id, 64);
   return c.kind === 'remove' && isString(c.id, 64);
 };
+
+const isPort = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isInteger(v) && v > 0 && v < 65536;
+/** A host name or address (no spaces, nothing a shell or ssh option could read). */
+const isHost = (v: unknown): v is string =>
+  isString(v, 255) && /^[A-Za-z0-9._:[\]-]+$/.test(v) && !v.startsWith('-');
+const isUser = (v: unknown): v is string =>
+  isString(v, 64) && /^[A-Za-z0-9._][A-Za-z0-9._-]*$/.test(v);
+
+const isRemoteSetup = (v: unknown): v is RemoteSetup => {
+  const r = v as Partial<RemoteSetup> | null;
+  if (!r || typeof r !== 'object' || !isHost(r.host) || !isPort(r.port) || !isUser(r.username)) {
+    return false;
+  }
+  if (!isString(r.fingerprint, 100)) return false;
+  const auth = r.auth as RemoteSetup['auth'] | undefined;
+  return (
+    !!auth &&
+    ((auth.kind === 'password' && isString(auth.password, 1000) && auth.password.length > 0) ||
+      (auth.kind === 'key' && isString(auth.path, 1000) && auth.path.trim().length > 0))
+  );
+};
+
+const isAction = (v: unknown) => v === 'start' || v === 'stop' || v === 'restart';
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 /**
@@ -164,6 +190,30 @@ export function registerSyncIpc(sync: SyncService) {
   ipcMain.handle(IPC.syncNow, () => sync.syncNow());
   ipcMain.handle(IPC.syncPause, () => sync.pause());
   ipcMain.handle(IPC.syncResume, () => sync.resume());
+  // Saved servers, and their machines over SSH.
+  const machines = new ServerMachines(sync.servers, () => sync.refresh());
+  const invalid = { error: 'Invalid request' };
+  ipcMain.handle(IPC.syncServerSwitch, (_e, id: unknown) =>
+    id === null || isString(id, 64) ? sync.switchServer(id) : invalid,
+  );
+  ipcMain.handle(IPC.syncServerRemove, (_e, id: unknown) =>
+    isString(id, 64) ? sync.removeServer(id, (found) => machines.forget(found)) : invalid,
+  );
+  ipcMain.handle(IPC.remoteProbe, (_e, host: unknown, port: unknown) =>
+    isHost(host) && isPort(port) ? machines.probe(host, port) : invalid,
+  );
+  ipcMain.handle(IPC.remoteSetup, (_e, id: unknown, setup: unknown) =>
+    isString(id, 64) && isRemoteSetup(setup) ? machines.setup(id, setup) : invalid,
+  );
+  ipcMain.handle(IPC.remoteCheck, (_e, id: unknown) =>
+    isString(id, 64) ? machines.check(id) : invalid,
+  );
+  ipcMain.handle(IPC.remoteControl, (_e, id: unknown, action: unknown) =>
+    isString(id, 64) && isAction(action) ? machines.control(id, action) : invalid,
+  );
+  ipcMain.handle(IPC.remoteForget, (_e, id: unknown) =>
+    isString(id, 64) ? machines.forget(id) : invalid,
+  );
   // AI apps on this computer: the hub's switch, and how they start the bridge.
   const agents = async (enabled?: boolean | LocalAgentChange) => {
     const found = await (
