@@ -31,9 +31,46 @@ admin account and upload this workspace.
 
 The server is at `http://localhost:3000` (the next free port if that one is taken), for this
 computer only: the desktop apps, and the web app in your browser here. It starts again with the
-computer. Its settings are in the app's data folder, under `server/` (`.env`), with
-`backup.sh` and `restore.sh` beside them. To reach it from your other devices, give it a domain
-(below).
+computer (unless you turn that off, below). Its settings are in the app's data folder, under
+`server/` (`.env`), with `backup.sh` and `restore.sh` beside them. To reach it from your other
+devices, give it a domain (below).
+
+#### Start, stop and restart it
+
+Once it's set up, **Sync** shows a card for it at the top:
+
+- Its status: **Running**, **Starting…**, **Stopped**, or **Not answering** (up for 3 minutes
+  but not answering, with the last lines of its log).
+- **Start**, **Stop** and **Restart**. Stopping the server doesn't stop syncing: the app waits
+  for it and syncs when it's back. Your pages stay on this computer meanwhile.
+- If your account can't use Docker (the setup asked for your password), each of these asks for
+  your password too.
+
+**Start and stop by itself** (in the same card):
+
+![The server card: its status, Stop and Restart, and when it starts and stops by itself](images/local-server-card.png)
+
+| Setting                          | What it does                                                                                                                              |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| **Start with the computer** (on) | Docker starts it when the computer starts. Off: it stays stopped until you, or a rule, start it.                                          |
+| **Start when Workspace opens**   | Starts it when the app starts.                                                                                                            |
+| **Stop when Workspace quits**    | Stops it when you quit the app (closing its windows to the tray isn't quitting).                                                          |
+| **Only at these times**          | On during the hours you pick, on the days you pick (a window past midnight belongs to its first day; the same from and to means all day). |
+
+The schedule is checked every minute while Workspace runs (in the tray too) and when the
+computer wakes, so turn on **Start Workspace when you sign in** (Settings → This computer) if
+you use one. When you start or stop it yourself, that holds until the schedule's next change.
+The tray menu shows the status too, with **Start Server** or **Stop Server**.
+
+The same from a terminal, for the folder the app uses (or the one you gave `--dir`):
+
+```sh
+bash infra/install.sh --local --dir ~/.config/Workspace/server --action stop
+```
+
+`--action` is `start`, `stop`, `restart`, `status` (the containers, as JSON) or `apply` (start
+with the current `.env`). `RESTART_POLICY` in `.env` is `unless-stopped` (with the computer) or
+`no`.
 
 ### On a server with a domain, with one command
 

@@ -97,6 +97,14 @@ export const IPC = {
   localServerSetup: 'local-server:setup',
   /** main -> renderer: a step of the setup. */
   localServerProgress: 'local-server:progress',
+  /** Start, stop or restart it. */
+  localServerControl: 'local-server:control',
+  /** When it starts and stops by itself (with the computer, the app, a schedule). */
+  localServerAutoGet: 'local-server:auto-get',
+  localServerAutoSet: 'local-server:auto-set',
+  /** Pause syncing (signed in, nothing sent or received) and resume. */
+  syncPause: 'sync:pause',
+  syncResume: 'sync:resume',
   /** The "This computer" settings: the tray, start at login, the morning summary, capture. */
   desktopGet: 'desktop:get',
   desktopSet: 'desktop:set',
@@ -145,6 +153,7 @@ export interface SyncInfo {
   state:
     | 'off'
     | 'stopped'
+    | 'paused'
     | 'connecting'
     | 'catching-up'
     | 'live'
@@ -222,6 +231,38 @@ export interface LocalServerInfo {
   /** The server set up here before (`null`: never), and whether it answers now. */
   url: string | null;
   running: boolean;
+  /** What it's doing (see `LocalServerState`). */
+  state: LocalServerState;
+  /** Why: Docker isn't running, or the last lines of a server that doesn't answer. */
+  detail: string | null;
+}
+
+/**
+ * not-set-up: never set up here; stopped: not running; starting: its container runs but it
+ * doesn't answer yet; running: it answers; unhealthy: it runs but hasn't answered for minutes.
+ */
+export type LocalServerState = 'not-set-up' | 'stopped' | 'starting' | 'running' | 'unhealthy';
+
+export type LocalServerAction = 'start' | 'stop' | 'restart';
+
+/** On and off windows: on `days` (0 Sunday … 6 Saturday), from `from` to `to` ("HH:MM"). */
+export interface ServerSchedule {
+  on: boolean;
+  days: number[];
+  from: string;
+  to: string;
+}
+
+/** When the server on this computer starts and stops by itself. */
+export interface ServerAuto {
+  /** Start with the computer (Docker's restart policy). */
+  withComputer: boolean;
+  /** Start it when the app opens. */
+  startWithApp: boolean;
+  /** Stop it when the app quits (not when it only closes to the tray). */
+  stopOnQuit: boolean;
+  /** Run it only in these hours (checked while the app or its tray runs). */
+  schedule: ServerSchedule;
 }
 
 export type LocalServerStep = 'docker' | 'download' | 'start' | 'ready';

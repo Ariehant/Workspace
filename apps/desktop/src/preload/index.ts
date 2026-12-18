@@ -16,11 +16,13 @@ import {
   type FileRef,
   type LocalAgentChange,
   type LocalAgentsInfo,
+  type LocalServerAction,
   type LocalServerInfo,
   type LocalServerProgress,
   type LinkPreview,
   type Result,
   type SyncEnable,
+  type ServerAuto,
   type SyncInfo,
   type SyncServerInfo,
   type SyncSignIn,
@@ -222,6 +224,8 @@ const api = {
     disable: (): Promise<Result> => ipcRenderer.invoke(IPC.syncDisable),
     retry: (): void => ipcRenderer.send(IPC.syncRetry),
     syncNow: (): Promise<Result> => ipcRenderer.invoke(IPC.syncNow),
+    pause: (): Promise<Result> => ipcRenderer.invoke(IPC.syncPause),
+    resume: (): Promise<Result> => ipcRenderer.invoke(IPC.syncResume),
     team: (request: TeamRequest): Promise<Result<unknown>> =>
       ipcRenderer.invoke(IPC.syncTeam, request),
     localServer: {
@@ -229,6 +233,11 @@ const api = {
       setup: (): Promise<Result<{ url: string }>> => ipcRenderer.invoke(IPC.localServerSetup),
       onProgress: (listener: (progress: LocalServerProgress) => void): Unsubscribe =>
         on(IPC.localServerProgress, listener),
+      control: (action: LocalServerAction): Promise<Result> =>
+        ipcRenderer.invoke(IPC.localServerControl, action),
+      auto: (): Promise<ServerAuto> => ipcRenderer.invoke(IPC.localServerAutoGet),
+      setAuto: (next: ServerAuto): Promise<Result<{ auto: ServerAuto; applied: boolean }>> =>
+        ipcRenderer.invoke(IPC.localServerAutoSet, next),
     },
   },
   desktop: {

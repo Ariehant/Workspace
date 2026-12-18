@@ -162,6 +162,8 @@ export function registerSyncIpc(sync: SyncService) {
   ipcMain.handle(IPC.syncDisable, () => sync.disable());
   ipcMain.on(IPC.syncRetry, () => sync.retryNow());
   ipcMain.handle(IPC.syncNow, () => sync.syncNow());
+  ipcMain.handle(IPC.syncPause, () => sync.pause());
+  ipcMain.handle(IPC.syncResume, () => sync.resume());
   // AI apps on this computer: the hub's switch, and how they start the bridge.
   const agents = async (enabled?: boolean | LocalAgentChange) => {
     const found = await (

@@ -1,13 +1,14 @@
 # A Workspace server for this computer only, at http://localhost:3000 (PORT): the server and
 # Postgres, without Caddy or a domain. The desktop's "Set up a server on this computer" and
 # `install.sh --local` use it; they write .env (POSTGRES_PASSWORD, SECRETS_KEY, PORT,
-# SERVER_IMAGE). It starts again with the computer (Docker's restart policy).
+# SERVER_IMAGE, RESTART_POLICY). It starts again with the computer (Docker's restart policy:
+# RESTART_POLICY=no turns that off; the desktop's Settings → Sync → Server does).
 name: workspace-local
 
 services:
   server:
     image: ${SERVER_IMAGE:-ghcr.io/ariehant/workspace-server:latest}
-    restart: unless-stopped
+    restart: ${RESTART_POLICY:-unless-stopped}
     env_file:
       - path: .env
         required: false
@@ -33,7 +34,7 @@ services:
 
   postgres:
     image: postgres:16
-    restart: unless-stopped
+    restart: ${RESTART_POLICY:-unless-stopped}
     environment:
       POSTGRES_USER: workspace
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}

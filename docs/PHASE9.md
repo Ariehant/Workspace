@@ -162,6 +162,27 @@ keep the change small.
 - Not yet: attachments, drafts, labels and folders other than the inbox, and new-mail
   notifications.
 
+## Later: server power and sync pause (S1)
+
+- `LocalServer` (`apps/desktop/src/main/server-setup.ts`): `check()` reads `docker compose ps
+--all --format json` and `/api/ready` into a state (`not-set-up`, `stopped`, `starting`,
+  `running`, `unhealthy` after 3 minutes up without answering, with the last log lines), and
+  `control('start' | 'stop' | 'restart')`. Without Docker access they go through pkexec and
+  `infra/install.sh --local --action`, which also has `status` and `apply`.
+- The compose file's restart policy is `${RESTART_POLICY:-unless-stopped}`; "start with the computer"
+  writes it to `.env` and runs `docker update --restart` on the containers when it can (else it
+  applies at the next start).
+- `ServerAutomation` (`server-auto.ts`), the `server.auto` setting: start when the app opens,
+  stop on quit (before quitting, 20 s at most), and a schedule checked every minute and on
+  resume. It acts only when the schedule's answer changes, so a manual Start or Stop holds.
+- Sync **Pause**: the `sync.paused` setting. The hub's link to the server is removed (`DELETE
+/hub/upstream/<ws>`; its outbox stays), no signal connection, Sync now refuses. The direct
+  mode stops its client and keeps the outbox.
+- Tests: unit tests for the state, `ps` parsing and the schedule; the hub unlink; desktop e2e
+  with a stand-in `docker` (the card, the policy) and two desktops with a real server (paused
+  changes stay put across a restart, then reach the other device after Resume); CI runs
+  `install.sh --action` against the real stack.
+
 ## Later: logos
 
 The directory shows each app's logo where Simple Icons (CC0) has one, as an SVG path in

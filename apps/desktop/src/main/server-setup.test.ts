@@ -3,9 +3,13 @@ import {
   IMAGE_REPO,
   dockerState,
   formatEnv,
+  UNHEALTHY_AFTER_MS,
   imageCandidates,
   parseEnv,
+  parsePs,
+  restartPolicy,
   secret,
+  serverState,
   settingsFor,
   stepOf,
 } from './server-setup';
@@ -81,5 +85,30 @@ describe('the server on this computer', () => {
     expect(stepOf('==> Starting the server')).toBe('start');
     expect(stepOf('==> Waiting for the server')).toBe('ready');
     expect(stepOf('Pulling fs layer')).toBeNull();
+  });
+
+  it('reads `docker compose ps` in both of its JSON shapes', () => {
+    const lines =
+      '{"Service":"postgres","State":"running","Name":"workspace-local-postgres-1"}\n' +
+      '{"Service":"server","State":"exited","Name":"workspace-local-server-1"}\n';
+    expect(Object.fromEntries(parsePs(lines))).toEqual({ postgres: 'running', server: 'exited' });
+    const array = '[{"Service":"server","State":"running"},{"Service":7}]';
+    expect(Object.fromEntries(parsePs(array))).toEqual({ server: 'running' });
+    expect(parsePs('').size).toBe(0);
+    expect(parsePs('no such project').size).toBe(0);
+  });
+
+  it('tells running, starting, unhealthy and stopped apart', () => {
+    const now = 1_000_000_000;
+    expect(serverState(true, undefined, null, now)).toBe('running');
+    expect(serverState(false, 'running', now - 10_000, now)).toBe('starting');
+    expect(serverState(false, 'restarting', now - UNHEALTHY_AFTER_MS, now)).toBe('unhealthy');
+    expect(serverState(false, 'exited', now - UNHEALTHY_AFTER_MS, now)).toBe('stopped');
+    expect(serverState(false, undefined, null, now)).toBe('stopped');
+  });
+
+  it('starts with the computer unless asked not to', () => {
+    expect(restartPolicy(true)).toBe('unless-stopped');
+    expect(restartPolicy(false)).toBe('no');
   });
 });

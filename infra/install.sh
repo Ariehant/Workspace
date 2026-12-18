@@ -23,6 +23,9 @@
 #   --from DIR      take the compose files from DIR instead of downloading them
 #   --ref REF       the git branch or tag to download the compose files from (default main)
 #   --owner USER    give USER the settings folder afterwards (the desktop app uses this)
+#   --action WHAT   only start, stop, restart, apply (start with the current settings) or
+#                   report the status of a server set up before (--local; the desktop app's
+#                   Start / Stop / Restart when its account can't use Docker)
 set -euo pipefail
 
 REPO=Ariehant/Workspace
@@ -36,6 +39,7 @@ image=""
 from=""
 ref=main
 owner=""
+action=""
 
 say() { printf '==> %s\n' "$*"; }
 fail() {
@@ -78,6 +82,10 @@ while [ $# -gt 0 ]; do
       owner="${2:-}"
       shift 2 || fail "--owner needs a user"
       ;;
+    --action)
+      action="${2:-}"
+      shift 2 || fail "--action needs start, stop, restart, apply or status"
+      ;;
     -h | --help)
       echo "Usage: install.sh --domain NAME | --local [--port N] [--dir DIR] [--image IMAGE]"
       echo "See the comments at the top of the script for every option."
@@ -97,6 +105,48 @@ fi
 # --- Docker -------------------------------------------------------------------------------
 
 docker_ok() { docker info > /dev/null 2>&1; }
+
+# --- Start, stop, restart or the status of a server set up before -------------------------
+
+if [ -n "$action" ]; then
+  [ "$mode" = local ] || fail "--action works with --local"
+  case "$action" in
+    start | stop | restart | apply | status) ;;
+    *) fail "unknown action $action (start, stop, restart, apply or status)" ;;
+  esac
+  [ -f "$dir/docker-compose.yml" ] && [ -f "$dir/.env" ] || fail "no server is set up in $dir"
+  if ! docker_ok; then
+    [ "$(id -u)" = 0 ] || fail "Docker isn't usable by $(id -un): run this with sudo"
+    command -v docker > /dev/null 2>&1 || fail "Docker isn't installed"
+    if [ "$action" != status ] && command -v systemctl > /dev/null 2>&1; then
+      say "Starting Docker"
+      systemctl start docker || true
+      for _ in $(seq 1 30); do
+        if docker_ok; then break; fi
+        sleep 1
+      done
+    fi
+    docker_ok || fail "Docker doesn't answer (try: sudo systemctl status docker)"
+  fi
+  compose() { docker compose --project-directory "$dir" -f "$dir/docker-compose.yml" --env-file "$dir/.env" "$@"; }
+  case "$action" in
+    start | apply)
+      say "Starting the server"
+      compose up -d --remove-orphans
+      ;;
+    stop)
+      say "Stopping the server"
+      compose stop
+      ;;
+    restart)
+      say "Restarting the server"
+      compose restart
+      ;;
+    status) compose ps --all --format json ;;
+  esac
+  [ -z "$owner" ] || chown -R "$owner" "$dir"
+  exit 0
+fi
 
 if ! docker_ok; then
   [ "$(id -u)" = 0 ] || fail "Docker isn't usable by $(id -un): run this with sudo"

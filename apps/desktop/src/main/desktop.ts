@@ -6,7 +6,14 @@
 import type { DocManager, SqliteStore } from '@workspace/storage-local';
 import type { BrowserWindow } from 'electron';
 import { Notification, app, globalShortcut, ipcMain } from 'electron';
-import { IPC, type DesktopChange, type DesktopInfo, type ShortcutState } from '../shared/ipc';
+import {
+  IPC,
+  type DesktopChange,
+  type DesktopInfo,
+  type LocalServerAction,
+  type LocalServerInfo,
+  type ShortcutState,
+} from '../shared/ipc';
 import { CAPTURE_ARG, captureCommand, parseDesktopChange } from './desktop-options';
 import { HIDDEN_ARG, autostartSupport, linuxLoginItems, type LoginItems } from './autostart';
 import { dayRange, morningSummary, summaryDue, todayItems, type TodayItem } from './today';
@@ -39,6 +46,11 @@ export interface DesktopDeps {
   openPage(pageId: string): void;
   syncing(): boolean;
   syncNow(): void;
+  syncPaused(): boolean;
+  setSyncPaused(paused: boolean): void;
+  /** The server on this computer at its last check (null: none set up). */
+  server(): LocalServerInfo | null;
+  controlServer(action: LocalServerAction): void;
   lockState(): { on: boolean; locked: boolean };
   lockNow(): void;
 }
@@ -63,6 +75,13 @@ export class DesktopService {
       quickCapture: () => this.openCapture(),
       syncing: () => deps.syncing(),
       syncNow: () => deps.syncNow(),
+      syncPaused: () => deps.syncPaused(),
+      setSyncPaused: (paused) => {
+        deps.setSyncPaused(paused);
+        setTimeout(this.refresh, 300);
+      },
+      server: () => deps.server(),
+      controlServer: (action) => deps.controlServer(action),
       quit: () => app.quit(),
       lockState: () => deps.lockState(),
       lockNow: () => deps.lockNow(),
