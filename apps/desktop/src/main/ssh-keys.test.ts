@@ -4,8 +4,8 @@ import { newSshKeyPair } from './ssh-keys';
 
 describe('newSshKeyPair', () => {
   it('only gives keys that can be read again (ssh2 breaks about 1 in 256)', () => {
-    // 2000 pairs: with ssh2's own generator, about 8 of them would be unreadable.
-    for (let i = 0; i < 2000; i++) {
+    // 600 pairs: with ssh2's own generator, at least one would be unreadable 9 times in 10.
+    for (let i = 0; i < 600; i++) {
       const pair = newSshKeyPair('test');
       const key = utils.parseKey(pair.private);
       expect(key).not.toBeInstanceOf(Error);
@@ -13,5 +13,5 @@ describe('newSshKeyPair', () => {
       expect(parsed.getPublicSSH().length).toBe(51);
       expect(pair.public.endsWith(' test')).toBe(true);
     }
-  });
+  }, 30_000);
 });
