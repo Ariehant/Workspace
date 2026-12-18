@@ -207,6 +207,38 @@ keep the change small.
   one, add the other, switch back without signing in, merge) and the SSH card (Stop, Start,
   forget).
 
+## Later: teammates over SSH (S3)
+
+- **The gateway** (`apps/server/src/ssh/gateway.ts`, `ssh2`): on when `SSH_PORT` is set; the
+  ed25519 host key made once (`SSH_HOST_KEY_FILE`). Publickey auth against `ssh_keys`
+  (migration 27; `SshKeys` in storage-remote, up to 20 a person, a fingerprint belongs to one
+  person), or the user `invite` with a valid invite token as the password. Only `direct-tcpip`
+  to `workspace` is accepted, piped to the server's own address. Removing a member, disabling a
+  user or deleting a key closes connections (`closeUser`, `closeKey`); a recheck every minute
+  catches the rest. 10 failures per address in 10 minutes, a 30 s sign-in limit, 500
+  connections at most.
+- Routes: `GET /api/ssh/info`, `GET`/`POST /api/ssh/keys`, `DELETE /api/ssh/keys/:id`. A new
+  invite carries `code` (`wsinv1:` + base64url JSON: host, port, fingerprint, token, email,
+  workspace, seat; `packages/core/src/invite-code.ts`) when the gateway has an address.
+- The bundle defines `require`, `__filename` and `__dirname` for `ssh2` under ESM.
+- `infra/docker-compose.ssh.yml` turns it on; `install.sh` and the desktop add it with `-f` when
+  it's there.
+- **Joining** (`SyncService.join`): an `SshTunnel` (`sync/ssh-tunnel.ts`) on a fixed local port
+  with the code's fingerprint pinned and the invite as the password; sign up (or sign in and
+  accept); a new ed25519 key registered and sealed (`tunnelKey`); reconnect with it. Saved
+  servers keep the SSH route; `ServerTunnels` brings the tunnel up before syncing or switching.
+- **The host** (`LocalServer.setSsh`, `TeammatesSshControl` in `teammates-ssh.ts`): `.env` keys
+  and the compose file, applied with `compose up -d` (or `install.sh --action apply`);
+  UPnP (`upnp.ts`: SSDP, the device description, SOAP `AddPortMapping`, `GetExternalIPAddress`)
+  with a one-hour lease renewed every 30 minutes, and the outside address classified (public,
+  private, carrier-grade NAT).
+- Tests: the gateway against an `ssh2` client (an invite works once and the tunnel still needs a
+  sign-in; keys; removal and key deletion close connections; only forwards; a wrong host key;
+  the kept host key and the rate limit; invite codes), the tunnel against a fake gateway, UPnP
+  parsing and a fake router, the host settings with a fake router, and desktop e2e: a teammate
+  joins with a code over a real gateway, syncs after a restart and is cut off when removed; the
+  server card turns the gateway on and off with a stand-in `docker`.
+
 ## Later: logos
 
 The directory shows each app's logo where Simple Icons (CC0) has one, as an SVG path in

@@ -18,6 +18,7 @@ import { homedir } from 'node:os';
 import { Client, utils, type ConnectConfig } from 'ssh2';
 import type { LocalServerAction, RemoteLogin, RemoteServerInfo, RemoteSetup } from '../shared/ipc';
 import { parsePs, serverState } from './server-setup';
+import { newSshKeyPair } from './ssh-keys';
 
 type Result<T = true> = { ok: T } | { error: string };
 
@@ -199,7 +200,7 @@ export async function setUpRemote(
   }
   try {
     if (setup.auth.kind === 'password') {
-      const pair = utils.generateKeyPairSync('ed25519', { comment });
+      const pair = newSshKeyPair(comment);
       const line = pair.public.trim();
       const added = await exec(
         client,

@@ -83,9 +83,10 @@ These need a Workspace server: yours, or one someone runs for you
 1. **Connect:** click the sync line in the sidebar (**Sync is off**), or File → Sync…, and
    enter the server's address, or choose **Set up a server on this computer** to run one here.
    Sign up (the first account on a server is its admin) and choose a workspace, or make one
-   from what's on this computer.
+   from what's on this computer. Sent an invite code? Choose **Join with an invite code**.
 2. **Invite:** **Members…** in the workspace menu: people by email, as members or guests, and
-   groups. Teamspaces give each team its own section of the sidebar.
+   groups. Teamspaces give each team its own section of the sidebar. A server on your computer
+   can let teammates in from anywhere over [SSH](self-hosting.md#teammates-over-ssh).
 3. **Share a page:** **Share** at the top of a page, with full access, edit, comment or view;
    or make a **Share link** for someone outside the workspace (they sign in to use it). A
    database can also be shared as **Can create pages**, for request trackers.

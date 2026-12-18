@@ -30,9 +30,23 @@ export interface StoredServer {
   remote: RemoteAccess | null;
   /** The app's own SSH key for that machine (not for a key file). */
   key: StoredSecret | null;
+  /**
+   * Reached over SSH, through its gateway (joined with an invite code): where, and the address
+   * on this computer that stands for it (`url` is `http://127.0.0.1:<localPort>`).
+   */
+  ssh?: SshRoute | null;
+  /** This computer's key for that gateway. */
+  tunnelKey?: StoredSecret | null;
 }
 
-type Secret = 'token' | 'key';
+export interface SshRoute {
+  host: string;
+  port: number;
+  fingerprint: string;
+  localPort: number;
+}
+
+type Secret = 'token' | 'key' | 'tunnelKey';
 
 interface Settings {
   getSetting<T>(key: string): T | undefined;
@@ -94,6 +108,7 @@ export class SavedServers {
   remove(id: string) {
     this.memory.delete(`${id}:token`);
     this.memory.delete(`${id}:key`);
+    this.memory.delete(`${id}:tunnelKey`);
     this.save(this.list().filter((s) => s.id !== id));
   }
 
@@ -104,7 +119,7 @@ export class SavedServers {
     const server = this.find(id);
     if (!server) return null;
     const policy = this.policy();
-    const { secret, action } = readSecret(this.keyring, policy, server[kind]);
+    const { secret, action } = readSecret(this.keyring, policy, server[kind] ?? null);
     if (secret === null) return null;
     if (action === 'reseal') this.update(id, { [kind]: sealSecret(this.keyring, policy, secret) });
     if (action === 'delete') {

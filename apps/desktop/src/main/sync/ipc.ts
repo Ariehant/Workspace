@@ -199,6 +199,12 @@ export function registerSyncIpc(sync: SyncService) {
   ipcMain.handle(IPC.syncServerRemove, (_e, id: unknown) =>
     isString(id, 64) ? sync.removeServer(id, (found) => machines.forget(found)) : invalid,
   );
+  ipcMain.handle(IPC.syncJoin, (_e, request: unknown) => {
+    const r = request as Record<string, unknown> | null;
+    return r && isString(r.code, 4096) && isString(r.name, 200) && isString(r.password, 1000)
+      ? sync.join({ code: r.code, name: r.name, password: r.password })
+      : invalid;
+  });
   ipcMain.handle(IPC.remoteProbe, (_e, host: unknown, port: unknown) =>
     isHost(host) && isPort(port) ? machines.probe(host, port) : invalid,
   );

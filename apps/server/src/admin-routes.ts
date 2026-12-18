@@ -66,6 +66,7 @@ export function adminRoutes(app: FastifyInstance, ctx: ServerContext) {
         return fail(reply, 404, 'not_found', 'No such user.');
       }
       await accounts.setDisabled(request.params.id, request.body.disabled);
+      if (request.body.disabled) ctx.ssh?.closeUser(request.params.id);
       return { ok: true };
     },
   );

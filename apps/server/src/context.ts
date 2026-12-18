@@ -15,6 +15,7 @@ import type { Indexer } from './search/indexer';
 import type { WebhookEvents } from './webhooks/integration-events';
 import type { PluginClients } from './plugins/client';
 import type { MailService } from './mail/service';
+import type { SshGateway } from './ssh/gateway';
 
 /** The live sync connections, as routes need them. */
 export interface Realtime {
@@ -65,4 +66,6 @@ export interface ServerContext {
   members: MembersDoc;
   /** Null when no mail server is configured: invite links are shown to copy instead. */
   mailer: Mailer | null;
+  /** The SSH gateway (null: off). main.ts starts it after listening. */
+  ssh: SshGateway | null;
 }

@@ -787,6 +787,20 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE workspace_invites ADD COLUMN access text NOT NULL DEFAULT 'edit'
     CHECK (access IN ('edit', 'comment', 'view'));
   `,
+  // 27: SSH keys people use with the server's SSH gateway (teammates over SSH): the public
+  // key, its SHA-256 fingerprint (how a connection finds it), and when it was last used.
+  `
+  CREATE TABLE ssh_keys (
+    id uuid PRIMARY KEY,
+    user_id uuid NOT NULL REFERENCES users ON DELETE CASCADE,
+    public_key text NOT NULL,
+    fingerprint text NOT NULL UNIQUE,
+    label text NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL DEFAULT now(),
+    last_used_at timestamptz
+  );
+  CREATE INDEX ssh_keys_user ON ssh_keys (user_id);
+  `,
 ];
 
 /** Bring the schema up to date. Safe with several servers starting at once (a lock). */

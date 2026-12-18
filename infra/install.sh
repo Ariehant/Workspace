@@ -108,6 +108,9 @@ docker_ok() { docker info > /dev/null 2>&1; }
 
 # --- Start, stop, restart or the status of a server set up before -------------------------
 
+# Teammates over SSH: the gateway's compose file, when it's next to the main one.
+ssh_file() { [ -f "$dir/docker-compose.ssh.yml" ] && printf '%s' "-f $dir/docker-compose.ssh.yml"; }
+
 if [ -n "$action" ]; then
   [ "$mode" = local ] || fail "--action works with --local"
   case "$action" in
@@ -128,7 +131,7 @@ if [ -n "$action" ]; then
     fi
     docker_ok || fail "Docker doesn't answer (try: sudo systemctl status docker)"
   fi
-  compose() { docker compose --project-directory "$dir" -f "$dir/docker-compose.yml" --env-file "$dir/.env" "$@"; }
+  compose() { docker compose --project-directory "$dir" -f "$dir/docker-compose.yml" $(ssh_file) --env-file "$dir/.env" "$@"; }
   case "$action" in
     start | apply)
       say "Starting the server"
@@ -237,7 +240,7 @@ set_env SERVER_IMAGE "$pulled"
 # --- Start --------------------------------------------------------------------------------
 
 say "Starting the server"
-compose() { docker compose --project-directory "$dir" -f "$dir/docker-compose.yml" --env-file "$env" "$@"; }
+compose() { docker compose --project-directory "$dir" -f "$dir/docker-compose.yml" $(ssh_file) --env-file "$env" "$@"; }
 compose pull --quiet --ignore-pull-failures || true
 say "Waiting for the server"
 compose up -d --remove-orphans --wait --wait-timeout 300 || fail "the server didn't start (see: docker compose -f $dir/docker-compose.yml logs server)"

@@ -104,6 +104,11 @@ export interface CreatedInvite {
   access: MemberAccess;
   /** The link to send (shown once). */
   link: string;
+  /**
+   * The same invite as a code for the desktop app, over the server's SSH gateway (teammates
+   * over SSH); null when that's off or has no address. Shown once, like the link.
+   */
+  code?: string | null;
   /** The server emailed it. */
   emailed: boolean;
 }

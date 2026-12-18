@@ -102,12 +102,16 @@ export const IPC = {
   /** When it starts and stops by itself (with the computer, the app, a schedule). */
   localServerAutoGet: 'local-server:auto-get',
   localServerAutoSet: 'local-server:auto-set',
+  /** Teammates over SSH: the gateway's settings, the router mapping (UPnP). */
+  localServerSshGet: 'local-server:ssh-get',
+  localServerSshSet: 'local-server:ssh-set',
   /** Pause syncing (signed in, nothing sent or received) and resume. */
   syncPause: 'sync:pause',
   syncResume: 'sync:resume',
   /** Saved servers: switch to one (or to a new one: null), and forget one. */
   syncServerSwitch: 'sync:server-switch',
   syncServerRemove: 'sync:server-remove',
+  syncJoin: 'sync:join',
   /** A saved server's machine, over SSH: its host key, access, status and power. */
   remoteProbe: 'remote:probe',
   remoteSetup: 'remote:setup',
@@ -203,6 +207,20 @@ export interface SavedServerInfo {
   current: boolean;
   /** Its machine is reachable over SSH to start, stop and restart it. */
   remote: { host: string; port: number; username: string; project: string } | null;
+  /** Reached over SSH through its gateway (joined with an invite code), and how that stands. */
+  ssh?: {
+    host: string;
+    port: number;
+    state: 'connecting' | 'connected' | 'offline';
+    error?: string | null;
+  } | null;
+}
+
+/** Join a server over SSH with an invite code: the account's name and password there. */
+export interface SyncJoin {
+  code: string;
+  name: string;
+  password: string;
 }
 
 /** How to reach a server's machine over SSH (a VPS, or another computer). */
@@ -311,6 +329,32 @@ export interface ServerAuto {
   stopOnQuit: boolean;
   /** Run it only in these hours (checked while the app or its tray runs). */
   schedule: ServerSchedule;
+}
+
+/** Teammates over SSH on the server here: its gateway's port, and what teammates connect to. */
+export interface LocalServerSsh {
+  enabled: boolean;
+  /** Where the gateway listens on this computer. */
+  listenPort: number;
+  /** The address (name or IP) and port teammates use, put in invite codes. */
+  publicHost: string;
+  publicPort: number;
+}
+
+/** Teammates over SSH, as Settings shows it. */
+export interface TeammatesSsh extends LocalServerSsh {
+  /** Ask the router to forward the port (UPnP), renewed while the app runs. */
+  upnp: boolean;
+  /** How that went: off, working on it, mapped, or it failed (`error` says why). */
+  router: {
+    state: 'off' | 'mapping' | 'mapped' | 'failed';
+    /** The router's outside address, and whether it's reachable from the internet. */
+    externalAddress: string | null;
+    kind: 'public' | 'private' | 'cgnat' | 'invalid' | null;
+    /** This computer's address on the home network (for a manual port forward). */
+    localAddress: string | null;
+    error: string | null;
+  };
 }
 
 export type LocalServerStep = 'docker' | 'download' | 'start' | 'ready';

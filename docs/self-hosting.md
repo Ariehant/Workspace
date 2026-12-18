@@ -33,7 +33,7 @@ The server is at `http://localhost:3000` (the next free port if that one is take
 computer only: the desktop apps, and the web app in your browser here. It starts again with the
 computer (unless you turn that off, below). Its settings are in the app's data folder, under
 `server/` (`.env`), with `backup.sh` and `restore.sh` beside them. To reach it from your other
-devices, give it a domain (below).
+devices, give it a domain (below), or let teammates in over [SSH](#teammates-over-ssh).
 
 #### Start, stop and restart it
 
@@ -130,24 +130,25 @@ curl https://<DOMAIN>/api/ready      # {"ok":true,"checks":{"database":"ok","fil
 Set these in `infra/.env` ([`.env.example`](../infra/.env.example) has them all, with
 comments):
 
-| Variable                                      | What it does                                                                                       |
-| --------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `DOMAIN`                                      | The address people reach the server at                                                             |
-| `POSTGRES_PASSWORD`                           | The database password (use a long random value)                                                    |
-| `SERVER_IMAGE`                                | The server image (default `ghcr.io/ariehant/workspace-server:latest`; a version such as `:1.0.0`)  |
-| `SIGNUP`                                      | Who can create accounts: `open`, `invite` (default) or `disabled`                                  |
-| `FORMATS_REGION`                              | Dates and numbers on published pages and forms, e.g. `GB` (default `US`)                           |
-| `OIDC_*`                                      | Single sign-on providers (see [below](#single-sign-on))                                            |
-| `SMTP_URL`, `SMTP_FROM`                       | Email for invites and notification digests (see [below](#email))                                   |
-| `S3_*`                                        | Attachments in S3 (see [below](#attachments-in-s3))                                                |
-| `WEBHOOK_ALLOW_PRIVATE`, `WEBHOOK_ALLOW_HTTP` | Let webhooks reach private addresses or plain HTTP (see [below](#webhooks))                        |
-| `PLUGIN_ALLOW_PRIVATE`, `PLUGIN_ALLOW_HTTP`   | Let integrations reach MCP servers on private addresses or plain HTTP (see [below](#integrations)) |
-| `SECRETS_KEY`                                 | Seals integrations' tokens and sign-ins (at least 32 characters; see [below](#integrations))       |
-| `SOURCE_URL`                                  | Where your server's source is, if you changed it (About links there; AGPL)                         |
-| `UNSPLASH_ACCESS_KEY`                         | An Unsplash tab in the cover picker (searches go through the server)                               |
-| `TRUST_PROXY`                                 | The reverse proxies trusted to say the client's address (see [below](#behind-a-reverse-proxy))     |
-| `MAX_FILE_MB`                                 | The largest attachment (default 512)                                                               |
-| `LOG_LEVEL`                                   | `info` (default), or `trace`, `debug`, `warn`, `error`, `fatal`, `silent`                          |
+| Variable                                         | What it does                                                                                       |
+| ------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
+| `DOMAIN`                                         | The address people reach the server at                                                             |
+| `POSTGRES_PASSWORD`                              | The database password (use a long random value)                                                    |
+| `SERVER_IMAGE`                                   | The server image (default `ghcr.io/ariehant/workspace-server:latest`; a version such as `:1.0.0`)  |
+| `SIGNUP`                                         | Who can create accounts: `open`, `invite` (default) or `disabled`                                  |
+| `FORMATS_REGION`                                 | Dates and numbers on published pages and forms, e.g. `GB` (default `US`)                           |
+| `OIDC_*`                                         | Single sign-on providers (see [below](#single-sign-on))                                            |
+| `SMTP_URL`, `SMTP_FROM`                          | Email for invites and notification digests (see [below](#email))                                   |
+| `S3_*`                                           | Attachments in S3 (see [below](#attachments-in-s3))                                                |
+| `WEBHOOK_ALLOW_PRIVATE`, `WEBHOOK_ALLOW_HTTP`    | Let webhooks reach private addresses or plain HTTP (see [below](#webhooks))                        |
+| `PLUGIN_ALLOW_PRIVATE`, `PLUGIN_ALLOW_HTTP`      | Let integrations reach MCP servers on private addresses or plain HTTP (see [below](#integrations)) |
+| `SECRETS_KEY`                                    | Seals integrations' tokens and sign-ins (at least 32 characters; see [below](#integrations))       |
+| `SOURCE_URL`                                     | Where your server's source is, if you changed it (About links there; AGPL)                         |
+| `UNSPLASH_ACCESS_KEY`                            | An Unsplash tab in the cover picker (searches go through the server)                               |
+| `TRUST_PROXY`                                    | The reverse proxies trusted to say the client's address (see [below](#behind-a-reverse-proxy))     |
+| `MAX_FILE_MB`                                    | The largest attachment (default 512)                                                               |
+| `LOG_LEVEL`                                      | `info` (default), or `trace`, `debug`, `warn`, `error`, `fatal`, `silent`                          |
+| `SSH_PORT`, `SSH_PUBLIC_HOST`, `SSH_PUBLIC_PORT` | The SSH gateway for teammates, and the address they use (see [below](#teammates-over-ssh))         |
 
 ## Behind a reverse proxy
 
@@ -176,6 +177,51 @@ After the first account, `SIGNUP` decides who can join. On an invite-only server
 through an invite: a workspace's owners and admins invite people from **Members → Invite**, and
 server admins can make one from the [admin CLI](#the-admin-cli). Roles in a workspace are owner,
 admin, member and guest; pages and teamspaces are shared on top of that.
+
+## Teammates over SSH
+
+Teammates can reach a server that has no domain or HTTPS, such as one on your own computer at
+home, through the SSH gateway built into the server. It's encrypted, works from anywhere, and
+needs no service in between. Teammates use the desktop app (a browser can't do SSH).
+
+**On the server on your computer:** Settings → Sync → the server's card → **Teammates over
+SSH**. Turn it on, and give the address teammates use: your public IP, or a dynamic DNS name if
+it changes. Then either:
+
+- tick **Ask the router to forward the port (UPnP)**: Workspace asks your router to forward the
+  port to this computer, renews that every half hour while the app runs (in the tray too), and
+  fills in the router's public address if you left the address empty; or
+- forward the port on your router by hand: **Forward the port by hand** under the card says
+  which port goes to which address.
+
+![Teammates over SSH on the server's card](images/teammates-ssh.png)
+
+If the router's outside address is shared by your internet provider (carrier-grade NAT,
+`100.64.0.0/10`) or private (another router in front of yours), the internet can't reach it and
+Workspace says so: ask your provider for a public IP, forward the port on the other router too,
+or use a VPS of your own as a relay. A router only keeps a UPnP mapping while the app renews it;
+forward the port by hand if the server should be reachable when the app isn't running.
+
+**On a server set up with `install.sh` or by hand:** copy
+[`docker-compose.ssh.yml`](../infra/docker-compose.ssh.yml) next to `docker-compose.yml`
+(`install.sh` adds it to its compose commands when it's there), set `SSH_PUBLIC_HOST` (and
+`SSH_LISTEN_PORT`, `SSH_PUBLIC_PORT` if not 2222) in `.env`, open the port, and start it again.
+Without Docker, set `SSH_PORT` for the server process.
+
+| Variable            | What it does                                                                                |
+| ------------------- | ------------------------------------------------------------------------------------------- |
+| `SSH_PORT`          | Where the gateway listens (off when empty; the compose file sets 2222 inside the container) |
+| `SSH_LISTEN_PORT`   | The port published on the machine (compose; default 2222)                                   |
+| `SSH_PUBLIC_HOST`   | The address teammates connect to, put in invite codes                                       |
+| `SSH_PUBLIC_PORT`   | The port they connect to, if the router forwards another one (default the published port)   |
+| `SSH_HOST_KEY_FILE` | The gateway's host key (default `.ssh-host-key` in the attachments folder; needed with S3)  |
+
+**Inviting:** with the gateway on and an address set, **Members → Invite** shows an invite code
+under each invite link. Send the code to the teammate (privately: it works once, like the link).
+In the desktop app they choose **Sync → Join with an invite code** ([desktop](desktop.md#teammates-over-ssh)).
+
+What the gateway allows is in [security](security.md#teammates-over-ssh): only forwarding to
+the server itself, for a person's registered key or, once, an unused invite.
 
 ## Single sign-on
 

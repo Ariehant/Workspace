@@ -26,6 +26,10 @@ async function main(): Promise<void> {
   const version = await store.migrate();
   app.log.info({ schema: version }, 'database ready');
   await app.listen({ host: config.host, port: config.port });
+  if (app.ssh) {
+    const port = await app.ssh.start();
+    app.log.info({ port, fingerprint: app.ssh.fingerprint }, 'ssh gateway listening');
+  }
   // Index whatever arrived while the server was down (or before search existed).
   void app.indexer.catchUp().catch((error: unknown) => app.log.error({ err: error }, 'indexing'));
   // Notify about what arrived while it was down, and fire reminders that came due.

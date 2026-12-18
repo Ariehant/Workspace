@@ -15,7 +15,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
-import { parseNotification, type NotificationData } from '@workspace/core';
+import { decodeInviteCode, parseNotification, type NotificationData } from '@workspace/core';
 import {
   LocalSyncStore,
   SYNC_ACCESS,
@@ -44,6 +44,7 @@ import type {
   SyncInfo,
   SyncServerInfo,
   SyncScope,
+  SyncJoin,
   SyncSignIn,
   TeamRequest,
 } from '../../shared/ipc';
@@ -53,7 +54,11 @@ import type { AgentClient } from '@workspace/hub';
 import { connectHub, hubEnabled, syncAuto, type HubLink } from './hub';
 import { signInWithBrowser } from './oidc';
 import { SecretSlot, secretPolicy, type StoredSecret } from '../secrets';
-import { SavedServers } from './servers';
+import ssh2 from 'ssh2';
+import { SERVERS, SavedServers } from './servers';
+import { SshTunnel } from './ssh-tunnel';
+import { ServerTunnels } from './tunnels';
+import { newSshKeyPair } from '../ssh-keys';
 
 const CONFIG = 'sync.config';
 const ACCOUNT = 'sync.account';
@@ -204,9 +209,12 @@ export class SyncService {
   private readonly tokenSlot: SecretSlot;
   /** The servers signed in to before (`servers.ts`). */
   readonly servers: SavedServers;
+  /** SSH tunnels to servers joined with an invite code (`tunnels.ts`). */
+  readonly tunnels: ServerTunnels;
 
   constructor(private readonly deps: SyncDeps) {
     this.servers = new SavedServers(deps.store, safeStorage, () => secretPolicy(safeStorage));
+    this.tunnels = new ServerTunnels(this.servers, () => this.emit());
     this.tokenSlot = new SecretSlot({
       keyring: safeStorage,
       policy: () => secretPolicy(safeStorage),
@@ -382,6 +390,13 @@ export class SyncService {
               project: server.remote.project,
             }
           : null,
+        ssh: server.ssh
+          ? {
+              host: server.ssh.host,
+              port: server.ssh.port,
+              ...(this.tunnels.state(server.id) ?? { state: 'offline' as const, error: null }),
+            }
+          : null,
       }))
       .sort((a, b) => Number(b.current) - Number(a.current));
   }
@@ -412,6 +427,14 @@ export class SyncService {
     const account = this.account;
     if (account && !this.servers.byUrl(account.server))
       this.servers.remember(account.server, account);
+    // A server reached over SSH: its local address is open before anything connects to it.
+    if (account && this.servers.byUrl(account.server)?.ssh) {
+      void this.tunnels.ensure(account.server).finally(() => {
+        if (this.config || hubEnabled()) this.connect();
+        this.emit();
+      });
+      return;
+    }
     if (this.config || hubEnabled()) this.connect();
     this.emit();
   }
@@ -1015,6 +1038,8 @@ export class SyncService {
           [CONFIG]: config,
           [ACCOUNT]: store.getSetting(ACCOUNT),
           [TOKEN]: store.getSetting(TOKEN),
+          // The saved servers (and how to reach this one, over SSH) stay.
+          [SERVERS]: store.getSetting(SERVERS) ?? null,
           'ui.theme': store.getSetting('ui.theme') ?? null,
           'ui.zoom': store.getSetting('ui.zoom') ?? null,
           'window.bounds': store.getSetting('window.bounds') ?? null,
@@ -1050,6 +1075,7 @@ export class SyncService {
       // End the session on the server too (best effort: we may be offline).
       await new ServerApi(account.server, token).logout().catch(() => {});
     }
+    this.tunnels.stopAll();
     this.deps.store.deleteSetting(ACCOUNT);
     this.tokenSlot.set(null);
     // Back on the hub: this database's state goes up again (the cursor was the server's).
@@ -1091,6 +1117,9 @@ export class SyncService {
     store.deleteSetting(ACCOUNT);
     this.tokenSlot.set(null);
     let signedIn = false;
+    // Reached over SSH: its tunnel first (the sign-in is checked through it).
+    if (target) await this.tunnels.ensure(target.url);
+    this.tunnels.stopOthers(target?.url ?? null);
     const token = target ? this.servers.secret(target.id, 'token') : null;
     if (target?.account && token) {
       // A sign-in the server ended since (signed out everywhere, expired): sign in again.
@@ -1127,10 +1156,115 @@ export class SyncService {
     }
     await forgetMachine?.(id);
     const token = this.servers.secret(id, 'token');
-    if (token) await new ServerApi(server.url, token).logout().catch(() => {});
+    if (token) {
+      await this.tunnels.ensure(server.url);
+      const api = new ServerApi(server.url, token);
+      await this.forgetTunnelKey(id, api);
+      await api.logout().catch(() => {});
+    }
+    this.tunnels.stop(id);
     this.servers.remove(id);
     this.emit();
     return { ok: true };
+  }
+
+  /**
+   * Join a server over SSH with an invite code: check the gateway's host key against the
+   * code's, connect with the invite, make the account (or sign in to the one there) and join
+   * the workspace, then give the server this computer's own key and use it from now on. The
+   * person then picks the workspace to sync, as after signing in.
+   */
+  async join(request: SyncJoin): Promise<Result<{ workspace: string }>> {
+    const code = decodeInviteCode(request.code);
+    if (!code) return { error: 'That isn’t an invite code. Copy all of it, starting with wsinv1:' };
+    const target = { host: code.host, port: code.port, fingerprint: code.fingerprint };
+    // The same server joined before keeps its address here.
+    const before = this.servers
+      .list()
+      .find((s) => s.ssh?.host === code.host && s.ssh.port === code.port);
+    if (before) this.tunnels.stop(before.id);
+    const tunnel = new SshTunnel(target, { kind: 'invite', token: code.token }, () => this.emit());
+    let localPort: number;
+    try {
+      localPort = await tunnel.listen(before?.ssh?.localPort ?? 0);
+    } catch {
+      localPort = await tunnel.listen(0);
+    }
+    const state = await tunnel.waitConnected();
+    if (state.state !== 'connected') {
+      tunnel.stop();
+      return {
+        error: state.state === 'offline' ? state.error : `${code.host} doesn’t answer.`,
+      };
+    }
+    const server = `http://127.0.0.1:${localPort}`;
+    const fail = (error: string) => {
+      tunnel.stop();
+      return { error };
+    };
+    const signedUp = await this.signIn({
+      kind: 'signup',
+      server,
+      email: code.email,
+      name: request.name,
+      password: request.password,
+      invite: code.token,
+    });
+    if ('error' in signedUp) {
+      // An account there already: its password signs in, and the invite is accepted.
+      const signedIn = await this.signIn({
+        kind: 'password',
+        server,
+        email: code.email,
+        password: request.password,
+      });
+      if ('error' in signedIn) return fail(signedUp.error);
+      try {
+        await new ServerApi(server, this.token).call(
+          'POST',
+          `/api/invites/${code.token}/accept`,
+          {},
+        );
+      } catch (error) {
+        return fail(message(error));
+      }
+    }
+    const pair = newSshKeyPair('workspace-desktop');
+    try {
+      await new ServerApi(server, this.token).call('POST', '/api/ssh/keys', {
+        publicKey: pair.public,
+        label: deviceName(),
+      });
+    } catch (error) {
+      return fail(`The server didn’t take this computer’s key: ${message(error)}`);
+    }
+    const saved = this.servers.remember(server, this.account);
+    this.servers.update(saved.id, { ssh: { ...target, localPort } });
+    this.servers.setSecret(saved.id, 'tunnelKey', pair.private);
+    this.tunnels.adopt(saved.id, tunnel);
+    this.tunnels.stopOthers(server);
+    tunnel.reconnectWith({ kind: 'key', privateKey: pair.private });
+    this.emit();
+    return { ok: { workspace: code.workspace } };
+  }
+
+  /** Take this computer's key for a saved server's gateway off that server (best effort). */
+  private async forgetTunnelKey(id: string, api: ServerApi) {
+    const key = this.servers.secret(id, 'tunnelKey');
+    if (!key) return;
+    const parsed = ssh2.utils.parseKey(key);
+    if (parsed instanceof Error) return;
+    const blob = (Array.isArray(parsed) ? parsed[0]! : parsed).getPublicSSH().toString('base64');
+    try {
+      const { keys } = await api.call<{ keys: { id: string; publicKey: string }[] }>(
+        'GET',
+        '/api/ssh/keys',
+      );
+      const mine = keys.find((k) => k.publicKey.endsWith(` ${blob}`));
+      if (mine) await api.call('DELETE', `/api/ssh/keys/${mine.id}`);
+    } catch {
+      // Offline: it stays there until removed in Settings on another device.
+    }
   }
 
   /** The hub stops syncing this workspace with its server (the sign-in stays valid). */

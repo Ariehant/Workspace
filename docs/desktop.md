@@ -469,6 +469,30 @@ set up there, and runs only `docker compose` commands for it. A VPS stays on, so
 starting and stopping by itself are only for the server on this computer. **Forget SSH access**
 takes Workspace's key out of `authorized_keys` again.
 
+### Teammates over SSH
+
+A server with no domain, such as one on a teammate's computer, can still be reached over its
+[SSH gateway](self-hosting.md#teammates-over-ssh). The person running it turns on **Teammates
+over SSH** on the server's card, and **Members → Invite** then gives an invite code with each
+link.
+
+**Joining:** **Sync → Join with an invite code**, paste the code, give your name and a password.
+
+![Joining a workspace with an invite code](images/ssh-join.png)
+
+1. Workspace connects to the server over SSH and checks its host key against the one in the code,
+   so nobody in between can stand in for it.
+2. It uses the invite once, as the SSH password, makes your account there (or signs in to the one
+   you have) and accepts the invite.
+3. It makes this computer's own SSH key, registers it with your account, and connects with that
+   from then on. The key is kept encrypted with the keyring.
+4. Then you choose the workspace, as when you first start syncing.
+
+The server is at `http://127.0.0.1:<port>` on this computer, through the tunnel, and stays in
+**Servers** with "Over SSH" and the tunnel's state. The tunnel reconnects by itself after sleep or
+a dropped connection. If you're removed from the workspace, it stops with "didn't let this
+computer in".
+
 ### Sharing and who's online
 
 On a synced workspace, **Share** in a page's header shares it: type emails, people or groups,

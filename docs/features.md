@@ -255,6 +255,12 @@ These need the [self-hosted server](self-hosting.md).
   without typing its address or password (your pages stay on this computer), or add one. A
   server on a VPS gets **Start**, **Stop** and **Restart** from the app over SSH, its host key
   checked, with a key the app installs (the password is used once).
+- **Teammates over SSH:** teammates reach a server with no domain (one at home, say) through the
+  SSH gateway built into it, encrypted and with no service in between. The host turns it on in
+  the server's card, and the router forwards the port by UPnP or by hand; Workspace warns when
+  the connection can't be reached (carrier-grade NAT). Invites come with a code that the
+  teammate's desktop app joins with: the server's host key checked, the invite used once, then
+  the computer's own key.
 
 - **Sync between devices:** sign in with a password or single sign-on, upload this workspace or
   use one from the server, and keep working offline. Changes stay on the computer until you sync

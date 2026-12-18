@@ -359,6 +359,13 @@ export interface SavedServerInfo {
   current: boolean;
   /** Its machine is reachable over SSH (start, stop, restart). */
   remote: { host: string; port: number; username: string; project: string } | null;
+  /** Reached over SSH through its gateway (joined with an invite code), and how that stands. */
+  ssh?: {
+    host: string;
+    port: number;
+    state: 'connecting' | 'connected' | 'offline';
+    error?: string | null;
+  } | null;
 }
 
 /** SSH access to a saved server's machine: the password once, or a key file here. */
@@ -431,6 +438,27 @@ export interface ServerAuto {
   schedule: ServerSchedule;
 }
 
+/** Teammates over SSH on the server here (the desktop): its gateway, and the router. */
+export interface TeammatesSsh {
+  enabled: boolean;
+  /** Where the gateway listens on this computer. */
+  listenPort: number;
+  /** The address and port teammates use (in invite codes). */
+  publicHost: string;
+  publicPort: number;
+  /** Ask the router to forward the port (UPnP), renewed while the app runs. */
+  upnp: boolean;
+  router: {
+    state: 'off' | 'mapping' | 'mapped' | 'failed';
+    externalAddress: string | null;
+    /** Only a public outside address can be reached from the internet. */
+    kind: 'public' | 'private' | 'cgnat' | 'invalid' | null;
+    /** This computer's address at home (for a manual port forward). */
+    localAddress: string | null;
+    error: string | null;
+  };
+}
+
 export interface LocalServerProgress {
   step: 'docker' | 'download' | 'start' | 'ready';
   /** The latest line from Docker or the install script. */
@@ -449,6 +477,12 @@ export interface LocalServerPlatform {
   auto?(): Promise<ServerAuto>;
   /** Change that; `applied` false: Docker's setting changes the next time it starts. */
   setAuto?(next: ServerAuto): Promise<SyncResult<{ auto: ServerAuto; applied: boolean }>>;
+  /** Teammates over SSH. */
+  ssh?(): Promise<TeammatesSsh>;
+  /** Change it; `applied` false: a stopped server takes it when it starts. */
+  setSsh?(
+    next: Omit<TeammatesSsh, 'router'>,
+  ): Promise<SyncResult<{ ssh: TeammatesSsh; applied: boolean }>>;
 }
 
 export interface SyncPlatform {
@@ -497,6 +531,15 @@ export interface SyncPlatform {
   removeServer?(id: string): Promise<SyncResult>;
   /** Saved servers' machines over SSH. */
   remote?: RemotePlatform;
+  /**
+   * Join a server over SSH with an invite code (the desktop): the account's name and password
+   * there. Then pick the workspace to sync, as after signing in.
+   */
+  join?(request: {
+    code: string;
+    name: string;
+    password: string;
+  }): Promise<SyncResult<{ workspace: string }>>;
 }
 
 export interface ImportReport {

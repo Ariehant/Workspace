@@ -14,19 +14,26 @@
  * Once set up, it can be started, stopped and restarted (`control`), and whether it starts with
  * the computer changes Docker's restart policy (`setRestartPolicy`, RESTART_POLICY in .env).
  * Without Docker access these go through install.sh's `--action` as root, like the setup.
+ *
+ * Teammates over SSH (`setSsh`): infra/docker-compose.ssh.yml next to the compose file turns
+ * the server's SSH gateway on and publishes it on SSH_LISTEN_PORT; the address teammates use
+ * goes in .env (SSH_PUBLIC_HOST, SSH_PUBLIC_PORT). Every compose command adds that file when
+ * it's there (install.sh too).
  */
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import backupScript from '../../../../infra/backup.sh?raw';
 import composeFile from '../../../../infra/docker-compose.local.yml?raw';
+import sshComposeFile from '../../../../infra/docker-compose.ssh.yml?raw';
 import installScript from '../../../../infra/install.sh?raw';
 import restoreScript from '../../../../infra/restore.sh?raw';
 import type {
   LocalServerAction,
+  LocalServerSsh,
   LocalServerInfo,
   LocalServerProgress,
   LocalServerState,
@@ -147,6 +154,21 @@ export function serverState(
 }
 
 /** Docker's restart policy for "start with the computer". */
+/** Where the SSH gateway listens on this computer unless chosen otherwise. */
+export const DEFAULT_SSH_PORT = 2222;
+
+/** What's wrong with teammates-over-SSH settings, or null. */
+export function sshProblem(ssh: LocalServerSsh): string | null {
+  const port = (n: number) => Number.isInteger(n) && n >= 1 && n <= 65535;
+  if (!port(ssh.listenPort)) return 'The port on this computer must be a number from 1 to 65535.';
+  if (!port(ssh.publicPort)) return 'The port teammates use must be a number from 1 to 65535.';
+  const host = ssh.publicHost.trim();
+  if (host && (!/^[A-Za-z0-9.:[\]-]{1,253}$/.test(host) || host.startsWith('-'))) {
+    return 'The address teammates use must be a host name or IP address.';
+  }
+  return null;
+}
+
 export const restartPolicy = (withComputer: boolean) => (withComputer ? 'unless-stopped' : 'no');
 
 /** The step an install.sh line starts (its `==> ` lines). */
@@ -342,12 +364,69 @@ export class LocalServer {
         dir,
         '-f',
         join(dir, 'docker-compose.yml'),
+        ...(existsSync(this.sshPath) ? ['-f', this.sshPath] : []),
         '--env-file',
         this.envPath,
         ...args,
       ],
       options,
     );
+  }
+
+  /** Teammates over SSH: the gateway's compose file, there while it's on. */
+  private get sshPath() {
+    return join(this.deps.dir, 'docker-compose.ssh.yml');
+  }
+
+  /** Whether teammates can reach it over SSH, and the ports and address they use. */
+  async ssh(): Promise<LocalServerSsh> {
+    const env = await this.readEnv();
+    const listenPort = Number(env.get('SSH_LISTEN_PORT')) || DEFAULT_SSH_PORT;
+    return {
+      enabled: existsSync(this.sshPath),
+      listenPort,
+      publicHost: env.get('SSH_PUBLIC_HOST') ?? '',
+      publicPort: Number(env.get('SSH_PUBLIC_PORT')) || listenPort,
+    };
+  }
+
+  /**
+   * Turn teammates over SSH on or off, with its ports and address (.env and the gateway's
+   * compose file). A running server takes it at once (`applied`); a stopped one when it starts.
+   */
+  async setSsh(next: LocalServerSsh): Promise<Result<{ applied: boolean }>> {
+    const problem = sshProblem(next);
+    if (problem) return { error: problem };
+    if (this.busy) return { error: 'The server is being set up; try again in a moment.' };
+    if (!(await this.isSetUp())) return { error: 'Set up the server on this computer first.' };
+    const env = await this.readEnv();
+    if (next.enabled && Number(env.get('PORT')) === next.listenPort) {
+      return { error: 'That port is the server’s own; choose another one.' };
+    }
+    env.set('SSH_LISTEN_PORT', String(next.listenPort));
+    if (next.publicHost.trim()) env.set('SSH_PUBLIC_HOST', next.publicHost.trim());
+    else env.delete('SSH_PUBLIC_HOST');
+    env.set('SSH_PUBLIC_PORT', String(next.publicPort));
+    await this.writeEnv(env);
+    if (next.enabled) await writeFile(this.sshPath, sshComposeFile, { mode: 0o644 });
+    else await rm(this.sshPath, { force: true });
+    // Only a server that runs now is recreated with it; a stopped one takes it when it starts.
+    const info = await this.check();
+    if (info.state === 'stopped' || info.state === 'not-set-up') return { ok: { applied: false } };
+    if (info.docker === 'ready') {
+      await this.writeComposeFile();
+      const done = await this.compose(['up', '-d', '--remove-orphans']);
+      if (done.code !== 0) {
+        return { error: `Docker couldn’t apply it:\n${lastLines(done.output)}` };
+      }
+    } else if (this.platform === 'linux' && existsSync(PKEXEC)) {
+      const failed = await this.asRoot(['--action', 'apply']);
+      if (failed) return { error: failed };
+    } else {
+      return { ok: { applied: false } };
+    }
+    this.upSince = Date.now();
+    return { ok: { applied: true } };
   }
 
   /**
@@ -427,6 +506,7 @@ export class LocalServer {
   /** The compose file this version brings, where Docker reads it (kept if it can't be written). */
   private async writeComposeFile() {
     await writeFile(join(this.deps.dir, 'docker-compose.yml'), composeFile).catch(() => {});
+    if (existsSync(this.sshPath)) await writeFile(this.sshPath, sshComposeFile).catch(() => {});
   }
 
   /** Set the server up, or start it again (one at a time). */
@@ -525,23 +605,12 @@ export class LocalServer {
       await readFile(join(dir, 'setup', 'docker-compose.local.yml')),
     );
 
+    if (existsSync(this.sshPath)) await writeFile(this.sshPath, sshComposeFile);
+
     emit({ step: 'start' });
-    const started = await run(
-      this.docker,
-      [
-        'compose',
-        '--project-directory',
-        dir,
-        '-f',
-        join(dir, 'docker-compose.yml'),
-        '--env-file',
-        this.envPath,
-        'up',
-        '-d',
-        '--remove-orphans',
-      ],
-      { onLine: (detail) => emit({ step: 'start', detail }) },
-    );
+    const started = await this.compose(['up', '-d', '--remove-orphans'], {
+      onLine: (detail) => emit({ step: 'start', detail }),
+    });
     if (started.code !== 0) {
       return `The server didn’t start:\n${lastLines(started.output)}`;
     }

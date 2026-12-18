@@ -303,6 +303,12 @@ function InviteForm({ team, onInvited }: { team: TeamApi; onInvited(): void }) {
           {sent.invites.map((invite) => (
             <InviteLink key={invite.id} invite={invite} />
           ))}
+          {sent.invites.some((i) => i.code) && (
+            <p className="text-xs text-faint">
+              Teammates far away can join over SSH instead: in the Workspace desktop app, Settings →
+              Sync → Join with an invite code. Keep the code private, like a password.
+            </p>
+          )}
           {sent.skipped.length > 0 && (
             <p className="text-xs text-faint">Already members: {sent.skipped.join(', ')}</p>
           )}
@@ -313,23 +319,58 @@ function InviteForm({ team, onInvited }: { team: TeamApi; onInvited(): void }) {
 }
 
 function InviteLink({ invite }: { invite: CreatedInvite }) {
+  return (
+    <div className="flex flex-col gap-1" data-testid="invite-link">
+      <CopyRow
+        label={invite.email}
+        aria={`Invite link for ${invite.email}`}
+        value={invite.link}
+        testId="invite-link-url"
+      />
+      {invite.code && (
+        <CopyRow
+          label="Over SSH: invite code"
+          aria={`Invite code for ${invite.email}`}
+          value={invite.code}
+          testId="invite-code"
+          muted
+        />
+      )}
+    </div>
+  );
+}
+
+function CopyRow({
+  label,
+  aria,
+  value,
+  testId,
+  muted = false,
+}: {
+  label: string;
+  aria: string;
+  value: string;
+  testId: string;
+  muted?: boolean;
+}) {
   const [copied, setCopied] = useState(false);
   return (
     <div className="flex items-center gap-2">
-      <span className="w-40 shrink-0 truncate" title={invite.email}>
-        {invite.email}
+      <span className={cn('w-40 shrink-0 truncate', muted && 'text-xs text-muted')} title={label}>
+        {label}
       </span>
       <input
         readOnly
-        aria-label={`Invite link for ${invite.email}`}
-        value={invite.link}
+        aria-label={aria}
+        data-testid={testId}
+        value={value}
         onFocus={(e) => e.currentTarget.select()}
         className={cn(input, 'h-7 min-w-0 flex-1 font-mono text-xs')}
       />
       <Button
         className="h-7"
         onClick={() => {
-          void navigator.clipboard?.writeText(invite.link).then(() => setCopied(true));
+          void navigator.clipboard?.writeText(value).then(() => setCopied(true));
         }}
       >
         {copied ? <Check size={14} /> : <Copy size={14} />}

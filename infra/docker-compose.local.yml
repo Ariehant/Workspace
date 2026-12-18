@@ -24,6 +24,8 @@ services:
       TRUST_PROXY: 'false'
       # The container's own port (PORT in .env is the one on this computer).
       PORT: '3000'
+      # The SSH gateway is off unless docker-compose.ssh.yml is added.
+      SSH_PORT: ''
     ports:
       - '127.0.0.1:${PORT:-3000}:3000'
     volumes:

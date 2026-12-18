@@ -40,6 +40,8 @@ services:
       # Caddy reaches the server over the compose network (private addresses); the server
       # isn't published, so only it can set X-Forwarded-For.
       TRUST_PROXY: ${TRUST_PROXY:-uniquelocal}
+      # The SSH gateway is off unless docker-compose.ssh.yml is added.
+      SSH_PORT: ''
     volumes:
       - server-files:/data/files
     depends_on:

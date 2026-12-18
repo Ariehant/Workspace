@@ -24,6 +24,7 @@ import {
   type LinkPreview,
   type Result,
   type SyncEnable,
+  type SyncJoin,
   type ServerAuto,
   type SyncInfo,
   type SyncServerInfo,
@@ -31,6 +32,7 @@ import {
   type ThemeSource,
   type TeamRequest,
   type UpdateState,
+  type TeammatesSsh,
 } from '../shared/ipc';
 
 type Unsubscribe = () => void;
@@ -233,6 +235,8 @@ const api = {
     ): Promise<Result<{ signedIn: boolean; server: string | null }>> =>
       ipcRenderer.invoke(IPC.syncServerSwitch, id),
     removeServer: (id: string): Promise<Result> => ipcRenderer.invoke(IPC.syncServerRemove, id),
+    join: (request: SyncJoin): Promise<Result<{ workspace: string }>> =>
+      ipcRenderer.invoke(IPC.syncJoin, request),
     remote: {
       probe: (host: string, port: number): Promise<Result<{ fingerprint: string }>> =>
         ipcRenderer.invoke(IPC.remoteProbe, host, port),
@@ -257,6 +261,11 @@ const api = {
       auto: (): Promise<ServerAuto> => ipcRenderer.invoke(IPC.localServerAutoGet),
       setAuto: (next: ServerAuto): Promise<Result<{ auto: ServerAuto; applied: boolean }>> =>
         ipcRenderer.invoke(IPC.localServerAutoSet, next),
+      ssh: (): Promise<TeammatesSsh> => ipcRenderer.invoke(IPC.localServerSshGet),
+      setSsh: (
+        next: Omit<TeammatesSsh, 'router'>,
+      ): Promise<Result<{ ssh: TeammatesSsh; applied: boolean }>> =>
+        ipcRenderer.invoke(IPC.localServerSshSet, next),
     },
   },
   desktop: {

@@ -11,6 +11,7 @@
  * Every change refreshes the members doc, and a changed role or removal closes the
  * person's sockets so their access is checked again.
  */
+import { encodeInviteCode, seatOf, type WorkspaceRole } from '@workspace/core';
 import type { MemberAccess, MemberRole, ScopeRole } from '@workspace/storage-remote';
 import { normalizeEmail } from '@workspace/storage-remote';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -175,6 +176,8 @@ export function memberRoutes(app: FastifyInstance, ctx: ServerContext) {
       await changed(id);
       await ctx.access.changed(id);
       ctx.realtime.disconnect(id, userId, true);
+      // Their SSH connections too (they connect again if they're still in another workspace).
+      ctx.ssh?.closeUser(userId);
       return { ok: true };
     },
   );
@@ -347,6 +350,20 @@ export function memberRoutes(app: FastifyInstance, ctx: ServerContext) {
           expiresAt: invite.expiresAt,
           // Only shown now: the server keeps just a hash of the token.
           link,
+          // Teammates over SSH: the same invite as a code for the desktop app (with the
+          // gateway's address and host key), when the gateway is on and has an address.
+          code:
+            ctx.ssh && ctx.config.ssh?.publicHost
+              ? encodeInviteCode({
+                  host: ctx.config.ssh.publicHost,
+                  port: ctx.config.ssh.publicPort,
+                  fingerprint: ctx.ssh.fingerprint,
+                  token,
+                  email: invite.email,
+                  workspace: workspace.name,
+                  role: seatOf(invite.role as WorkspaceRole, invite.access),
+                })
+              : null,
           emailed,
         });
       }

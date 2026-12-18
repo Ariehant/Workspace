@@ -10,6 +10,7 @@ import { Plugins } from './plugins';
 import { MailAccounts } from './mail';
 import { Integrations } from './integrations';
 import { IntegrationWebhooks } from './webhooks';
+import { SshKeys } from './ssh-keys';
 import { Jobs } from './jobs';
 import { migrate } from './migrations';
 import { SearchIndex } from './search';
@@ -98,6 +99,7 @@ export class PgStore {
   readonly mailAccounts: MailAccounts;
   readonly fileUploads: FileUploads;
   readonly integrationWebhooks: IntegrationWebhooks;
+  readonly sshKeys: SshKeys;
 
   constructor(connectionString: string, options: { max?: number } = {}) {
     this.pool = new pg.Pool({ connectionString, max: options.max ?? 10 });
@@ -120,6 +122,7 @@ export class PgStore {
     this.mailAccounts = new MailAccounts(this.pool);
     this.fileUploads = new FileUploads(this.pool);
     this.integrationWebhooks = new IntegrationWebhooks(this.pool);
+    this.sshKeys = new SshKeys(this.pool);
   }
 
   migrate(): Promise<number> {
