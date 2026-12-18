@@ -359,6 +359,13 @@ export interface SavedServerInfo {
   current: boolean;
   /** Its machine is reachable over SSH (start, stop, restart). */
   remote: { host: string; port: number; username: string; project: string } | null;
+  /** Reached over SSH through its gateway (joined with an invite code), and how that stands. */
+  ssh?: {
+    host: string;
+    port: number;
+    state: 'connecting' | 'connected' | 'offline';
+    error?: string | null;
+  } | null;
 }
 
 /** SSH access to a saved server's machine: the password once, or a key file here. */
@@ -497,6 +504,15 @@ export interface SyncPlatform {
   removeServer?(id: string): Promise<SyncResult>;
   /** Saved servers' machines over SSH. */
   remote?: RemotePlatform;
+  /**
+   * Join a server over SSH with an invite code (the desktop): the account's name and password
+   * there. Then pick the workspace to sync, as after signing in.
+   */
+  join?(request: {
+    code: string;
+    name: string;
+    password: string;
+  }): Promise<SyncResult<{ workspace: string }>>;
 }
 
 export interface ImportReport {

@@ -108,6 +108,7 @@ export const IPC = {
   /** Saved servers: switch to one (or to a new one: null), and forget one. */
   syncServerSwitch: 'sync:server-switch',
   syncServerRemove: 'sync:server-remove',
+  syncJoin: 'sync:join',
   /** A saved server's machine, over SSH: its host key, access, status and power. */
   remoteProbe: 'remote:probe',
   remoteSetup: 'remote:setup',
@@ -203,6 +204,20 @@ export interface SavedServerInfo {
   current: boolean;
   /** Its machine is reachable over SSH to start, stop and restart it. */
   remote: { host: string; port: number; username: string; project: string } | null;
+  /** Reached over SSH through its gateway (joined with an invite code), and how that stands. */
+  ssh?: {
+    host: string;
+    port: number;
+    state: 'connecting' | 'connected' | 'offline';
+    error?: string | null;
+  } | null;
+}
+
+/** Join a server over SSH with an invite code: the account's name and password there. */
+export interface SyncJoin {
+  code: string;
+  name: string;
+  password: string;
 }
 
 /** How to reach a server's machine over SSH (a VPS, or another computer). */

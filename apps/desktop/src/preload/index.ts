@@ -24,6 +24,7 @@ import {
   type LinkPreview,
   type Result,
   type SyncEnable,
+  type SyncJoin,
   type ServerAuto,
   type SyncInfo,
   type SyncServerInfo,
@@ -233,6 +234,8 @@ const api = {
     ): Promise<Result<{ signedIn: boolean; server: string | null }>> =>
       ipcRenderer.invoke(IPC.syncServerSwitch, id),
     removeServer: (id: string): Promise<Result> => ipcRenderer.invoke(IPC.syncServerRemove, id),
+    join: (request: SyncJoin): Promise<Result<{ workspace: string }>> =>
+      ipcRenderer.invoke(IPC.syncJoin, request),
     remote: {
       probe: (host: string, port: number): Promise<Result<{ fingerprint: string }>> =>
         ipcRenderer.invoke(IPC.remoteProbe, host, port),

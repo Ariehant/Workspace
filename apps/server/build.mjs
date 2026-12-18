@@ -33,9 +33,16 @@ await build({
   sourcemap: true,
   // pg's optional native binding isn't used, nor ssh2's optional native helpers.
   external: ['pg-native', 'cpu-features', '*.node'],
-  // Bundled CommonJS dependencies still call require().
+  // Bundled CommonJS dependencies still call require(), and some use __dirname (ssh2).
   banner: {
-    js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);",
+    js: [
+      "import { createRequire as __createRequire } from 'node:module';",
+      "import { fileURLToPath as __fileURLToPath } from 'node:url';",
+      "import { dirname as __pathDirname } from 'node:path';",
+      'const require = __createRequire(import.meta.url);',
+      'const __filename = __fileURLToPath(import.meta.url);',
+      'const __dirname = __pathDirname(__filename);',
+    ].join(' '),
   },
   plugins: [noViteGlob],
   logLevel: 'warning',

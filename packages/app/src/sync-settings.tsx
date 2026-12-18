@@ -1,4 +1,4 @@
-import { formatDateTime } from '@workspace/core';
+import { decodeInviteCode, formatDateTime } from '@workspace/core';
 import { Button, cn } from '@workspace/ui';
 import {
   AlertTriangle,
@@ -198,6 +198,104 @@ function ErrorText({ error }: { error: string | null }) {
   );
 }
 
+/**
+ * Join a server over SSH with the invite code someone sent: what it's for, then a name and
+ * password for the account there. The app checks the server's SSH key against the code's.
+ */
+function JoinWithCode({
+  join,
+  onBack,
+}: {
+  join: NonNullable<SyncPlatform['join']>;
+  onBack(): void;
+}) {
+  const [text, setText] = useState('');
+  const [name, setName] = useState('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const code = text.trim() ? decodeInviteCode(text) : null;
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    const result = await join({ code: text, name, password });
+    setBusy(false);
+    if ('error' in result) setError(result.error);
+  };
+
+  return (
+    <form className="flex flex-col gap-3" onSubmit={submit} data-testid="sync-join-form">
+      <p className="text-muted">
+        Paste the invite code you were sent. Workspace connects to that server over SSH, checks that
+        it’s the right one, and makes your account there. The code works once.
+      </p>
+      <Field label="Invite code">
+        <textarea
+          className={cn(input, 'h-20 resize-none font-mono text-xs')}
+          data-testid="sync-join-code"
+          autoFocus
+          placeholder="wsinv1:…"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+        />
+      </Field>
+      {text.trim() && !code && (
+        <p className="text-sm text-danger">That isn’t an invite code. Copy all of it.</p>
+      )}
+      {code && (
+        <>
+          <div
+            className="flex flex-col gap-0.5 rounded-md bg-hover px-3 py-2 text-sm"
+            data-testid="sync-join-summary"
+          >
+            <span>
+              Join <b>{code.workspace || 'a workspace'}</b>
+              {code.role ? ` as ${code.role}` : ''}, as {code.email}
+            </span>
+            <span className="text-xs text-muted">
+              Over SSH to {code.host}:{code.port} · its key {code.fingerprint}
+            </span>
+          </div>
+          <Field label="Your name">
+            <input
+              className={input}
+              data-testid="sync-join-name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </Field>
+          <Field label="Password (new, or your account’s there)">
+            <input
+              className={input}
+              type="password"
+              data-testid="sync-join-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+          </Field>
+        </>
+      )}
+      <ErrorText error={error} />
+      <div className="flex justify-between gap-2">
+        <Button type="button" onClick={onBack} disabled={busy}>
+          Back
+        </Button>
+        <Button
+          variant="primary"
+          type="submit"
+          data-testid="sync-join"
+          disabled={busy || !code || !name.trim() || !password}
+        >
+          {busy && <Loader2 size={14} className="animate-spin" />}
+          Join
+        </Button>
+      </div>
+    </form>
+  );
+}
+
 /** Settings → Sync: connect to a server, sign in, choose a workspace, then the status. */
 export function SyncDialog({
   sync,
@@ -270,6 +368,7 @@ function SignIn({
   const [invite, setInvite] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [joining, setJoining] = useState(false);
 
   const connect = async (event?: FormEvent, to = address) => {
     event?.preventDefault();
@@ -304,6 +403,10 @@ function SignIn({
     if ('error' in result) setError(result.error);
   };
 
+  if (joining && sync.join) {
+    return <JoinWithCode join={sync.join} onBack={() => setJoining(false)} />;
+  }
+
   if (!server) {
     return (
       <form className="flex flex-col gap-3" onSubmit={connect}>
@@ -322,7 +425,19 @@ function SignIn({
           />
         </Field>
         <ErrorText error={error} />
-        <div className="flex justify-end">
+        <div className="flex items-center justify-between gap-2">
+          {sync.join && !known ? (
+            <button
+              type="button"
+              className="text-sm text-accent hover:underline"
+              data-testid="sync-join-open"
+              onClick={() => setJoining(true)}
+            >
+              Join with an invite code…
+            </button>
+          ) : (
+            <span />
+          )}
           <Button variant="primary" type="submit" disabled={busy || !address.trim()}>
             {busy && <Loader2 size={14} className="animate-spin" />}
             Continue
@@ -541,9 +656,11 @@ function SavedServers({
           <div className="flex items-center gap-2">
             <Cloud size={14} className="shrink-0 text-muted" />
             <div className="flex min-w-0 flex-1 flex-col">
-              <span className="truncate font-medium">{serverName(server.url, localUrl)}</span>
+              <span className="truncate font-medium">
+                {server.ssh ? server.ssh.host : serverName(server.url, localUrl)}
+              </span>
               <span className="truncate text-xs text-muted">
-                {server.url}
+                {server.ssh ? `Over SSH, port ${server.ssh.port}` : server.url}
                 {' · '}
                 {server.account && server.signedIn
                   ? server.account.email
@@ -585,7 +702,25 @@ function SavedServers({
               </>
             )}
           </div>
-          {sync.remote && server.url !== localUrl && (
+          {server.ssh && (
+            <span
+              className={cn(
+                'self-start text-xs',
+                server.ssh.state === 'offline' ? 'text-warning' : 'text-muted',
+              )}
+              data-testid="saved-server-ssh"
+              data-state={server.ssh.state}
+            >
+              {server.ssh.state === 'connected'
+                ? 'Connected over SSH'
+                : server.ssh.state === 'connecting'
+                  ? 'Connecting over SSH…'
+                  : server.current
+                    ? (server.ssh.error ?? 'Not connected')
+                    : 'Not connected (switch to it to connect)'}
+            </span>
+          )}
+          {sync.remote && server.url !== localUrl && !server.ssh && (
             <>
               <button
                 type="button"

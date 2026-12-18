@@ -27,7 +27,7 @@ export interface SyncServer {
  */
 export async function startSyncServer(
   root: string,
-  options: { web?: boolean } = {},
+  options: { web?: boolean; env?: Record<string, string> } = {},
 ): Promise<SyncServer> {
   const build = spawnSync('node', ['build.mjs'], { cwd: serverDir, encoding: 'utf8' });
   if (build.status !== 0) throw new Error(`Server build failed: ${build.stderr}`);
@@ -51,6 +51,7 @@ export async function startSyncServer(
       WEBHOOK_ALLOW_PRIVATE: 'true',
       WEBHOOK_ALLOW_HTTP: 'true',
       ...(options.web ? { WEB_DIR: webDir } : {}),
+      ...options.env,
     },
     stdio: ['ignore', 'inherit', 'inherit'],
   });
