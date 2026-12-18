@@ -1,7 +1,6 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { utils } from 'ssh2';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   checkRemote,
@@ -11,6 +10,7 @@ import {
   shellQuote,
 } from './remote-server';
 import { startSshHost, type SshHost } from './testing/ssh-host';
+import { newSshKeyPair } from './ssh-keys';
 
 let host: SshHost | null = null;
 afterEach(async () => {
@@ -103,7 +103,7 @@ describe('a server’s machine over SSH', () => {
 
   it('signs in with a key file', async () => {
     host = await startSshHost();
-    const pair = utils.generateKeyPairSync('ed25519');
+    const pair = newSshKeyPair();
     mkdirSync(join(host.home, '.ssh'), { recursive: true });
     writeFileSync(join(host.home, '.ssh', 'authorized_keys'), `${pair.public}\n`);
     const dir = mkdtempSync(join(tmpdir(), 'workspace-key-'));

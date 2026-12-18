@@ -20,6 +20,7 @@ import { connect as tcpConnect, type AddressInfo } from 'node:net';
 import { dirname } from 'node:path';
 import type { PgStore } from '@workspace/storage-remote';
 import ssh2, { type Connection, type ParsedKey } from 'ssh2';
+import { newSshKeyPair } from './keys';
 
 const { Server, utils } = ssh2;
 
@@ -91,7 +92,7 @@ export function readPublicKey(text: string): { publicKey: string; fingerprint: s
 function hostKey(file: string): { pem: string; key: ParsedKey } {
   if (!existsSync(file)) {
     mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-    const pair = utils.generateKeyPairSync('ed25519', { comment: 'workspace-gateway' });
+    const pair = newSshKeyPair('workspace-gateway');
     writeFileSync(file, pair.private, { mode: 0o600, flag: 'wx' });
   }
   const pem = readFileSync(file, 'utf8');

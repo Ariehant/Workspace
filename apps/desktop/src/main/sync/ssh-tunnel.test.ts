@@ -3,6 +3,7 @@ import { createServer, type Server } from 'node:http';
 import { connect as tcpConnect, type AddressInfo } from 'node:net';
 import ssh2, { type Connection } from 'ssh2';
 import { afterEach, describe, expect, it } from 'vitest';
+import { newSshKeyPair } from '../ssh-keys';
 import { SshTunnel, type TunnelState } from './ssh-tunnel';
 
 const { Server: SshServer, utils } = ssh2;
@@ -14,7 +15,7 @@ afterEach(async () => {
 
 /** A stand-in gateway: the invite `good-token`, or `key`; forwards to `workspace` only. */
 async function gateway(key: string) {
-  const host = utils.generateKeyPairSync('ed25519');
+  const host = newSshKeyPair();
   const hostKey = utils.parseKey(host.private) as ssh2.ParsedKey;
   const fingerprint = `SHA256:${createHash('sha256').update(hostKey.getPublicSSH()).digest('base64').replace(/=+$/, '')}`;
   const allowed = (utils.parseKey(key) as ssh2.ParsedKey).getPublicSSH();
@@ -62,7 +63,7 @@ const until = async (done: () => boolean, what: string) => {
 
 describe('the SSH tunnel', () => {
   it('joins with the invite, then uses its key; the local address reaches the server', async () => {
-    const pair = utils.generateKeyPairSync('ed25519');
+    const pair = newSshKeyPair();
     const g = await gateway(pair.public);
     const states: TunnelState['state'][] = [];
     const tunnel = new SshTunnel(
@@ -86,7 +87,7 @@ describe('the SSH tunnel', () => {
   });
 
   it('refuses a gateway whose host key isn’t the invite’s, and says why', async () => {
-    const g = await gateway(utils.generateKeyPairSync('ed25519').public);
+    const g = await gateway(newSshKeyPair().public);
     const tunnel = new SshTunnel(
       { host: '127.0.0.1', port: g.port, fingerprint: `SHA256:${'x'.repeat(43)}` },
       { kind: 'invite', token: 'good-token' },
@@ -99,7 +100,7 @@ describe('the SSH tunnel', () => {
   });
 
   it('a used invite: the server didn’t let it in', async () => {
-    const g = await gateway(utils.generateKeyPairSync('ed25519').public);
+    const g = await gateway(newSshKeyPair().public);
     const tunnel = new SshTunnel(
       { host: '127.0.0.1', port: g.port, fingerprint: g.fingerprint },
       { kind: 'invite', token: 'used-token' },
