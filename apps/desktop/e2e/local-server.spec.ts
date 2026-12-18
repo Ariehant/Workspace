@@ -15,6 +15,7 @@ import { keyFromBody } from '@workspace/core';
 import ssh2 from 'ssh2';
 import { SSHD, startSshd } from '../../server/src/ssh/test-sshd';
 import { expect, test } from './helpers';
+import { newSshKeyPair } from '../src/main/ssh-keys';
 
 /** Screenshots for the docs, when WORKSPACE_SHOTS names a folder. */
 async function shot(window: Page, name: string) {
@@ -331,7 +332,7 @@ test('teammates through a VPS relay: set up with the VPS login, checked, and sto
   process.env.WORKSPACE_DOCKER = docker.script;
   // The VPS: a real sshd, and the account's login as a key file.
   const vps = (await startSshd())!;
-  const admin = ssh2.utils.generateKeyPairSync('ed25519');
+  const admin = newSshKeyPair();
   const keyFile = join(dataDir, 'vps-key');
   writeFileSync(keyFile, admin.private, { mode: 0o600 });
   vps.authorizeAdmin(admin.public);

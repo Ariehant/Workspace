@@ -10,6 +10,7 @@ import { createServer, connect } from 'node:net';
 import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import ssh2 from 'ssh2';
+import { newSshKeyPair } from './keys';
 
 const { utils } = ssh2;
 
@@ -47,7 +48,7 @@ const freePort = () =>
 export async function startSshd(): Promise<TestSshd | null> {
   if (!SSHD) return null;
   const dir = mkdtempSync(join(tmpdir(), 'sshd-'));
-  const pair = utils.generateKeyPairSync('ed25519');
+  const pair = newSshKeyPair();
   const hostKey = join(dir, 'host_ed25519');
   writeFileSync(hostKey, pair.private, { mode: 0o600 });
   const parsed = utils.parseKey(pair.public);

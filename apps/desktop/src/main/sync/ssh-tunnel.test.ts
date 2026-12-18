@@ -4,6 +4,7 @@ import { connect as tcpConnect, type AddressInfo } from 'node:net';
 import ssh2, { type Connection } from 'ssh2';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SshTunnel, type TunnelState } from './ssh-tunnel';
+import { newSshKeyPair } from '../ssh-keys';
 
 const { Server: SshServer, utils } = ssh2;
 
@@ -14,7 +15,7 @@ afterEach(async () => {
 
 /** A stand-in gateway: the invite `good-token`, or `key`; forwards to `workspace` only. */
 async function gateway(key: string) {
-  const host = utils.generateKeyPairSync('ed25519');
+  const host = newSshKeyPair();
   const hostKey = utils.parseKey(host.private) as ssh2.ParsedKey;
   const fingerprint = `SHA256:${createHash('sha256').update(hostKey.getPublicSSH()).digest('base64').replace(/=+$/, '')}`;
   const allowed = (utils.parseKey(key) as ssh2.ParsedKey).getPublicSSH();
@@ -57,10 +58,10 @@ async function gateway(key: string) {
  * `remotePort`, which leads to the gateway (as the gateway's reverse forward would).
  */
 async function relayTo(gatewayPort: number) {
-  const host = utils.generateKeyPairSync('ed25519');
+  const host = newSshKeyPair();
   const hostKey = utils.parseKey(host.private) as ssh2.ParsedKey;
   const fingerprint = `SHA256:${createHash('sha256').update(hostKey.getPublicSSH()).digest('base64').replace(/=+$/, '')}`;
-  const join = utils.generateKeyPairSync('ed25519');
+  const join = newSshKeyPair();
   const allowed = (utils.parseKey(join.public) as ssh2.ParsedKey).getPublicSSH();
   const remotePort = 41234;
   const clients = new Set<Connection>();
@@ -108,7 +109,7 @@ const until = async (done: () => boolean, what: string) => {
 
 describe('the SSH tunnel', () => {
   it('joins with the invite, then uses its key; the local address reaches the server', async () => {
-    const pair = utils.generateKeyPairSync('ed25519');
+    const pair = newSshKeyPair();
     const g = await gateway(pair.public);
     const states: TunnelState['state'][] = [];
     const tunnel = new SshTunnel(
@@ -132,7 +133,7 @@ describe('the SSH tunnel', () => {
   });
 
   it('refuses a gateway whose host key isn’t the invite’s, and says why', async () => {
-    const g = await gateway(utils.generateKeyPairSync('ed25519').public);
+    const g = await gateway(newSshKeyPair().public);
     const tunnel = new SshTunnel(
       { host: '127.0.0.1', port: g.port, fingerprint: `SHA256:${'x'.repeat(43)}` },
       { kind: 'invite', token: 'good-token' },
@@ -145,7 +146,7 @@ describe('the SSH tunnel', () => {
   });
 
   it('a used invite: the server didn’t let it in', async () => {
-    const g = await gateway(utils.generateKeyPairSync('ed25519').public);
+    const g = await gateway(newSshKeyPair().public);
     const tunnel = new SshTunnel(
       { host: '127.0.0.1', port: g.port, fingerprint: g.fingerprint },
       { kind: 'invite', token: 'used-token' },
@@ -157,7 +158,7 @@ describe('the SSH tunnel', () => {
   });
 
   it('goes through a relay: the VPS with the join key, then the gateway inside it', async () => {
-    const pair = utils.generateKeyPairSync('ed25519');
+    const pair = newSshKeyPair();
     const g = await gateway(pair.public);
     const r = await relayTo(g.port);
     const tunnel = new SshTunnel(
@@ -178,7 +179,7 @@ describe('the SSH tunnel', () => {
   });
 
   it('through a relay: a wrong relay key, or the server not connected to it, says so', async () => {
-    const g = await gateway(utils.generateKeyPairSync('ed25519').public);
+    const g = await gateway(newSshKeyPair().public);
     const r = await relayTo(g.port);
     const wrongHost = new SshTunnel(
       {

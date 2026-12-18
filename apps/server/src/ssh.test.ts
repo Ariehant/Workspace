@@ -15,8 +15,9 @@ import { buildServer } from './app';
 import { loadConfig } from './config';
 import { FsStorage } from './files';
 import { SshGateway, readPublicKey } from './ssh/gateway';
+import { newSshKeyPair } from './ssh/keys';
 
-const { Client, utils } = ssh2;
+const { Client } = ssh2;
 
 let dir: string;
 const cleanups: (() => Promise<unknown> | void)[] = [];
@@ -187,7 +188,7 @@ describe('the SSH gateway', () => {
   it('a registered key connects; removing it, or the person, closes the connection', async () => {
     const s = await setup();
     const bob = await s.signup('bob@lab.io', await s.invite('bob@lab.io'));
-    const pair = utils.generateKeyPairSync('ed25519');
+    const pair = newSshKeyPair();
     const added = await s.call('POST', '/api/ssh/keys', bob.token, {
       publicKey: pair.public,
       label: 'Laptop',

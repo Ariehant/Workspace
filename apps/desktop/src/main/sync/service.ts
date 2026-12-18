@@ -58,6 +58,7 @@ import ssh2 from 'ssh2';
 import { SERVERS, SavedServers } from './servers';
 import { SshTunnel } from './ssh-tunnel';
 import { ServerTunnels } from './tunnels';
+import { newSshKeyPair } from '../ssh-keys';
 
 const CONFIG = 'sync.config';
 const ACCOUNT = 'sync.account';
@@ -1244,7 +1245,7 @@ export class SyncService {
         return fail(message(error));
       }
     }
-    const pair = ssh2.utils.generateKeyPairSync('ed25519', { comment: 'workspace-desktop' });
+    const pair = newSshKeyPair('workspace-desktop');
     try {
       await new ServerApi(server, this.token).call('POST', '/api/ssh/keys', {
         publicKey: pair.public,

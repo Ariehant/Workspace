@@ -2,7 +2,6 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { keyBody, keyFromBody } from '@workspace/core';
-import { utils } from 'ssh2';
 import { describe, expect, it } from 'vitest';
 import {
   IMAGE_REPO,
@@ -19,6 +18,7 @@ import {
   settingsFor,
   stepOf,
 } from './server-setup';
+import { newSshKeyPair } from './ssh-keys';
 
 describe('the server on this computer', () => {
   it('reads and writes .env, the last value winning', () => {
@@ -143,8 +143,8 @@ describe('teammates over SSH on the server here', () => {
     fingerprint: 'SHA256:abc',
     remotePort: 41000,
     // As the server reads them back (the same keys, wrapped at 70).
-    key: keyFromBody(keyBody(utils.generateKeyPairSync('ed25519').private)),
-    joinKey: keyFromBody(keyBody(utils.generateKeyPairSync('ed25519').private)),
+    key: keyFromBody(keyBody(newSshKeyPair().private)),
+    joinKey: keyFromBody(keyBody(newSshKeyPair().private)),
   };
 
   it('keeps the gateway’s port off the network when teammates come only through the relay', async () => {

@@ -10,12 +10,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { decodeInviteCode, keyBody, relayAuthorizedKeys } from '@workspace/core';
-import ssh2 from 'ssh2';
 import { SSHD, startSshd, type TestSshd } from '../../server/src/ssh/test-sshd';
 import { seedWorkspace, startTestServer, type TestServer } from '../../server/src/testing';
 import { expect, launchApp, sidebarTitles, test, type Launched } from './helpers';
-
-const { utils } = ssh2;
+import { newSshKeyPair } from '../src/main/ssh-keys';
 
 test.describe.configure({ mode: 'serial' });
 test.skip(!SSHD, 'needs OpenSSH’s sshd');
@@ -38,8 +36,8 @@ test.beforeAll(async () => {
   test.setTimeout(180_000);
   root = mkdtempSync(join(tmpdir(), 'workspace-ssh-relay-'));
   sshd = await startSshd();
-  const relayPair = utils.generateKeyPairSync('ed25519');
-  const joinPair = utils.generateKeyPairSync('ed25519');
+  const relayPair = newSshKeyPair();
+  const joinPair = newSshKeyPair();
   const remotePort = await freePort();
   sshd!.authorize(
     relayAuthorizedKeys({

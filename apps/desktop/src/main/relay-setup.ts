@@ -17,9 +17,10 @@
 import { randomBytes } from 'node:crypto';
 import type { Duplex } from 'node:stream';
 import { relayAuthorizedKeys, relayTag } from '@workspace/core';
-import { utils, type Client } from 'ssh2';
+import type { Client } from 'ssh2';
 import type { RemoteSetup } from '../shared/ipc';
 import { exec, open, shellQuote, signIn } from './remote-server';
+import { newSshKeyPair } from './ssh-keys';
 
 type Result<T = true> = { ok: T } | { error: string };
 
@@ -123,8 +124,8 @@ export async function setUpRelay(
     const remotePort =
       (await freeRemotePort(admin)) ?? 20_000 + (randomBytes(2).readUInt16BE() % 40_000);
     const id = randomBytes(6).toString('hex');
-    const relayPair = utils.generateKeyPairSync('ed25519', { comment: relayTag(id) });
-    const joinPair = utils.generateKeyPairSync('ed25519', { comment: `${relayTag(id)}-join` });
+    const relayPair = newSshKeyPair(relayTag(id));
+    const joinPair = newSshKeyPair(`${relayTag(id)}-join`);
     const lines = relayAuthorizedKeys({
       relayKey: relayPair.public,
       joinKey: joinPair.public,

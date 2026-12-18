@@ -18,6 +18,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ssh2, { type ParsedKey } from 'ssh2';
+import { newSshKeyPair } from '../ssh-keys';
 
 // ssh2 is CommonJS: Node's ESM loader (Playwright's tests) sees only its default export.
 const { Server, utils } = ssh2;
@@ -51,7 +52,7 @@ export async function startSshHost(
   const up = join(home, 'docker.up');
   writeFileSync(log, '');
   writeFileSync(up, '');
-  const host = utils.generateKeyPairSync('ed25519');
+  const host = newSshKeyPair();
   const hostKey = utils.parseKey(host.public);
   if (hostKey instanceof Error) throw hostKey;
   writeFileSync(

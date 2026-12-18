@@ -6,10 +6,11 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Client, utils } from 'ssh2';
+import { Client } from 'ssh2';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SSHD, startSshd, type TestSshd } from '../../../server/src/ssh/test-sshd';
 import { checkRelay, openSshRecent, setUpRelay, type RelaySettings } from './relay-setup';
+import { newSshKeyPair } from './ssh-keys';
 
 describe('openSshRecent', () => {
   it('needs OpenSSH 7.8 or later', () => {
@@ -24,7 +25,7 @@ describe.skipIf(!SSHD)('setting up the relay on a VPS', () => {
   let sshd: TestSshd;
   let dir: string;
   let keyPath: string;
-  const admin = utils.generateKeyPairSync('ed25519', { comment: 'admin' });
+  const admin = newSshKeyPair('admin');
   const login = () => ({
     host: sshd.host,
     port: sshd.port,
@@ -125,7 +126,7 @@ describe.skipIf(!SSHD)('setting up the relay on a VPS', () => {
 
   it('refuses a login the VPS doesn’t take', async () => {
     const other = join(dir, 'other');
-    writeFileSync(other, utils.generateKeyPairSync('ed25519').private, { mode: 0o600 });
+    writeFileSync(other, newSshKeyPair().private, { mode: 0o600 });
     const result = await setUpRelay({ ...login(), auth: { kind: 'key', path: other } }, null);
     expect('error' in result && result.error).toMatch(/refused/);
   });

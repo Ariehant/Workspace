@@ -19,15 +19,16 @@ import { FsStorage } from './files';
 import { sshFingerprint } from './ssh/gateway';
 import { SshRelay } from './ssh/relay';
 import { SSHD, startSshd, type TestSshd } from './ssh/test-sshd';
+import { newSshKeyPair } from './ssh/keys';
 
-const { Client, utils } = ssh2;
+const { Client } = ssh2;
 type SshClient = InstanceType<typeof Client>;
 
 let dir: string;
 let sshd: TestSshd | null = null;
 const cleanups: (() => Promise<unknown> | void)[] = [];
-const relayPair = utils.generateKeyPairSync('ed25519');
-const joinPair = utils.generateKeyPairSync('ed25519');
+const relayPair = newSshKeyPair();
+const joinPair = newSshKeyPair();
 let remotePort = 0;
 
 const freePort = () =>
