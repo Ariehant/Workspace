@@ -15,12 +15,17 @@ import {
   RotateCw,
   Server,
   Square,
+  Terminal,
+  Trash2,
 } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import type {
   LocalServerInfo,
   LocalServerPlatform,
   LocalServerProgress,
+  RemotePlatform,
+  RemoteServerInfo,
+  SavedServerInfo,
   ServerAuto,
   SyncInfo,
   SyncPlatform,
@@ -206,6 +211,10 @@ export function SyncDialog({
   onBackup(): void;
 }) {
   const signedOut = info.mode === 'on' && info.state === 'unauthorized';
+  // A saved server chosen whose sign-in isn't kept: sign in to it.
+  const [signInTo, setSignInTo] = useState<string | undefined>(undefined);
+  const pendingSignIn = info.mode === 'off' ? signInTo : undefined;
+  const servers = info.servers ?? [];
   return (
     <SettingsShell
       onClose={onClose}
@@ -215,7 +224,14 @@ export function SyncDialog({
     >
       <div className="flex flex-col gap-4 p-4 pt-2">
         {sync.localServer?.control && <ServerCard local={sync.localServer} />}
-        {info.mode === 'off' && <SignIn sync={sync} secure={info.secureStorage} />}
+        {info.mode === 'off' && (
+          <SignIn
+            key={pendingSignIn ?? ''}
+            sync={sync}
+            server={pendingSignIn}
+            secure={info.secureStorage}
+          />
+        )}
         {info.mode === 'account' && (
           <ChooseWorkspace sync={sync} info={info} onBackup={onBackup} onDone={onClose} />
         )}
@@ -226,6 +242,9 @@ export function SyncDialog({
               <SignIn sync={sync} server={info.server ?? undefined} secure={info.secureStorage} />
             )}
           </>
+        )}
+        {sync.switchServer && servers.length > 0 && (
+          <SavedServers sync={sync} info={info} servers={servers} onSignIn={setSignInTo} />
         )}
       </div>
     </SettingsShell>
@@ -440,14 +459,472 @@ function SignIn({
 }
 
 const SERVER_STATE: Record<
-  Exclude<LocalServerInfo['state'], 'not-set-up'>,
+  Exclude<RemoteServerInfo['state'], 'not-set-up'>,
   { label: string; tone: string }
 > = {
   running: { label: 'Running', tone: 'bg-success/15 text-success' },
   starting: { label: 'Starting…', tone: 'bg-accent/15 text-accent' },
   stopped: { label: 'Stopped', tone: 'bg-hover text-muted' },
   unhealthy: { label: 'Not answering', tone: 'bg-danger/15 text-danger' },
+  unreachable: { label: 'Can’t connect', tone: 'bg-warning/15 text-warning' },
 };
+
+/**
+ * A server's name for people: "This computer" for the one set up here, else its host (and
+ * port). Another address on this computer (a tunnel, say) is named by its address.
+ */
+function serverName(url: string, localUrl: string | null): string {
+  try {
+    const { origin, host } = new URL(url);
+    return localUrl && origin === new URL(localUrl).origin ? 'This computer' : host;
+  } catch {
+    return url;
+  }
+}
+
+/**
+ * The servers this workspace has signed in to: switch between them (the current one stops
+ * syncing, its pages stay here, and its sign-in is kept), add one, forget one, and reach a
+ * server's machine over SSH.
+ */
+function SavedServers({
+  sync,
+  info,
+  servers,
+  onSignIn,
+}: {
+  sync: SyncPlatform;
+  info: SyncInfo;
+  servers: SavedServerInfo[];
+  onSignIn(url: string | undefined): void;
+}) {
+  const [confirm, setConfirm] = useState<string | null | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  // The server set up on this computer has its own card (above), not SSH.
+  const [localUrl, setLocalUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    void sync.localServer?.check().then((local) => alive && setLocalUrl(local.url));
+    return () => {
+      alive = false;
+    };
+  }, [sync]);
+
+  const go = async (id: string | null) => {
+    setBusy(true);
+    setError(null);
+    const result = await sync.switchServer!(id);
+    setBusy(false);
+    setConfirm(undefined);
+    if ('error' in result) return setError(result.error);
+    if (!result.ok.signedIn) onSignIn(result.ok.server ?? undefined);
+  };
+  // Leaving a workspace that syncs: say what happens first.
+  const ask = (id: string | null) => (info.mode === 'on' ? setConfirm(id) : void go(id));
+  const target = confirm === undefined ? null : servers.find((s) => s.id === confirm);
+
+  return (
+    <section
+      className="flex flex-col gap-2 border-t border-line pt-3"
+      data-testid="saved-servers"
+      aria-label="Servers"
+    >
+      <span className="text-xs font-medium text-muted">Servers</span>
+      {servers.map((server) => (
+        <div
+          key={server.id}
+          className="flex flex-col gap-2 rounded-lg border border-line p-2"
+          data-testid="saved-server"
+        >
+          <div className="flex items-center gap-2">
+            <Cloud size={14} className="shrink-0 text-muted" />
+            <div className="flex min-w-0 flex-1 flex-col">
+              <span className="truncate font-medium">{serverName(server.url, localUrl)}</span>
+              <span className="truncate text-xs text-muted">
+                {server.url}
+                {' · '}
+                {server.account && server.signedIn
+                  ? server.account.email
+                  : server.account
+                    ? `${server.account.email} (signed out)`
+                    : 'Not signed in'}
+              </span>
+            </div>
+            {server.current ? (
+              <span
+                className="rounded-full border border-accent/40 px-2 py-0.5 text-xs font-medium text-accent"
+                data-testid="saved-server-current"
+              >
+                In use
+              </span>
+            ) : (
+              <>
+                <Button
+                  data-testid="saved-server-switch"
+                  disabled={busy}
+                  onClick={() => ask(server.id)}
+                >
+                  Switch
+                </Button>
+                <button
+                  type="button"
+                  className="rounded p-1 text-muted hover:bg-hover hover:text-danger"
+                  aria-label={`Forget ${serverName(server.url, localUrl)}`}
+                  data-testid="saved-server-remove"
+                  disabled={busy}
+                  onClick={() =>
+                    void sync.removeServer?.(server.id).then((result) => {
+                      if ('error' in result) setError(result.error);
+                    })
+                  }
+                >
+                  <Trash2 size={14} />
+                </button>
+              </>
+            )}
+          </div>
+          {sync.remote && server.url !== localUrl && (
+            <>
+              <button
+                type="button"
+                className="flex items-center gap-1 self-start text-xs text-accent hover:underline"
+                data-testid="saved-server-machine"
+                aria-expanded={open === server.id}
+                onClick={() => setOpen(open === server.id ? null : server.id)}
+              >
+                <Terminal size={12} />
+                {server.remote ? 'Its machine (over SSH)' : 'Control its machine over SSH…'}
+              </button>
+              {open === server.id && <RemoteMachine remote={sync.remote} server={server} />}
+            </>
+          )}
+        </div>
+      ))}
+      {confirm !== undefined && (
+        <div
+          className="flex flex-col gap-2 rounded-lg bg-hover p-3 text-xs"
+          data-testid="saved-server-confirm"
+        >
+          <span>
+            Stop syncing <b>{info.workspace?.name}</b> with{' '}
+            {serverName(info.server ?? '', localUrl)} and switch to{' '}
+            {target ? serverName(target.url, localUrl) : 'another server'}? Your pages stay on this
+            computer
+            {info.pending > 0 &&
+              `, and the ${plural(info.pending, 'change')} not synced yet stay here only`}
+            . You stay signed in there, to switch back.
+          </span>
+          <div className="flex justify-end gap-2">
+            <Button onClick={() => setConfirm(undefined)}>Cancel</Button>
+            <Button
+              variant="primary"
+              data-testid="saved-server-confirm-switch"
+              disabled={busy}
+              onClick={() => void go(confirm)}
+            >
+              {busy && <Loader2 size={14} className="animate-spin" />}
+              Switch
+            </Button>
+          </div>
+        </div>
+      )}
+      <ErrorText error={error} />
+      {info.mode !== 'off' && confirm === undefined && (
+        <Button className="self-start" data-testid="saved-server-add" onClick={() => ask(null)}>
+          Add another server…
+        </Button>
+      )}
+    </section>
+  );
+}
+
+/**
+ * A saved server's machine over SSH: set up access (check its host key, then the password once
+ * or a key file), then its status and Start / Stop / Restart, like the server on this computer.
+ */
+function RemoteMachine({ remote, server }: { remote: RemotePlatform; server: SavedServerInfo }) {
+  const [host, setHost] = useState(() => {
+    try {
+      return new URL(server.url).hostname;
+    } catch {
+      return '';
+    }
+  });
+  const [port, setPort] = useState('22');
+  const [username, setUsername] = useState('root');
+  const [fingerprint, setFingerprint] = useState<string | null>(null);
+  const [useKey, setUseKey] = useState(false);
+  const [password, setPassword] = useState('');
+  const [keyPath, setKeyPath] = useState('~/.ssh/id_ed25519');
+  const [info, setInfo] = useState<RemoteServerInfo | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const id = server.id;
+  const ready = !!server.remote;
+
+  const refresh = useCallback(async () => {
+    const result = await remote.check(id);
+    if ('error' in result) setError(result.error);
+    else setInfo(result.ok);
+  }, [remote, id]);
+  useEffect(() => {
+    if (!ready) return;
+    let alive = true;
+    const check = () =>
+      void remote.check(id).then((result) => {
+        if (!alive) return;
+        if ('error' in result) setError(result.error);
+        else setInfo(result.ok);
+      });
+    check();
+    // While it's open: every 15 s (each check signs in over SSH).
+    const timer = setInterval(check, 15_000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [ready, remote, id]);
+
+  const run = async (label: string, task: () => Promise<void>) => {
+    setBusy(label);
+    setError(null);
+    setNote(null);
+    await task();
+    setBusy(null);
+  };
+  const spinner = (label: string) =>
+    busy === label ? <Loader2 size={14} className="animate-spin" /> : null;
+
+  if (!ready) {
+    const portNumber = Number(port);
+    const loginOk = host.trim() && username.trim() && portNumber > 0 && portNumber < 65536;
+    return (
+      <div className="flex flex-col gap-2 text-sm" data-testid="remote-setup-form">
+        <p className="text-xs text-muted">
+          Start, stop and restart this server from here: the app signs in to its machine over SSH
+          and runs Docker there. That account must be able to use Docker (the docker group, or sudo
+          without a password).
+        </p>
+        <div className="grid grid-cols-[1fr_5rem] gap-2">
+          <Field label="Host">
+            <input
+              className={input}
+              data-testid="remote-host"
+              value={host}
+              onChange={(e) => {
+                setHost(e.target.value);
+                setFingerprint(null);
+              }}
+            />
+          </Field>
+          <Field label="Port">
+            <input
+              className={input}
+              data-testid="remote-port"
+              inputMode="numeric"
+              value={port}
+              onChange={(e) => {
+                setPort(e.target.value);
+                setFingerprint(null);
+              }}
+            />
+          </Field>
+        </div>
+        <Field label="User">
+          <input
+            className={input}
+            data-testid="remote-user"
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+          />
+        </Field>
+        {!fingerprint ? (
+          <Button
+            className="self-start"
+            data-testid="remote-probe"
+            disabled={!loginOk || busy !== null}
+            onClick={() =>
+              void run('probe', async () => {
+                const result = await remote.probe(host.trim(), portNumber);
+                if ('error' in result) setError(result.error);
+                else setFingerprint(result.ok.fingerprint);
+              })
+            }
+          >
+            {spinner('probe')}
+            Connect
+          </Button>
+        ) : (
+          <>
+            <div className="flex flex-col gap-1 rounded-md bg-hover p-2 text-xs">
+              <span>Its host key:</span>
+              <code className="font-mono break-all" data-testid="remote-fingerprint">
+                SHA256:{fingerprint}
+              </code>
+              <span className="text-muted">
+                Check that it’s the machine’s (on it: ssh-keygen -lf
+                /etc/ssh/ssh_host_ed25519_key.pub). It’s kept, and a different one is refused later.
+              </span>
+            </div>
+            <div className="flex gap-4 text-xs">
+              <label className="flex items-center gap-1">
+                <input type="radio" checked={!useKey} onChange={() => setUseKey(false)} />
+                Password (once)
+              </label>
+              <label className="flex items-center gap-1">
+                <input
+                  type="radio"
+                  data-testid="remote-auth-key"
+                  checked={useKey}
+                  onChange={() => setUseKey(true)}
+                />
+                A key file on this computer
+              </label>
+            </div>
+            {useKey ? (
+              <Field label="Private key file">
+                <input
+                  className={input}
+                  data-testid="remote-key-path"
+                  value={keyPath}
+                  onChange={(e) => setKeyPath(e.target.value)}
+                />
+              </Field>
+            ) : (
+              <Field label="Password">
+                <input
+                  className={input}
+                  type="password"
+                  data-testid="remote-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+              </Field>
+            )}
+            {!useKey && (
+              <p className="text-xs text-muted">
+                Used once to add a key this app makes to that account’s authorized_keys; the
+                password isn’t kept.
+              </p>
+            )}
+            <Button
+              variant="primary"
+              className="self-start"
+              data-testid="remote-setup"
+              disabled={busy !== null || (useKey ? !keyPath.trim() : !password)}
+              onClick={() =>
+                void run('setup', async () => {
+                  const result = await remote.setup(id, {
+                    host: host.trim(),
+                    port: portNumber,
+                    username: username.trim(),
+                    fingerprint,
+                    auth: useKey
+                      ? { kind: 'key', path: keyPath.trim() }
+                      : { kind: 'password', password },
+                  });
+                  setPassword('');
+                  if ('error' in result) setError(result.error);
+                })
+              }
+            >
+              {spinner('setup')}
+              Set up access
+            </Button>
+          </>
+        )}
+        <ErrorText error={error} />
+      </div>
+    );
+  }
+
+  const state = info && info.state !== 'not-set-up' ? SERVER_STATE[info.state] : null;
+  const up = info?.state === 'running' || info?.state === 'starting' || info?.state === 'unhealthy';
+  const control = (action: 'start' | 'stop' | 'restart') =>
+    run(action, async () => {
+      const result = await remote.control(id, action);
+      if ('error' in result) setError(result.error);
+      await refresh();
+    });
+  return (
+    <div className="flex flex-col gap-2 text-sm" data-testid="remote-card">
+      <div className="flex items-center gap-2">
+        <span className="min-w-0 flex-1 truncate text-xs text-muted">
+          {server.remote!.username}@{server.remote!.host}
+          {server.remote!.port !== 22 && `:${server.remote!.port}`}
+        </span>
+        <span
+          className={cn(
+            'rounded-full px-2 py-0.5 text-xs font-medium',
+            state?.tone ?? 'bg-hover text-muted',
+          )}
+          data-testid="remote-state"
+        >
+          {state?.label ?? 'Checking…'}
+        </span>
+      </div>
+      {info?.detail && (
+        <pre
+          className="max-h-24 overflow-auto rounded bg-hover p-2 font-mono text-xs whitespace-pre-wrap text-muted"
+          data-testid="remote-detail"
+        >
+          {info.detail}
+        </pre>
+      )}
+      <div className="flex flex-wrap gap-2">
+        {up ? (
+          <Button
+            data-testid="remote-stop"
+            disabled={busy !== null}
+            onClick={() => void control('stop')}
+          >
+            {spinner('stop') ?? <Square size={14} />}
+            Stop
+          </Button>
+        ) : (
+          <Button
+            variant="primary"
+            data-testid="remote-start"
+            disabled={busy !== null || info?.state === 'unreachable'}
+            onClick={() => void control('start')}
+          >
+            {spinner('start') ?? <Play size={14} />}
+            Start
+          </Button>
+        )}
+        <Button
+          data-testid="remote-restart"
+          disabled={busy !== null || !up}
+          onClick={() => void control('restart')}
+        >
+          {spinner('restart') ?? <RotateCw size={14} />}
+          Restart
+        </Button>
+        <Button
+          className="ml-auto"
+          data-testid="remote-forget"
+          disabled={busy !== null}
+          onClick={() =>
+            void run('forget', async () => {
+              const result = await remote.forget(id);
+              if ('error' in result) setError(result.error);
+              else if (!result.ok.keyRemoved) {
+                setNote('Forgotten here. Its key may still be in that account’s authorized_keys.');
+              }
+            })
+          }
+        >
+          Forget SSH access
+        </Button>
+      </div>
+      {note && <p className="text-xs text-muted">{note}</p>}
+      <ErrorText error={error} />
+    </div>
+  );
+}
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 /** Monday first, as most calendars here show it. */

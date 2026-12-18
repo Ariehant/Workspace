@@ -183,6 +183,30 @@ keep the change small.
   changes stay put across a restart, then reach the other device after Resume); CI runs
   `install.sh --action` against the real stack.
 
+## Later: saved servers and VPS control (S2)
+
+- `SavedServers` (`apps/desktop/src/main/sync/servers.ts`), the `sync.servers` setting: each
+  server's address, account, sign-in token and SSH access, the secrets sealed with the keyring
+  (`secrets.ts`). The current server's token stays in `sync.token`; switching stashes it in its
+  entry and takes the target's.
+- `SyncService.switchServer(id | null)`: unlinks the hub (`DELETE /hub/upstream/<ws>`), forgets
+  the workspace (pages stay) and starts a new hub workspace, then signs in with the saved token
+  if the server still takes it (else signs in again). `removeServer` refuses the one in use and
+  logs out of the others. Start syncing now syncs once even in manual mode when the hub already
+  had the workspace from before.
+- Settings stays open where it was across the window reload that follows a server replacing a
+  doc (the members doc, after switching): the open section is kept in `sessionStorage`.
+- `remote-server.ts` (`ssh2`, pure JS; `cpu-features` and `.node` files are left out of the
+  bundle): read the host key (SHA-256), set up access (password once → the app's ed25519 key in
+  `authorized_keys`, or a key file), find Docker (group or `sudo -n`) and the compose project
+  (`workspace` or `workspace-local`), then `ps`, `start`, `stop`, `restart` and `logs` only.
+  `ServerMachines` (`sync/machines.ts`) keeps the state; the IPC is `remote:*`.
+- Tests: unit tests against a stand-in SSH machine (`testing/ssh-host.ts`, an `ssh2` server with
+  fake `docker` and `sudo`): host key, password and key setup, a changed host key, a wrong
+  password, sudo, no server; saved servers sealing; desktop e2e with two real servers (upload to
+  one, add the other, switch back without signing in, merge) and the SSH card (Stop, Start,
+  forget).
+
 ## Later: logos
 
 The directory shows each app's logo where Simple Icons (CC0) has one, as an SVG path in

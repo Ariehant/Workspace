@@ -39,6 +39,7 @@ import type {
   LocalAgentClient,
   LocalAgentsInfo,
   Result,
+  SavedServerInfo,
   SyncEnable,
   SyncInfo,
   SyncServerInfo,
@@ -52,6 +53,7 @@ import type { AgentClient } from '@workspace/hub';
 import { connectHub, hubEnabled, syncAuto, type HubLink } from './hub';
 import { signInWithBrowser } from './oidc';
 import { SecretSlot, secretPolicy, type StoredSecret } from '../secrets';
+import { SavedServers } from './servers';
 
 const CONFIG = 'sync.config';
 const ACCOUNT = 'sync.account';
@@ -182,6 +184,8 @@ export class SyncService {
   private signal: SyncClient | null = null;
   private signalStatus: SyncStatus = { state: 'stopped' };
   private hubStatus: HubSyncStatus | null = null;
+  /** Start syncing was just asked: sync once the hub has the server, even in manual mode. */
+  private meetOnLink = false;
   private hubStatusTimer: ReturnType<typeof setTimeout> | null = null;
   /** Bumped per status request: an older answer arriving late is dropped. */
   private hubStatusAsked = 0;
@@ -198,8 +202,11 @@ export class SyncService {
   private readonly downloads = new Map<string, Promise<boolean>>();
   /** The session token: with the keyring, or in memory for this run (`secrets.ts`). */
   private readonly tokenSlot: SecretSlot;
+  /** The servers signed in to before (`servers.ts`). */
+  readonly servers: SavedServers;
 
   constructor(private readonly deps: SyncDeps) {
+    this.servers = new SavedServers(deps.store, safeStorage, () => secretPolicy(safeStorage));
     this.tokenSlot = new SecretSlot({
       keyring: safeStorage,
       policy: () => secretPolicy(safeStorage),
@@ -351,7 +358,37 @@ export class SyncService {
         this.syncing !== null ||
         (viaHub && state === 'live' && (!!this.hubStatus?.syncing || this.hubBehind())),
       scopes: config ? (store.getSetting<SyncScope[]>(SYNC_ACCESS) ?? null) : null,
+      servers: this.savedServers(),
     };
+  }
+
+  /** The saved servers, the current one first. */
+  private savedServers(): SavedServerInfo[] {
+    const current = this.account?.server ?? null;
+    return this.servers
+      .list()
+      .map((server) => ({
+        id: server.id,
+        url: server.url,
+        account: server.account ? { email: server.account.email, name: server.account.name } : null,
+        current: server.url === current,
+        signedIn:
+          server.url === current ? !!this.token : this.servers.secret(server.id, 'token') !== null,
+        remote: server.remote
+          ? {
+              host: server.remote.host,
+              port: server.remote.port,
+              username: server.remote.username,
+              project: server.remote.project,
+            }
+          : null,
+      }))
+      .sort((a, b) => Number(b.current) - Number(a.current));
+  }
+
+  /** Tell the windows (a saved server's SSH access changed). */
+  refresh() {
+    this.emit();
   }
 
   private emit() {
@@ -371,6 +408,10 @@ export class SyncService {
   start() {
     // A token saved without a secure keyring moves off disk now (kept for this run).
     void this.token;
+    // Signed in before servers were saved: this one is the first.
+    const account = this.account;
+    if (account && !this.servers.byUrl(account.server))
+      this.servers.remember(account.server, account);
     if (this.config || hubEnabled()) this.connect();
     this.emit();
   }
@@ -426,13 +467,8 @@ export class SyncService {
     const config = this.config;
     if (!config) return { error: 'This workspace isn’t on a server.' };
     this.deps.store.setSetting(PAUSED, true);
-    const link = this.hubLink;
-    if (hubEnabled() && link) {
-      // The hub stops reaching the server too.
-      await hubRequest(link, 'DELETE', `/hub/upstream/${config.workspaceId}`).catch(
-        (error: unknown) => console.warn('hub: unlinking the server failed:', message(error)),
-      );
-    }
+    // The hub stops reaching the server too.
+    await this.unlinkHub();
     this.connect();
     this.emit();
     return { ok: true };
@@ -559,8 +595,12 @@ export class SyncService {
         { server: account.server, token, deviceId: config.deviceId },
       );
       this.emit();
+      const meet = this.meetOnLink;
+      this.meetOnLink = false;
       if (syncAuto()) this.refreshHubStatus(500);
-      else if (this.hubStatus.lastSyncedAt === null) void this.syncNow();
+      // Manual: the first time, or just after Start syncing (the hub may have this workspace
+      // from syncing it before, as when switching back to a saved server).
+      else if (meet || this.hubStatus.lastSyncedAt === null) void this.syncNow();
     } catch (error) {
       console.warn('hub: linking the server failed:', message(error));
     }
@@ -912,10 +952,20 @@ export class SyncService {
       const previous = this.account;
       // Another server (or another account) means another workspace: start over.
       if (this.config && (previous?.server !== server || previous?.id !== user.id)) {
+        await this.unlinkHub();
         this.forgetWorkspace();
+      }
+      // The server used until now keeps its sign-in, to switch back to.
+      const previousToken = this.token;
+      if (previous && previous.server !== server && previousToken) {
+        const saved = this.servers.remember(previous.server, previous);
+        this.servers.setSecret(saved.id, 'token', previousToken);
       }
       this.deps.store.setSetting(ACCOUNT, { ...user, server } satisfies StoredAccount);
       this.tokenSlot.set(token);
+      // The current server's sign-in is `sync.token`, not kept twice.
+      const saved = this.servers.remember(server, user);
+      this.servers.setSecret(saved.id, 'token', null);
       if (this.config) this.connect();
       this.emit();
       return { ok: true };
@@ -981,6 +1031,7 @@ export class SyncService {
       manager.setOutbox(true);
       // Everything this device has goes up (merging with what the server has).
       manager.queueFullState();
+      this.meetOnLink = true;
       this.connect();
       this.emit();
       return { ok: true };
@@ -1007,6 +1058,89 @@ export class SyncService {
     void this.startHub();
     this.emit();
     return { ok: true };
+  }
+
+  /**
+   * Switch to a saved server (null: to one not saved yet, whose address the person types next).
+   * This stops syncing the current one, as Stop syncing does (the pages stay on this computer),
+   * but keeps its sign-in to switch back to. With the chosen one's sign-in kept, the person then
+   * picks a workspace there; else signs in.
+   */
+  async switchServer(
+    id: string | null,
+  ): Promise<Result<{ signedIn: boolean; server: string | null }>> {
+    const target = id === null ? null : this.servers.find(id);
+    if (id !== null && !target) return { error: 'That server isn’t saved here.' };
+    const account = this.account;
+    if (target && account?.server === target.url) {
+      return { ok: { signedIn: !!this.token, server: target.url } };
+    }
+    const { store } = this.deps;
+    if (this.config) {
+      await this.unlinkHub();
+      this.forgetWorkspace();
+      // On the hub on its own, as a new workspace: the hub's copy of the server's (other
+      // people's pages, what it may send) isn't this one's any more.
+      store.deleteSetting(HUB_WORKSPACE);
+    }
+    if (account) {
+      const saved = this.servers.remember(account.server, account);
+      const token = this.token;
+      if (token) this.servers.setSecret(saved.id, 'token', token);
+    }
+    store.deleteSetting(ACCOUNT);
+    this.tokenSlot.set(null);
+    let signedIn = false;
+    const token = target ? this.servers.secret(target.id, 'token') : null;
+    if (target?.account && token) {
+      // A sign-in the server ended since (signed out everywhere, expired): sign in again.
+      const ended = await new ServerApi(target.url, token)
+        .workspaces()
+        .then(() => false)
+        .catch((error: unknown) => error instanceof ApiError && error.status === 401);
+      if (ended) {
+        this.servers.setSecret(target.id, 'token', null);
+      } else {
+        store.setSetting(ACCOUNT, {
+          ...target.account,
+          server: target.url,
+        } satisfies StoredAccount);
+        this.tokenSlot.set(token);
+        this.servers.setSecret(target.id, 'token', null);
+        signedIn = true;
+      }
+    }
+    void this.startHub();
+    this.emit();
+    return { ok: { signedIn, server: target?.url ?? null } };
+  }
+
+  /** Forget a saved server (not the one in use): its sign-in ends, and its SSH access goes. */
+  async removeServer(
+    id: string,
+    forgetMachine?: (id: string) => Promise<unknown>,
+  ): Promise<Result> {
+    const server = this.servers.find(id);
+    if (!server) return { ok: true };
+    if (server.url === this.account?.server) {
+      return { error: 'This is the server in use: switch to another, or stop syncing, first.' };
+    }
+    await forgetMachine?.(id);
+    const token = this.servers.secret(id, 'token');
+    if (token) await new ServerApi(server.url, token).logout().catch(() => {});
+    this.servers.remove(id);
+    this.emit();
+    return { ok: true };
+  }
+
+  /** The hub stops syncing this workspace with its server (the sign-in stays valid). */
+  private async unlinkHub() {
+    const config = this.config;
+    const link = this.hubLink;
+    if (!config || !hubEnabled() || !link) return;
+    await hubRequest(link, 'DELETE', `/hub/upstream/${config.workspaceId}`).catch(
+      (error: unknown) => console.warn('hub: unlinking the server failed:', message(error)),
+    );
   }
 
   private forgetWorkspace() {

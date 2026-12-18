@@ -17,6 +17,8 @@ import {
   type LocalAgentChange,
   type LocalAgentsInfo,
   type LocalServerAction,
+  type RemoteServerInfo,
+  type RemoteSetup,
   type LocalServerInfo,
   type LocalServerProgress,
   type LinkPreview,
@@ -226,6 +228,23 @@ const api = {
     syncNow: (): Promise<Result> => ipcRenderer.invoke(IPC.syncNow),
     pause: (): Promise<Result> => ipcRenderer.invoke(IPC.syncPause),
     resume: (): Promise<Result> => ipcRenderer.invoke(IPC.syncResume),
+    switchServer: (
+      id: string | null,
+    ): Promise<Result<{ signedIn: boolean; server: string | null }>> =>
+      ipcRenderer.invoke(IPC.syncServerSwitch, id),
+    removeServer: (id: string): Promise<Result> => ipcRenderer.invoke(IPC.syncServerRemove, id),
+    remote: {
+      probe: (host: string, port: number): Promise<Result<{ fingerprint: string }>> =>
+        ipcRenderer.invoke(IPC.remoteProbe, host, port),
+      setup: (id: string, setup: RemoteSetup): Promise<Result<{ project: string }>> =>
+        ipcRenderer.invoke(IPC.remoteSetup, id, setup),
+      check: (id: string): Promise<Result<RemoteServerInfo>> =>
+        ipcRenderer.invoke(IPC.remoteCheck, id),
+      control: (id: string, action: LocalServerAction): Promise<Result> =>
+        ipcRenderer.invoke(IPC.remoteControl, id, action),
+      forget: (id: string): Promise<Result<{ keyRemoved: boolean }>> =>
+        ipcRenderer.invoke(IPC.remoteForget, id),
+    },
     team: (request: TeamRequest): Promise<Result<unknown>> =>
       ipcRenderer.invoke(IPC.syncTeam, request),
     localServer: {

@@ -345,6 +345,44 @@ export interface SyncInfo {
   secureStorage: boolean;
   /** The scopes the person can read (`null` until the server has said, or not syncing). */
   scopes: ScopeInfo[] | null;
+  /** The servers this workspace has signed in to, the current one first (the desktop). */
+  servers?: SavedServerInfo[];
+}
+
+/** A server signed in to before: switch to it without its address (or password, if kept). */
+export interface SavedServerInfo {
+  id: string;
+  url: string;
+  account: { email: string; name: string } | null;
+  /** Its sign-in is kept. */
+  signedIn: boolean;
+  current: boolean;
+  /** Its machine is reachable over SSH (start, stop, restart). */
+  remote: { host: string; port: number; username: string; project: string } | null;
+}
+
+/** SSH access to a saved server's machine: the password once, or a key file here. */
+export interface RemoteSetup {
+  host: string;
+  port: number;
+  username: string;
+  /** The host key fingerprint the person checked. */
+  fingerprint: string;
+  auth: { kind: 'password'; password: string } | { kind: 'key'; path: string };
+}
+
+export interface RemoteServerInfo {
+  state: LocalServerInfo['state'] | 'unreachable';
+  detail: string | null;
+}
+
+/** Saved servers' machines over SSH (the desktop). */
+export interface RemotePlatform {
+  probe(host: string, port: number): Promise<SyncResult<{ fingerprint: string }>>;
+  setup(id: string, setup: RemoteSetup): Promise<SyncResult<{ project: string }>>;
+  check(id: string): Promise<SyncResult<RemoteServerInfo>>;
+  control(id: string, action: 'start' | 'stop' | 'restart'): Promise<SyncResult>;
+  forget(id: string): Promise<SyncResult<{ keyRemoved: boolean }>>;
 }
 
 export interface SyncServerInfo {
@@ -448,6 +486,17 @@ export interface SyncPlatform {
   resume?(): Promise<SyncResult>;
   /** A server on this computer (the desktop). */
   localServer?: LocalServerPlatform;
+  /**
+   * Switch to a saved server (null: to a new one). This stops syncing the current one (the
+   * pages stay) and keeps its sign-in; `signedIn` false: sign in to the chosen one next.
+   */
+  switchServer?(
+    id: string | null,
+  ): Promise<SyncResult<{ signedIn: boolean; server: string | null }>>;
+  /** Forget a saved server (not the current one). */
+  removeServer?(id: string): Promise<SyncResult>;
+  /** Saved servers' machines over SSH. */
+  remote?: RemotePlatform;
 }
 
 export interface ImportReport {

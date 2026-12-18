@@ -434,6 +434,41 @@ paused" and counts the changes waiting; it stays paused after a restart. **Resum
 where it left off, and the next sync sends what waited. **Stop syncing** is different: it signs
 out and keeps the pages on this computer only.
 
+### Several servers
+
+Every server you sign in to is kept in **Servers**, at the bottom of Settings → Sync, with its
+sign-in (encrypted with the keyring, like the one in use).
+
+![Two saved servers: the one in use, and one to switch to](images/saved-servers.png)
+
+- **Switch** stops syncing with the server in use and goes to the other, without typing its
+  address or password again. Your pages stay on this computer, as with **Stop syncing**, and
+  Workspace says so before it switches. Then you pick a workspace there, upload this one, or
+  merge or replace as when you first started syncing. Switching back works the same way.
+- **Add another server…** does the same for a server you haven't used yet: type its address
+  and sign in.
+- The trash button forgets a server you aren't using: its sign-in ends there, and its SSH access
+  (below) is removed.
+- If a saved sign-in has ended since (you signed out everywhere, say), you sign in again.
+
+**A server on a VPS, from here.** **Control its machine over SSH…** under a saved server gives
+it the same **Start**, **Stop** and **Restart** as the server on this computer, with its status:
+
+![A VPS server's card: its SSH login, Running, Stop and Restart](images/vps-server-card.png)
+
+1. Type the machine's address, SSH port and user, and choose **Connect**. Workspace shows the
+   machine's host key fingerprint: check it against the one the machine shows (`ssh-keygen -lf
+/etc/ssh/ssh_host_ed25519_key.pub` there) before going on.
+2. Give that user's password once, or a key file. With a password, Workspace makes its own key,
+   adds it to that user's `~/.ssh/authorized_keys`, and doesn't keep the password.
+3. The user must be able to run Docker: in the `docker` group, or allowed `sudo` without a
+   password. If not, Workspace says what's missing.
+
+Workspace finds the server that [`install.sh`](self-hosting.md#on-a-server-with-a-domain-with-one-command)
+set up there, and runs only `docker compose` commands for it. A VPS stays on, so the rules for
+starting and stopping by itself are only for the server on this computer. **Forget SSH access**
+takes Workspace's key out of `authorized_keys` again.
+
 ### Sharing and who's online
 
 On a synced workspace, **Share** in a page's header shares it: type emails, people or groups,

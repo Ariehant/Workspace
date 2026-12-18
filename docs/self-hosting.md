@@ -88,6 +88,20 @@ Let's Encrypt. Then open `https://notes.example.com` and create your account. `-
 of `--domain` sets up the same thing as the desktop app does, at `http://localhost:3000`
 (`--port` to change it); `--help` lists the rest.
 
+#### Start, stop and restart it from the desktop app
+
+In the desktop app, Settings → Sync → **Servers**, **Control its machine over SSH…** under this
+server gives it a status and **Start**, **Stop** and **Restart**, as for a server on the
+desktop's own computer. It needs:
+
+- the machine's SSH address, port and user, and that user's password once (the app installs its
+  own key in `~/.ssh/authorized_keys` and forgets the password) or a key file;
+- that user able to run Docker: `sudo usermod -aG docker <user>`, or passwordless `sudo`.
+
+The app checks the machine's host key against the fingerprint you confirmed and runs only
+`docker compose -p workspace ps | start | stop | restart | logs` there. See
+[the desktop guide](desktop.md#several-servers).
+
 ### By hand
 
 With Docker and the Compose plugin:
