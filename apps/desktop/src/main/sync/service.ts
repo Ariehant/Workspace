@@ -28,6 +28,11 @@ import {
 import {
   CloseCode,
   SyncClient,
+  TransferQueue,
+  TransferRefused,
+  type TransferContext,
+  type TransferRequest,
+  type TransferSnapshot,
   type ClientStore,
   type PingResult,
   type SyncStatus,
@@ -91,6 +96,26 @@ interface HubSyncStatus {
   latest: number;
   lastSyncedAt: number | null;
   error: string | null;
+  /** Attachments between the hub and the server (an older hub doesn't say). */
+  transfers?: TransferSnapshot;
+}
+
+/** Files still moving or waiting in a queue's snapshot. */
+const transfersBusy = (snapshot: TransferSnapshot | undefined) =>
+  !!snapshot && (snapshot.active.length > 0 || snapshot.queued.up + snapshot.queued.down > 0);
+
+/** This app's line and the hub's, shown as one (this app's first: it goes to the hub first). */
+function mergeTransfers(
+  own: TransferSnapshot,
+  hub: TransferSnapshot | undefined,
+): TransferSnapshot {
+  if (!hub) return own;
+  return {
+    active: [...own.active, ...hub.active],
+    next: [...own.next, ...hub.next].slice(0, 5),
+    retrying: [...own.retrying, ...hub.retrying],
+    queued: { up: own.queued.up + hub.queued.up, down: own.queued.down + hub.queued.down },
+  };
 }
 
 /** A signal connection reads and writes no docs. */
@@ -157,7 +182,6 @@ function refuse(handlers: { onClose: (code: number, reason: string) => void }, r
 
 /** No word from the server for this long (it pings every 30 s): the link is dead. */
 const SILENCE_MS = 75_000;
-const FILE_RETRY_MS = 60_000;
 /** Waits between asking for an attachment the server doesn't have yet (~30 s in all). */
 const FILE_WAITS_MS = [500, 1000, 2000, 4000, 8000, 15000];
 /** Try the hub again after this long when it couldn't be started. */
@@ -202,9 +226,20 @@ export class SyncService {
   private status: SyncStatus = { state: 'stopped' };
   private lastSyncedAt: number | null = null;
   private emitTimer: ReturnType<typeof setTimeout> | null = null;
-  private uploading = false;
-  private fileTimer: ReturnType<typeof setTimeout> | null = null;
-  private readonly downloads = new Map<string, Promise<boolean>>();
+  /**
+   * Attachments to send and fetch, in order (`TransferQueue`): this app's changes go first, a
+   * file being opened next, then the rest oldest first, one upload and two downloads at a time.
+   */
+  readonly transfers = new TransferQueue({
+    run: (request, context) => this.transfer(request, context),
+    concurrency: { up: 1, down: 2 },
+    ready: (request) =>
+      request.direction === 'down' ||
+      (this.status.state === 'live' && this.deps.store.outboxCount() === 0),
+    onChange: () => this.emitSoon(),
+  });
+  /** What each queued upload is (its type goes with it). */
+  private readonly uploads = new Map<string, { id: string; name: string; mime: string }>();
   /** The session token: with the keyring, or in memory for this run (`secrets.ts`). */
   private readonly tokenSlot: SecretSlot;
   /** The servers signed in to before (`servers.ts`). */
@@ -356,6 +391,9 @@ export class SyncService {
       retryAt: s.state === 'offline' ? s.retryAt : null,
       pending,
       files: config ? store.unsyncedFileCount() : 0,
+      transfers: config
+        ? mergeTransfers(this.transferSnapshot(), viaHub ? this.hubStatus?.transfers : undefined)
+        : undefined,
       lastSyncedAt: this.lastSyncedAt,
       secureStorage: secretPolicy(safeStorage).persist,
       manual: viaHub && !syncAuto(),
@@ -453,14 +491,17 @@ export class SyncService {
     this.hubTimer = null;
     if (this.watchdog) clearInterval(this.watchdog);
     this.watchdog = null;
-    if (this.fileTimer) clearTimeout(this.fileTimer);
-    this.fileTimer = null;
+    // Another server or workspace may come next: what was queued for this one is dropped
+    // (uploads are queued again from the database once connected).
+    this.transfers.cancel();
+    this.uploads.clear();
     this.status = { state: 'stopped' };
   }
 
   retryNow() {
     this.client?.retryNow();
     this.signal?.retryNow();
+    this.transfers.retryNow();
   }
 
   /**
@@ -646,6 +687,8 @@ export class SyncService {
           this.emit();
           // Auto mode: the hub syncs on its own; follow it until it has.
           if (syncAuto() && (status.pending > 0 || status.syncing)) this.refreshHubStatus(500);
+          // Files moving between the hub and the server (or Sync now running): show how far.
+          else if (this.syncing || transfersBusy(status.transfers)) this.refreshHubStatus(1000);
         })
         .catch(() => {});
     }, delay);
@@ -676,7 +719,9 @@ export class SyncService {
         while (this.deps.store.outboxCount() > 0 && Date.now() - start < 15_000) {
           await new Promise((resolve) => setTimeout(resolve, 50));
         }
-        await this.uploadFiles();
+        await this.uploadsSent();
+        // How the hub's own uploads go, while it syncs.
+        this.refreshHubStatus(1000);
         const response = await fetch(`${link.baseUrl}/hub/sync/${config.workspaceId}`, {
           method: 'POST',
           headers: { authorization: `Bearer ${link.token}` },
@@ -819,6 +864,8 @@ export class SyncService {
           // "Syncing N changes" counts down as the server stores them (or the hub: what it
           // hasn't sent to the server is counted there).
           this.emitSoon();
+          // Files wait for changes: the line may move now.
+          this.transfers.kick();
           if (target.kind === 'hub') this.refreshHubStatus();
         },
         applyRemote: (items, cursor) => {
@@ -896,7 +943,7 @@ export class SyncService {
     client.onStatus((status) => {
       this.status = status;
       if (status.state === 'live') {
-        void this.uploadFiles();
+        this.queueUploads();
         if (target.kind === 'server') void this.sendTimeZone();
         // A new hub (or a restarted one) needs the server and the token again.
         else void this.linkUpstream();
@@ -1309,68 +1356,115 @@ export class SyncService {
 
   // --- Attachments ---------------------------------------------------------------------
 
-  /** A new attachment was stored: upload it when connected. */
+  /** A new attachment was stored: queue its upload. */
   fileAdded() {
-    if (this.status.state === 'live') void this.uploadFiles();
+    if (this.target) this.queueUploads();
     this.emitSoon();
   }
 
-  private async uploadFiles(): Promise<void> {
+  /** Queue every attachment the server doesn't have yet, oldest first. */
+  private queueUploads(): Promise<unknown>[] {
     const target = this.target;
-    const api = this.api;
-    if (this.uploading || !target || !api) return;
-    this.uploading = true;
-    if (this.fileTimer) clearTimeout(this.fileTimer);
-    this.fileTimer = null;
-    try {
-      for (const file of this.deps.store.unsyncedFiles()) {
-        const path = this.deps.files.resolve(file.id);
-        if (!path) continue;
-        try {
-          if (!(await api.hasFile(target.workspaceId, file.id))) {
-            await api.putFile(target.workspaceId, file, path);
-          }
-        } catch (error) {
-          // Too large for this server: it never will be; don't retry forever.
-          if (!(error instanceof ApiError && error.status === 413)) throw error;
-          console.warn(`sync: ${file.name} is too large for the server`);
-        }
-        this.deps.store.markFileSynced(file.id);
-        this.emitSoon();
-      }
-    } catch (error) {
-      console.warn('sync: file upload paused:', message(error));
-      this.fileTimer = setTimeout(() => void this.uploadFiles(), FILE_RETRY_MS);
-    } finally {
-      this.uploading = false;
+    if (!target) return [];
+    const outcomes = this.deps.store.unsyncedFiles().map((file) => {
+      this.uploads.set(file.id, { id: file.id, name: file.name, mime: file.mime });
+      return this.transfers.add({
+        key: file.id,
+        direction: 'up',
+        name: file.name,
+        size: file.size,
+        group: target.workspaceId,
+      });
+    });
+    this.transfers.kick();
+    return outcomes;
+  }
+
+  /**
+   * Sync now: every waiting attachment is tried once more, and this waits until each has gone
+   * or failed (a failed one keeps its place and tries again later).
+   */
+  private async uploadsSent(): Promise<void> {
+    const target = this.target;
+    if (!target) return;
+    this.queueUploads();
+    this.transfers.retryNow();
+    const start = Date.now();
+    while (Date.now() - start < 30 * 60_000) {
+      const now = this.transfers.snapshot(target.workspaceId);
+      const up = (view: { direction: string }) => view.direction === 'up';
+      const retrying = now.retrying.filter(up).length;
+      if (!now.active.some(up) && now.queued.up <= retrying) return;
+      // Changes still going: the files wait for them (and Sync now doesn't wait forever).
+      if (!now.active.some(up) && this.deps.store.outboxCount() > 0) return;
+      await new Promise((resolve) => setTimeout(resolve, 100));
     }
   }
 
-  /** Fetch an attachment this device doesn't have (made on another device). */
-  fetchFile(id: string): Promise<boolean> {
+  /** Send or fetch one attachment (the queue decides when). */
+  private async transfer(request: TransferRequest, context: TransferContext): Promise<void> {
     const target = this.target;
     const api = this.api;
-    if (!target || !api) return Promise.resolve(false);
-    let pending = this.downloads.get(id);
-    if (!pending) {
-      pending = (async () => {
-        // A page can arrive before its attachment does (the other device uploads it
-        // right after the edit): give the upload a little while.
-        for (const wait of FILE_WAITS_MS) {
-          const file = await api.getFile(target.workspaceId, id);
-          if (file) {
-            const ok = this.deps.files.importAs(id, file.bytes, file.name, file.mime);
-            if (ok) this.deps.store.markFileSynced(id);
-            return ok;
-          }
-          await new Promise((resolve) => setTimeout(resolve, wait));
-        }
-        return false;
-      })()
-        .catch(() => false)
-        .finally(() => this.downloads.delete(id));
-      this.downloads.set(id, pending);
+    if (!target || !api || target.workspaceId !== request.group) {
+      throw new Error('Not connected to this workspace’s server.');
     }
-    return pending;
+    const id = request.key;
+    if (request.direction === 'down') {
+      const file = await api.getFile(target.workspaceId, id, {
+        signal: context.signal,
+        onProgress: (done, size) => context.progress(done, size),
+        onName: (name) => context.describe(name),
+      });
+      // A page can arrive before its attachment does (the other device uploads it right
+      // after the edit): the queue asks again after a little while.
+      if (!file) throw new Error('Not on the server yet.');
+      if (!this.deps.files.importAs(id, file.bytes, file.name, file.mime)) {
+        throw new TransferRefused('The file couldn’t be stored on this computer.');
+      }
+      this.deps.store.markFileSynced(id);
+      return;
+    }
+    const file = this.uploads.get(id);
+    const path = this.deps.files.resolve(id);
+    if (!file || !path) throw new TransferRefused('The file isn’t on this computer any more.');
+    try {
+      if (!(await api.hasFile(target.workspaceId, id))) {
+        await api.putFile(target.workspaceId, file, path, {
+          signal: context.signal,
+          onProgress: (done) => context.progress(done),
+        });
+      }
+    } catch (error) {
+      // Too large for this server: it never will be; don't retry forever.
+      if (!(error instanceof ApiError && error.status === 413)) throw error;
+      console.warn(`sync: ${file.name} is too large for the server`);
+      this.deps.store.markFileSynced(id);
+      this.uploads.delete(id);
+      throw new TransferRefused(`${file.name} is too large for the server.`);
+    }
+    this.deps.store.markFileSynced(id);
+    this.uploads.delete(id);
+  }
+
+  /** Fetch an attachment this device doesn't have (made on another device): first in line. */
+  async fetchFile(id: string): Promise<boolean> {
+    const target = this.target;
+    if (!target || !this.api) return false;
+    const outcome = await this.transfers.add({
+      key: id,
+      direction: 'down',
+      name: 'Attachment',
+      size: null,
+      priority: 0,
+      maxAttempts: FILE_WAITS_MS.length,
+      waits: FILE_WAITS_MS,
+      group: target.workspaceId,
+    });
+    return outcome.ok;
+  }
+
+  /** What's moving and what's waiting, for Settings. */
+  transferSnapshot(): TransferSnapshot {
+    return this.transfers.snapshot(this.target?.workspaceId);
   }
 }

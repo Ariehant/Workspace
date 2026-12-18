@@ -138,6 +138,12 @@ describe('Sync now', () => {
     expect(put.status).toBe(201);
     const withFile = await a.syncNow();
     expect(withFile.body).toMatchObject({ files: 1 });
+    // Nothing left in the line once it went.
+    expect((await a.status()).transfers).toMatchObject({
+      active: [],
+      retrying: [],
+      queued: { up: 0, down: 0 },
+    });
     const fetched = await fetch(file(b.link), {
       headers: { authorization: `Bearer ${b.link.token}` },
     });

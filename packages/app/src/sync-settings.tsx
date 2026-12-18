@@ -7,6 +7,8 @@ import {
   Cloud,
   CloudOff,
   CloudUpload,
+  ArrowDown,
+  ArrowUp,
   KeyRound,
   Loader2,
   Pause,
@@ -31,6 +33,8 @@ import type {
   SyncPlatform,
   SyncServerInfo,
   TeammatesSsh,
+  TransferItem,
+  TransfersInfo,
   TeammatesSshDraft,
 } from './platform';
 import { SettingsShell } from './settings/shell';
@@ -54,6 +58,18 @@ export function useSyncInfo(sync: SyncPlatform | undefined): SyncInfo | null {
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
+/** 1.2 MB, 340 KB. */
+function bytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  return `${(n / 1024 / 1024 / 1024).toFixed(1)} GB`;
+}
+
+/** How far a file got, when its size is known. */
+const percent = (item: TransferItem) =>
+  item.size ? Math.min(100, Math.floor((item.done / item.size) * 100)) : null;
+
 /** One line for the sidebar: what sync is doing now. */
 export function syncLabel(info: SyncInfo): string {
   if (info.syncing) return 'Syncing…';
@@ -68,6 +84,13 @@ export function syncLabel(info: SyncInfo): string {
       // By hand: what waits for Sync now.
       if (info.manual && info.pending > 0) return `${plural(info.pending, 'change')} to sync`;
       if (info.pending > 0) return `Syncing ${plural(info.pending, 'change')}`;
+      {
+        const moving = info.transfers?.active[0];
+        if (moving) {
+          const done = percent(moving);
+          return `${moving.direction === 'up' ? 'Sending' : 'Receiving'} ${moving.name}${done === null ? '' : ` (${done}%)`}`;
+        }
+      }
       if (info.files > 0) return `Uploading ${plural(info.files, 'file')}`;
       return 'Synced';
     case 'offline':
@@ -2170,6 +2193,124 @@ function ChooseWorkspace({
   );
 }
 
+function TransferRow({ item, now }: { item: TransferItem; now: number }) {
+  const done = percent(item);
+  const Arrow = item.direction === 'up' ? ArrowUp : ArrowDown;
+  return (
+    <li
+      className="flex flex-col gap-1"
+      data-testid="sync-transfer"
+      data-state={item.state}
+      data-direction={item.direction}
+    >
+      <div className="flex items-center gap-2 text-sm">
+        <Arrow size={14} className="shrink-0 text-muted" aria-hidden />
+        <span className="sr-only">{item.direction === 'up' ? 'Sending' : 'Receiving'}</span>
+        <span className="min-w-0 flex-1 truncate">{item.name}</span>
+        <span className="shrink-0 text-xs text-muted">
+          {item.state === 'active'
+            ? item.size
+              ? `${bytes(item.done)} of ${bytes(item.size)}`
+              : bytes(item.done)
+            : item.size
+              ? bytes(item.size)
+              : ''}
+        </span>
+      </div>
+      {item.state === 'active' && (
+        <div
+          className="h-1 overflow-hidden rounded bg-hover"
+          role="progressbar"
+          aria-label={item.name}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={done ?? undefined}
+        >
+          <div
+            className={cn('h-full bg-accent', done === null && 'w-1/3 animate-pulse')}
+            style={done === null ? undefined : { width: `${done}%` }}
+          />
+        </div>
+      )}
+      {item.state === 'retrying' && (
+        <span className="text-xs text-muted">
+          {item.error ?? 'Failed'}
+          {item.retryAt && item.retryAt > now
+            ? ` · tries again in ${Math.ceil((item.retryAt - now) / 1000)} s`
+            : ''}
+        </span>
+      )}
+    </li>
+  );
+}
+
+/**
+ * The file queue: what's moving now, what's next, and what failed and waits to try again.
+ * Changes go before any file; a file being opened goes before the rest.
+ */
+function Transfers({
+  sync,
+  transfers,
+  now,
+}: {
+  sync: SyncPlatform;
+  transfers: TransfersInfo;
+  now: number;
+}) {
+  const { active, next, retrying, queued } = transfers;
+  if (active.length === 0 && queued.up + queued.down === 0) return null;
+  return (
+    <section
+      className="flex flex-col gap-2 rounded-lg border border-line p-3"
+      data-testid="sync-transfers"
+      aria-label="File queue"
+    >
+      <div className="flex items-center gap-2">
+        <span className="flex-1 text-sm font-medium">File queue</span>
+        <span className="text-xs text-muted" data-testid="sync-transfers-counts">
+          {queued.up} to send · {queued.down} to receive
+        </span>
+      </div>
+      <p className="text-xs text-muted">
+        Changes go first, then files in the order they were added. A file you open goes ahead of the
+        rest.
+      </p>
+      {active.length > 0 && (
+        <ul className="flex flex-col gap-2" aria-label="Moving now">
+          {active.map((item) => (
+            <TransferRow key={`${item.direction}:${item.key}`} item={item} now={now} />
+          ))}
+        </ul>
+      )}
+      {next.length > 0 && (
+        <>
+          <span className="text-xs font-medium text-muted">Next</span>
+          <ol className="flex flex-col gap-1" aria-label="Next in line">
+            {next.map((item) => (
+              <TransferRow key={`${item.direction}:${item.key}`} item={item} now={now} />
+            ))}
+          </ol>
+        </>
+      )}
+      {retrying.length > 0 && (
+        <>
+          <div className="flex items-center gap-2">
+            <span className="flex-1 text-xs font-medium text-muted">Waiting to try again</span>
+            <Button data-testid="sync-transfers-retry" onClick={() => sync.retry()}>
+              <RotateCw size={14} /> Try again now
+            </Button>
+          </div>
+          <ul className="flex flex-col gap-1" aria-label="Waiting to try again">
+            {retrying.map((item) => (
+              <TransferRow key={`${item.direction}:${item.key}`} item={item} now={now} />
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
+  );
+}
+
 function Status({ sync, info }: { sync: SyncPlatform; info: SyncInfo }) {
   const [confirm, setConfirm] = useState(false);
   const [now, setNow] = useState(() => Date.now());
@@ -2253,6 +2394,7 @@ function Status({ sync, info }: { sync: SyncPlatform; info: SyncInfo }) {
           </div>
         ))}
       </dl>
+      {info.transfers && <Transfers sync={sync} transfers={info.transfers} now={now} />}
       {!info.secureStorage && info.state !== 'unauthorized' && <KeyringNote />}
       <div className="flex justify-end gap-2 border-t border-line pt-3">
         {confirm ? (
