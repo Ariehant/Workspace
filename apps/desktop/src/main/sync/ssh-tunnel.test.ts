@@ -3,8 +3,8 @@ import { createServer, type Server } from 'node:http';
 import { connect as tcpConnect, type AddressInfo } from 'node:net';
 import ssh2, { type Connection } from 'ssh2';
 import { afterEach, describe, expect, it } from 'vitest';
-import { SshTunnel, type TunnelState } from './ssh-tunnel';
 import { newSshKeyPair } from '../ssh-keys';
+import { SshTunnel, type TunnelState } from './ssh-tunnel';
 
 const { Server: SshServer, utils } = ssh2;
 
