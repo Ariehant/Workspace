@@ -554,7 +554,7 @@ function SavedServers({
             </div>
             {server.current ? (
               <span
-                className="rounded-full bg-accent/15 px-2 py-0.5 text-xs font-medium text-accent"
+                className="rounded-full border border-accent/40 px-2 py-0.5 text-xs font-medium text-accent"
                 data-testid="saved-server-current"
               >
                 In use
