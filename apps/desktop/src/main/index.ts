@@ -30,6 +30,7 @@ import { asideDir, registerExport } from './export';
 import { registerFileScheme, registerFiles } from './files';
 import { registerLinkedFiles } from './linked-files';
 import { registerImport } from './import';
+import { ServerAutomation } from './server-auto';
 import { LocalServer } from './server-setup';
 import { registerIpc } from './ipc';
 import { registerNotifications } from './notifications';
@@ -429,8 +430,34 @@ const localServer = new LocalServer({
     }
   },
 });
-ipcMain.handle(IPC.localServerCheck, () => localServer.check());
-ipcMain.handle(IPC.localServerSetup, () => localServer.setup());
+// Its power: on and off by hand, with the computer, the app or a schedule.
+const serverAuto = new ServerAutomation({
+  store,
+  server: localServer,
+  onStatus: () => desktop?.refresh(),
+});
+ipcMain.handle(IPC.localServerCheck, async () => {
+  const info = await localServer.check();
+  serverAuto.report(info);
+  return info;
+});
+ipcMain.handle(IPC.localServerSetup, async () => {
+  const result = await localServer.setup();
+  // A new server takes the chosen "start with the computer".
+  if ('ok' in result) await localServer.setRestartPolicy(serverAuto.get().withComputer);
+  void serverAuto.tick();
+  return result;
+});
+ipcMain.handle(IPC.localServerControl, async (_e, action: unknown) => {
+  if (action !== 'start' && action !== 'stop' && action !== 'restart') {
+    return { error: 'Unknown action' };
+  }
+  const result = await localServer.control(action);
+  void serverAuto.tick();
+  return result;
+});
+ipcMain.handle(IPC.localServerAutoGet, () => serverAuto.get());
+ipcMain.handle(IPC.localServerAutoSet, (_e, next: unknown) => serverAuto.set(next));
 registerPresence(sync);
 registerNotifications(sync, store, manager, reminders);
 registerUpdates(store);
@@ -464,8 +491,13 @@ app.whenReady().then(() => {
   // version kept here (its refresh token and the person's own client).
   for (const key of ['google.account', 'google.client']) store.deleteSetting(key);
   sync.start();
-  // Back from sleep: reconnect now rather than at the next backoff step.
-  powerMonitor.on('resume', () => sync.retryNow());
+  // Back from sleep: reconnect now rather than at the next backoff step, and check the
+  // server's schedule (a window may have opened or closed while asleep).
+  powerMonitor.on('resume', () => {
+    sync.retryNow();
+    void serverAuto.tick();
+  });
+  if (!smokeTest) serverAuto.start();
   if (!smokeTest) {
     reminders.check();
     automations.start();
@@ -480,6 +512,10 @@ app.whenReady().then(() => {
     openPage: (pageId) => openPage(pageId),
     syncing: () => sync.syncedUser() !== null,
     syncNow: () => void sync.syncNow(),
+    syncPaused: () => sync.paused,
+    setSyncPaused: (paused) => void (paused ? sync.pause() : sync.resume()),
+    server: () => serverAuto.last,
+    controlServer: (action) => void localServer.control(action).then(() => serverAuto.tick()),
     lockState: () => ({ on: lock.isOn(), locked: lock.locked }),
     lockNow: () => lock.lock(),
   });
@@ -544,8 +580,18 @@ if (process.env.WORKSPACE_E2E) {
   }
 }
 
+// "Stop when Workspace quits": the server stops before the app does (once; then quit again).
+let serverStopped = false;
+app.on('before-quit', (event) => {
+  if (serverStopped || restoring || !serverAuto.stopsOnQuit()) return;
+  event.preventDefault();
+  serverStopped = true;
+  void serverAuto.stopForQuit().finally(() => app.quit());
+});
+
 app.on('will-quit', () => {
   quitStep('will-quit');
+  serverAuto.stop();
   reminders.stop();
   desktop?.stop();
   lock.stop();

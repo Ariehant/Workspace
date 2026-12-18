@@ -406,6 +406,24 @@ jobs:
           cp "$RUNNER_TEMP/local/.env" "$RUNNER_TEMP/first.env"
           bash infra/install.sh --local --port 3300 --dir "$RUNNER_TEMP/local"
           diff "$RUNNER_TEMP/first.env" "$RUNNER_TEMP/local/.env"
+      # Stop / Start / Restart (the desktop's server card runs the same when it needs the
+      # password): stopped, it doesn't answer; started again, it does, with its data.
+      - name: install.sh --action
+        run: |
+          dir="$RUNNER_TEMP/local"
+          bash infra/install.sh --local --dir "$dir" --action stop
+          bash infra/install.sh --local --dir "$dir" --action status | grep '"State":"exited"'
+          if curl -sf --max-time 3 http://localhost:3300/api/ready; then exit 1; fi
+          bash infra/install.sh --local --dir "$dir" --action start
+          ready() { for _ in $(seq 60); do curl -sf http://localhost:3300/api/ready | grep -q '"ok":true' && return 0; sleep 2; done; return 1; }
+          ready
+          bash infra/install.sh --local --dir "$dir" --action restart
+          ready
+          curl -sf http://localhost:3300/api/auth/config | grep '"needsSetup":true'
+          # Not with the computer: RESTART_POLICY=no reaches the containers on the next start.
+          echo RESTART_POLICY=no >> "$dir/.env"
+          bash infra/install.sh --local --dir "$dir" --action apply
+          test "$(docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' workspace-local-server-1)" = no
       - name: Logs
         if: failure()
         working-directory: infra

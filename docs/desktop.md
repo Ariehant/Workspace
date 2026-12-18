@@ -401,6 +401,12 @@ admin account and upload this workspace. It starts again with your computer; onc
 the same button reads **Use the server on this computer**. A server on a domain, for your other
 devices, is one command: see the [self-hosting guide](self-hosting.md#start-it).
 
+**The server on this computer** has its own card at the top of Sync once it's set up: its
+status (Running, Starting…, Stopped, Not answering), **Start**, **Stop** and **Restart**, and
+**Start and stop by itself**: with the computer, when Workspace opens, when it quits, or on a
+schedule of days and hours. Stopping the server isn't the same as pausing sync: see the
+[self-hosting guide](self-hosting.md#start-stop-and-restart-it).
+
 **Your sign-in is protected:**
 
 - The address must start with `https://`. Plain `http://` works only for a server on this
@@ -421,6 +427,12 @@ devices, is one command: see the [self-hosting guide](self-hosting.md#start-it).
 - Changes merge: nothing is overwritten, whoever synced first.
 - **Live meanwhile:** who's online, Ping, other people's cursors and notifications don't wait. The
   app keeps a light connection to the server for them, which carries no pages.
+
+**Pause sync** (in Settings → Sync, or the tray menu) stops talking to the server without
+signing out: no syncing, Sync now or Ctrl+S, and no live connection. The sidebar says "Sync
+paused" and counts the changes waiting; it stays paused after a restart. **Resume** picks up
+where it left off, and the next sync sends what waited. **Stop syncing** is different: it signs
+out and keeps the pages on this computer only.
 
 ### Sharing and who's online
 
@@ -450,8 +462,9 @@ what's on today. These settings are in **Settings → This computer**.
   automations go on in the background. The tray icon (the notification area on Windows, the
   top bar on Ubuntu) lists today's events (database rows dated today) and reminders, soonest
   first, with the next one in its tooltip: "3 today · next: Stand-up 10:00". Click an item to
-  open its page. The menu also has **Open Workspace**, **Quick Capture…**, **Sync Now** (on a
-  synced workspace) and **Quit Workspace**. File → Quit quits too. The first time you close the
+  open its page. The menu also has **Open Workspace**, **Quick Capture…**, **Sync Now** and
+  **Pause Sync** (on a synced workspace), the server on this computer's status with **Start
+  Server** or **Stop Server** (once it's set up), and **Quit Workspace**. File → Quit quits too. The first time you close the
   last window, a notification says the app is still running.
 - **Start Workspace when you sign in to this computer** (off by default). It starts in the
   tray, without a window. On Windows it's a login item. On Linux it's

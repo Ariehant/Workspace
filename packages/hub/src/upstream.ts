@@ -104,6 +104,13 @@ export class Upstream {
     }
   }
 
+  /** Forget the server for now (the app paused syncing): nothing is sent or fetched until it links again. */
+  unlink(workspaceId: string): void {
+    this.links.delete(workspaceId);
+    this.live.get(workspaceId)?.stop();
+    this.live.delete(workspaceId);
+  }
+
   linked(workspaceId: string): boolean {
     return this.links.has(workspaceId);
   }

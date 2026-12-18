@@ -158,4 +158,23 @@ describe('Sync now', () => {
     // Nothing was lost: it's still waiting.
     expect((await c.status()).pending).toBeGreaterThan(0);
   }, 60_000);
+
+  it('stops while the app pauses syncing (unlinked), and goes on when it links again', async () => {
+    const d = await computer('paused-laptop');
+    await d.linkTo();
+    expect((await d.status()).linked).toBe(true);
+    const unlinked = await hubRequest<UpstreamStatus>(
+      d.link,
+      'DELETE',
+      `/hub/upstream/${seed.workspaceId}`,
+    );
+    expect(unlinked.linked).toBe(false);
+    d.app.doc('page-3').getText('t').insert(0, 'kept here while paused');
+    await until(async () => (await d.status()).pending > 0, 'pending');
+    // Nothing goes to the server while unlinked.
+    expect((await d.syncNow()).status).toBe(409);
+    expect((await d.status()).pending).toBeGreaterThan(0);
+    await d.linkTo();
+    expect((await d.syncNow()).body).toMatchObject({ pending: 0, error: null });
+  }, 60_000);
 });

@@ -1,10 +1,12 @@
 /**
  * The app in the tray (the notification area on Windows, the AppIndicator area on Ubuntu):
- * today's events and reminders, Open Workspace, Quick capture, Sync now and Quit. The desktop
- * service rebuilds it once a minute and when reminders change.
+ * today's events and reminders, Open Workspace, Quick capture, Sync now, Pause / Resume sync,
+ * the server on this computer (its status, Start or Stop) and Quit. The desktop service
+ * rebuilds it once a minute and when reminders or the server change.
  */
 import { Menu, Tray, nativeImage, type MenuItemConstructorOptions } from 'electron';
 import iconPath from '../../build/icon.png?asset';
+import type { LocalServerAction, LocalServerInfo } from '../shared/ipc';
 import { todayLine, type TodayItem } from './today';
 
 /** How many of today's items the menu lists. */
@@ -17,6 +19,11 @@ export interface TrayActions {
   /** Whether this workspace syncs (Sync Now is shown then). */
   syncing(): boolean;
   syncNow(): void;
+  syncPaused(): boolean;
+  setSyncPaused(paused: boolean): void;
+  /** The server on this computer at its last check (null: none set up). */
+  server(): LocalServerInfo | null;
+  controlServer(action: LocalServerAction): void;
   quit(): void;
   /** The quick-capture shortcut, shown next to its item (null: none works). */
   captureAccelerator(): string | null;
@@ -91,8 +98,14 @@ export class TrayService {
             click: () => this.actions.quickCapture(),
           },
           ...(this.actions.syncing()
-            ? [{ label: 'Sync Now', click: () => this.actions.syncNow() }]
+            ? this.actions.syncPaused()
+              ? [{ label: 'Resume Sync', click: () => this.actions.setSyncPaused(false) }]
+              : [
+                  { label: 'Sync Now', click: () => this.actions.syncNow() },
+                  { label: 'Pause Sync', click: () => this.actions.setSyncPaused(true) },
+                ]
             : []),
+          ...serverEntries(this.actions.server(), (action) => this.actions.controlServer(action)),
           ...(lock.on ? [{ label: 'Lock Workspace', click: () => this.actions.lockNow() }] : []),
           'separator',
           { label: 'Quit Workspace', click: () => this.actions.quit() },
@@ -127,4 +140,30 @@ export class TrayService {
       };
     }
   }
+}
+
+const SERVER_STATE: Record<Exclude<LocalServerInfo['state'], 'not-set-up'>, string> = {
+  running: 'Running',
+  starting: 'Starting…',
+  stopped: 'Stopped',
+  unhealthy: 'Not answering',
+};
+
+/** The server on this computer: its status, and Start or Stop. */
+export function serverEntries(
+  server: LocalServerInfo | null,
+  control: (action: LocalServerAction) => void,
+): ({ label: string; enabled?: boolean; click?: () => void } | 'separator')[] {
+  if (!server || server.state === 'not-set-up') return [];
+  const up = server.state !== 'stopped';
+  return [
+    'separator',
+    { label: `Server: ${SERVER_STATE[server.state]}`, enabled: false },
+    up
+      ? { label: 'Stop Server', click: () => control('stop') }
+      : { label: 'Start Server', click: () => control('start') },
+    ...(server.state === 'unhealthy'
+      ? [{ label: 'Restart Server', click: () => control('restart') }]
+      : []),
+  ];
 }

@@ -317,6 +317,7 @@ export interface SyncInfo {
   state:
     | 'off'
     | 'stopped'
+    | 'paused'
     | 'connecting'
     | 'catching-up'
     | 'live'
@@ -368,6 +369,28 @@ export interface LocalServerInfo {
   /** The server set up here before (`null`: never), and whether it answers now. */
   url: string | null;
   running: boolean;
+  /**
+   * not-set-up: never set up here; stopped; starting: up, not answering yet; running: it
+   * answers; unhealthy: up but not answering for minutes (`detail` has its last log lines).
+   */
+  state: 'not-set-up' | 'stopped' | 'starting' | 'running' | 'unhealthy';
+  detail: string | null;
+}
+
+/** On and off windows: on `days` (0 Sunday … 6 Saturday), from `from` to `to` ("HH:MM"). */
+export interface ServerSchedule {
+  on: boolean;
+  days: number[];
+  from: string;
+  to: string;
+}
+
+/** When the server on this computer starts and stops by itself. */
+export interface ServerAuto {
+  withComputer: boolean;
+  startWithApp: boolean;
+  stopOnQuit: boolean;
+  schedule: ServerSchedule;
 }
 
 export interface LocalServerProgress {
@@ -382,6 +405,12 @@ export interface LocalServerPlatform {
   /** Set it up, or start it again; its address once it answers. */
   setup(): Promise<SyncResult<{ url: string }>>;
   onProgress(listener: (progress: LocalServerProgress) => void): () => void;
+  /** Start, stop or restart it (set up before). */
+  control?(action: 'start' | 'stop' | 'restart'): Promise<SyncResult>;
+  /** When it starts and stops by itself. */
+  auto?(): Promise<ServerAuto>;
+  /** Change that; `applied` false: Docker's setting changes the next time it starts. */
+  setAuto?(next: ServerAuto): Promise<SyncResult<{ auto: ServerAuto; applied: boolean }>>;
 }
 
 export interface SyncPlatform {
@@ -414,6 +443,9 @@ export interface SyncPlatform {
   retry(): void;
   /** Send and get changes now (a workspace that syncs by hand; see `SyncInfo.manual`). */
   syncNow?(): Promise<SyncResult>;
+  /** Pause syncing (still signed in; changes wait on this device) and resume. */
+  pause?(): Promise<SyncResult>;
+  resume?(): Promise<SyncResult>;
   /** A server on this computer (the desktop). */
   localServer?: LocalServerPlatform;
 }

@@ -9,14 +9,19 @@ import {
   CloudUpload,
   KeyRound,
   Loader2,
+  Pause,
+  Play,
   RefreshCw,
+  RotateCw,
   Server,
+  Square,
 } from 'lucide-react';
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import type {
   LocalServerInfo,
   LocalServerPlatform,
   LocalServerProgress,
+  ServerAuto,
   SyncInfo,
   SyncPlatform,
   SyncServerInfo,
@@ -64,7 +69,10 @@ export function syncLabel(info: SyncInfo): string {
     case 'error':
       return 'Sync error';
     case 'stopped':
-      return 'Sync paused';
+    case 'paused':
+      return info.pending > 0
+        ? `Sync paused · ${plural(info.pending, 'change')} waiting`
+        : 'Sync paused';
   }
 }
 
@@ -83,6 +91,7 @@ function SyncIcon({ info, size = 14 }: { info: SyncInfo; size?: number }) {
     return <AlertTriangle size={size} className="text-danger" />;
   }
   if (info.state === 'offline') return <CloudOff size={size} className="text-warning" />;
+  if (info.state === 'paused') return <Pause size={size} className="text-muted" />;
   return <CloudOff size={size} className="text-faint" />;
 }
 
@@ -97,7 +106,7 @@ export function SyncIndicator({
   /** Sync now (a workspace that syncs by hand). */
   onSyncNow?(): void;
 }) {
-  const manual = info.manual && info.mode === 'on' && onSyncNow;
+  const manual = info.manual && info.mode === 'on' && info.state !== 'paused' && onSyncNow;
   return (
     <>
       <div className="flex items-center gap-1">
@@ -146,6 +155,7 @@ function syncAnnouncement(info: SyncInfo): string {
     case 'error':
       return `Sync error${info.reason ? `: ${info.reason}` : ''}`;
     case 'stopped':
+    case 'paused':
       return 'Sync paused';
     default:
       return '';
@@ -204,6 +214,7 @@ export function SyncDialog({
       data-testid="sync-dialog"
     >
       <div className="flex flex-col gap-4 p-4 pt-2">
+        {sync.localServer?.control && <ServerCard local={sync.localServer} />}
         {info.mode === 'off' && <SignIn sync={sync} secure={info.secureStorage} />}
         {info.mode === 'account' && (
           <ChooseWorkspace sync={sync} info={info} onBackup={onBackup} onDone={onClose} />
@@ -428,6 +439,268 @@ function SignIn({
   );
 }
 
+const SERVER_STATE: Record<
+  Exclude<LocalServerInfo['state'], 'not-set-up'>,
+  { label: string; tone: string }
+> = {
+  running: { label: 'Running', tone: 'bg-success/15 text-success' },
+  starting: { label: 'Starting…', tone: 'bg-accent/15 text-accent' },
+  stopped: { label: 'Stopped', tone: 'bg-hover text-muted' },
+  unhealthy: { label: 'Not answering', tone: 'bg-danger/15 text-danger' },
+};
+
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+/** Monday first, as most calendars here show it. */
+const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
+
+/**
+ * The server on this computer (once set up): its status, Start / Stop / Restart, and when it
+ * starts and stops by itself. Separate from syncing: pausing sync leaves it running, and
+ * stopping it leaves this device's pages and sync settings alone.
+ */
+function ServerCard({ local }: { local: LocalServerPlatform }) {
+  const [info, setInfo] = useState<LocalServerInfo | null>(null);
+  const [auto, setAuto] = useState<ServerAuto | null>(null);
+  const [busy, setBusy] = useState<'start' | 'stop' | 'restart' | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+
+  const refresh = useCallback(async () => {
+    const next = await local.check();
+    setInfo(next);
+    return next;
+  }, [local]);
+  useEffect(() => {
+    let alive = true;
+    void local.check().then((next) => alive && setInfo(next));
+    void local.auto?.().then((next) => alive && setAuto(next));
+    // While it's open: every 10 s, or every 2 s while it's starting.
+    const timer = setInterval(
+      () => void local.check().then((next) => alive && setInfo(next)),
+      10_000,
+    );
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [local]);
+  useEffect(() => {
+    if (info?.state !== 'starting') return;
+    const timer = setTimeout(() => void refresh(), 2000);
+    return () => clearTimeout(timer);
+  }, [info, refresh]);
+
+  if (!info || info.state === 'not-set-up') return null;
+
+  const control = async (action: 'start' | 'stop' | 'restart') => {
+    setBusy(action);
+    setError(null);
+    const result = await local.control!(action);
+    setBusy(null);
+    if ('error' in result) setError(result.error);
+    await refresh();
+  };
+  const change = async (next: ServerAuto) => {
+    setAuto(next);
+    setError(null);
+    setNote(null);
+    const result = await local.setAuto?.(next);
+    if (!result) return;
+    if ('error' in result) return setError(result.error);
+    setAuto(result.ok.auto);
+    if (!result.ok.applied && next.withComputer !== auto?.withComputer) {
+      setNote('This takes effect the next time the server starts.');
+    }
+  };
+  const state = SERVER_STATE[info.state];
+  const up = info.state !== 'stopped';
+  const schedule = auto?.schedule;
+  return (
+    <section
+      className="flex flex-col gap-3 rounded-lg border border-line p-3"
+      data-testid="server-card"
+      data-state={info.state}
+      aria-label="Server on this computer"
+    >
+      <div className="flex items-center gap-2">
+        <Server size={16} className="shrink-0 text-muted" />
+        <div className="flex min-w-0 flex-1 flex-col">
+          <span className="font-medium">Server on this computer</span>
+          {info.url && <span className="truncate text-xs text-muted">{info.url}</span>}
+        </div>
+        <span
+          className={cn('rounded-full px-2 py-0.5 text-xs font-medium', state.tone)}
+          data-testid="server-state"
+        >
+          {state.label}
+        </span>
+      </div>
+      {info.detail && (
+        <pre
+          className="max-h-24 overflow-auto rounded bg-hover p-2 font-mono text-xs whitespace-pre-wrap text-muted"
+          data-testid="server-detail"
+        >
+          {info.detail}
+        </pre>
+      )}
+      <div className="flex flex-wrap gap-2">
+        {up ? (
+          <Button
+            data-testid="server-stop"
+            disabled={busy !== null}
+            onClick={() => void control('stop')}
+          >
+            {busy === 'stop' ? (
+              <Loader2 size={14} className="animate-spin" />
+            ) : (
+              <Square size={14} />
+            )}
+            Stop
+          </Button>
+        ) : (
+          <Button
+            variant="primary"
+            data-testid="server-start"
+            disabled={busy !== null}
+            onClick={() => void control('start')}
+          >
+            {busy === 'start' ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
+            Start
+          </Button>
+        )}
+        <Button
+          data-testid="server-restart"
+          disabled={busy !== null || !up}
+          onClick={() => void control('restart')}
+        >
+          {busy === 'restart' ? (
+            <Loader2 size={14} className="animate-spin" />
+          ) : (
+            <RotateCw size={14} />
+          )}
+          Restart
+        </Button>
+      </div>
+      {info.docker === 'no-access' && (
+        <p className="text-xs text-muted">
+          This account can’t use Docker, so your computer asks for your password each time.
+        </p>
+      )}
+      <ErrorText error={error} />
+      {auto && schedule && (
+        <fieldset className="flex flex-col gap-2 border-t border-line pt-3 text-sm">
+          <legend className="sr-only">Start and stop by itself</legend>
+          <span className="text-xs font-medium text-muted">Start and stop by itself</span>
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              data-testid="server-auto-computer"
+              checked={auto.withComputer}
+              onChange={(e) => void change({ ...auto, withComputer: e.target.checked })}
+            />
+            Start with the computer
+          </label>
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              data-testid="server-auto-open"
+              checked={auto.startWithApp}
+              onChange={(e) => void change({ ...auto, startWithApp: e.target.checked })}
+            />
+            Start when Workspace opens
+          </label>
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              data-testid="server-auto-quit"
+              checked={auto.stopOnQuit}
+              onChange={(e) => void change({ ...auto, stopOnQuit: e.target.checked })}
+            />
+            Stop when Workspace quits
+          </label>
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              data-testid="server-auto-schedule"
+              checked={schedule.on}
+              onChange={(e) =>
+                void change({ ...auto, schedule: { ...schedule, on: e.target.checked } })
+              }
+            />
+            Only at these times
+          </label>
+          {schedule.on && (
+            <div className="flex flex-col gap-2 pl-6" data-testid="server-schedule">
+              <div className="flex flex-wrap gap-1" role="group" aria-label="Days">
+                {DAY_ORDER.map((day) => {
+                  const on = schedule.days.includes(day);
+                  return (
+                    <button
+                      key={day}
+                      type="button"
+                      aria-pressed={on}
+                      className={cn(
+                        'h-7 rounded-md border px-2 text-xs',
+                        on ? 'border-accent bg-accent/10 text-fg' : 'border-line text-muted',
+                      )}
+                      onClick={() =>
+                        void change({
+                          ...auto,
+                          schedule: {
+                            ...schedule,
+                            days: on
+                              ? schedule.days.filter((d) => d !== day)
+                              : [...schedule.days, day].sort(),
+                          },
+                        })
+                      }
+                    >
+                      {DAYS[day]}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="flex items-center gap-2 text-xs">
+                <label className="flex items-center gap-1">
+                  From
+                  <input
+                    type="time"
+                    className={cn(input, 'h-7 w-28')}
+                    data-testid="server-schedule-from"
+                    value={schedule.from}
+                    onChange={(e) =>
+                      e.target.value &&
+                      void change({ ...auto, schedule: { ...schedule, from: e.target.value } })
+                    }
+                  />
+                </label>
+                <label className="flex items-center gap-1">
+                  to
+                  <input
+                    type="time"
+                    className={cn(input, 'h-7 w-28')}
+                    data-testid="server-schedule-to"
+                    value={schedule.to}
+                    onChange={(e) =>
+                      e.target.value &&
+                      void change({ ...auto, schedule: { ...schedule, to: e.target.value } })
+                    }
+                  />
+                </label>
+              </div>
+              <p className="text-xs text-muted">
+                Checked while Workspace is open or in the tray (it can start at login: Settings →
+                This computer). Starting or stopping it by hand holds until the next change.
+              </p>
+            </div>
+          )}
+          {note && <p className="text-xs text-muted">{note}</p>}
+        </fieldset>
+      )}
+    </section>
+  );
+}
+
 const SETUP_STEPS: { step: LocalServerProgress['step']; label: string }[] = [
   { step: 'docker', label: 'Get Docker ready' },
   { step: 'download', label: 'Download the server' },
@@ -492,7 +765,9 @@ function LocalServerSetup({
       <div className="flex items-start gap-3">
         <Server size={18} className="mt-0.5 shrink-0 text-muted" />
         <div className="flex min-w-0 flex-col gap-1">
-          <span className="font-medium">No server yet?</span>
+          <span className="font-medium">
+            {info?.url ? 'The server on this computer' : 'No server yet?'}
+          </span>
           {info?.running && info.url ? (
             <span className="text-xs text-muted">
               A server runs on this computer, at {info.url}.
@@ -580,11 +855,13 @@ function LocalServerSetup({
           {(running || checking) && <Loader2 size={14} className="animate-spin" />}
           {info?.running
             ? 'Use the server on this computer'
-            : needsDocker
-              ? 'Check again'
-              : error
-                ? 'Try again'
-                : 'Set up a server on this computer'}
+            : info?.url && !needsDocker && !error
+              ? 'Start the server on this computer'
+              : needsDocker
+                ? 'Check again'
+                : error
+                  ? 'Try again'
+                  : 'Set up a server on this computer'}
         </Button>
       </div>
     </div>
@@ -781,7 +1058,17 @@ function Status({ sync, info }: { sync: SyncPlatform; info: SyncInfo }) {
         {(info.state === 'offline' || info.state === 'error') && (
           <Button onClick={() => sync.retry()}>Retry now</Button>
         )}
-        {info.manual && sync.syncNow && (
+        {info.state === 'paused' && sync.resume && (
+          <Button variant="primary" data-testid="sync-resume" onClick={() => void sync.resume!()}>
+            <Play size={14} /> Resume
+          </Button>
+        )}
+        {info.state !== 'paused' && info.state !== 'unauthorized' && sync.pause && (
+          <Button data-testid="sync-pause" onClick={() => void sync.pause!()}>
+            <Pause size={14} /> Pause
+          </Button>
+        )}
+        {info.manual && sync.syncNow && info.state !== 'paused' && (
           <Button
             variant="primary"
             disabled={info.syncing}
@@ -792,7 +1079,14 @@ function Status({ sync, info }: { sync: SyncPlatform; info: SyncInfo }) {
           </Button>
         )}
       </div>
-      {info.manual && (
+      {info.state === 'paused' && (
+        <p className="text-xs text-muted" data-testid="sync-paused-note">
+          Paused: you’re still signed in, and your changes are kept on this computer. Nothing is
+          sent to the server or comes from it until you resume. Stop syncing (below) signs out
+          instead.
+        </p>
+      )}
+      {info.manual && info.state !== 'paused' && (
         <p className="text-xs text-muted">
           Your changes stay on this computer (shared with its other Workspace apps) until you sync:
           press <b>Sync now</b> or Ctrl+S to send them to the server and get everyone else’s. Who’s

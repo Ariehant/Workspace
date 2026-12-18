@@ -137,3 +137,46 @@ test('changes wait on this computer until Sync now, then reach the other device 
   await sync(A);
   await expect(sidebarTitles(A).filter({ hasText: 'Gearbox v2' })).toHaveCount(1);
 });
+
+test('paused, nothing reaches the server, even after a restart, until Resume', async () => {
+  test.setTimeout(120_000);
+  const A = a!.window;
+  const B = b!.window;
+  await indicator(A).click();
+  const dialog = A.getByTestId('sync-dialog');
+  await dialog.getByTestId('sync-pause').click();
+  await expect(dialog.getByTestId('sync-paused-note')).toBeVisible();
+  await expect(dialog.getByTestId('sync-resume')).toBeVisible();
+  await expect(syncNow(A)).toBeHidden();
+  await A.keyboard.press('Escape');
+  await expect(indicator(A)).toHaveText(/^Sync paused/);
+
+  // A writes while paused: kept on A's computer; Ctrl+S doesn't send it.
+  await openPage(A, 'Gearbox v2');
+  await editor(A).click();
+  await A.keyboard.press('Control+End');
+  await A.keyboard.type(' Paused note.');
+  await expect(indicator(A)).toHaveText(/^Sync paused · \d+ changes? waiting$/, {
+    timeout: 10_000,
+  });
+  await A.keyboard.press('Control+s');
+  await openPage(B, 'Gearbox v2');
+  await sync(B);
+  await expect(editor(B)).not.toContainText('Paused note');
+
+  // Still paused after a restart.
+  await a!.app.close();
+  a = await launchApp(join(root, 'a'), MANUAL);
+  const A2 = a.window;
+  await expect(indicator(A2)).toHaveText(/^Sync paused/, { timeout: 20_000 });
+
+  // Resume, sync: it reaches B on B's next sync.
+  await indicator(A2).click();
+  await A2.getByTestId('sync-dialog').getByTestId('sync-resume').click();
+  await expect(A2.getByTestId('sync-dialog').getByTestId('sync-pause')).toBeVisible();
+  await A2.keyboard.press('Escape');
+  await expect(indicator(A2)).toHaveText(/changes? to sync/, { timeout: 20_000 });
+  await sync(A2);
+  await sync(B);
+  await expect(editor(B)).toContainText('Paused note.');
+});

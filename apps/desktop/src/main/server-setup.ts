@@ -10,6 +10,10 @@
  *
  * The settings live in `<data dir>/server/.env`: the database password and SECRETS_KEY are
  * made once and kept, so setting up again (or after an upgrade) keeps the server's data.
+ *
+ * Once set up, it can be started, stopped and restarted (`control`), and whether it starts with
+ * the computer changes Docker's restart policy (`setRestartPolicy`, RESTART_POLICY in .env).
+ * Without Docker access these go through install.sh's `--action` as root, like the setup.
  */
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -21,7 +25,13 @@ import backupScript from '../../../../infra/backup.sh?raw';
 import composeFile from '../../../../infra/docker-compose.local.yml?raw';
 import installScript from '../../../../infra/install.sh?raw';
 import restoreScript from '../../../../infra/restore.sh?raw';
-import type { LocalServerInfo, LocalServerProgress, Result } from '../shared/ipc';
+import type {
+  LocalServerAction,
+  LocalServerInfo,
+  LocalServerProgress,
+  LocalServerState,
+  Result,
+} from '../shared/ipc';
 
 export const IMAGE_REPO = 'ghcr.io/ariehant/workspace-server';
 const WINDOWS_DOCKER = 'C:\\Program Files\\Docker\\Docker\\resources\\bin\\docker.exe';
@@ -29,6 +39,8 @@ const PKEXEC = '/usr/bin/pkexec';
 const FIRST_PORT = 3000;
 /** How long the server may take to answer after starting (a first start migrates). */
 const READY_TIMEOUT_MS = 180_000;
+/** Up this long without answering: something's wrong (its log says what). */
+export const UNHEALTHY_AFTER_MS = 180_000;
 
 // --- Settings (pure; unit-tested) -------------------------------------------------------
 
@@ -90,6 +102,52 @@ export function dockerState(
   if (missing) return 'missing';
   return /permission denied/i.test(output) ? 'no-access' : 'not-running';
 }
+
+/**
+ * `docker compose ps --format json`: one object per line (newer Compose) or an array (older),
+ * as service → state ("running", "exited", "restarting"…).
+ */
+export function parsePs(output: string): Map<string, string> {
+  const states = new Map<string, string>();
+  const text = output.trim();
+  if (!text) return states;
+  let items: unknown[];
+  try {
+    const parsed: unknown = JSON.parse(text);
+    items = Array.isArray(parsed) ? parsed : [parsed];
+  } catch {
+    items = text.split(/\r?\n/).flatMap((line) => {
+      try {
+        return [JSON.parse(line) as unknown];
+      } catch {
+        return [];
+      }
+    });
+  }
+  for (const item of items) {
+    const { Service, State } = (item ?? {}) as { Service?: unknown; State?: unknown };
+    if (typeof Service === 'string' && typeof State === 'string') states.set(Service, State);
+  }
+  return states;
+}
+
+/**
+ * What the server is doing: it answers (running); its container is up but it doesn't answer
+ * yet (starting), or hasn't for `UNHEALTHY_AFTER_MS` (unhealthy); or it's stopped.
+ */
+export function serverState(
+  answers: boolean,
+  container: string | undefined,
+  upSince: number | null,
+  now: number,
+): Exclude<LocalServerState, 'not-set-up'> {
+  if (answers) return 'running';
+  if (container !== 'running' && container !== 'restarting') return 'stopped';
+  return upSince !== null && now - upSince >= UNHEALTHY_AFTER_MS ? 'unhealthy' : 'starting';
+}
+
+/** Docker's restart policy for "start with the computer". */
+export const restartPolicy = (withComputer: boolean) => (withComputer ? 'unless-stopped' : 'no');
 
 /** The step an install.sh line starts (its `==> ` lines). */
 export function stepOf(line: string): LocalServerProgress['step'] | null {
@@ -187,6 +245,9 @@ export class LocalServer {
   private docker: string;
   private readonly platform: NodeJS.Platform;
   private busy: Promise<Result<{ url: string }>> | null = null;
+  private controlling: Promise<Result> | null = null;
+  /** When the server was first seen up but not answering (null: it answers, or is down). */
+  private upSince: number | null = null;
 
   constructor(private readonly deps: LocalServerDeps) {
     this.docker = deps.docker || 'docker';
@@ -232,17 +293,140 @@ export class LocalServer {
     }
   }
 
+  /** Set up here before (its settings are there). */
+  async isSetUp(): Promise<boolean> {
+    return Number((await this.readEnv()).get('PORT')) > 0;
+  }
+
   async check(): Promise<LocalServerInfo> {
     const version = await this.dockerVersion();
     const docker = version.code === 0 ? 'ready' : dockerState(version.output, version.missing);
     const canInstall = this.platform === 'linux' && docker !== 'ready' && existsSync(PKEXEC);
     const port = Number((await this.readEnv()).get('PORT')) || 0;
-    return {
-      docker,
-      canInstall,
-      url: port ? `http://localhost:${port}` : null,
-      running: port ? await this.answers(port) : false,
-    };
+    const url = port ? `http://localhost:${port}` : null;
+    if (!port) {
+      return { docker, canInstall, url, running: false, state: 'not-set-up', detail: null };
+    }
+    const answers = await this.answers(port);
+    let state: LocalServerState = answers ? 'running' : 'stopped';
+    let detail: string | null = null;
+    if (!answers && docker === 'ready') {
+      const ps = await this.compose(['ps', '--all', '--format', 'json'], { timeoutMs: 20_000 });
+      const container = ps.code === 0 ? parsePs(ps.output).get('server') : undefined;
+      const up = container === 'running' || container === 'restarting';
+      if (!up) this.upSince = null;
+      else this.upSince ??= Date.now();
+      state = serverState(false, container, this.upSince, Date.now());
+      if (state === 'unhealthy') {
+        const logs = await this.compose(['logs', '--no-color', '--tail', '20', 'server'], {
+          timeoutMs: 20_000,
+        });
+        detail = lastLines(logs.output, 5) || null;
+      }
+    } else {
+      if (answers) this.upSince = null;
+      // Without Docker access its container can't be seen: it doesn't answer, so "stopped".
+      if (!answers && docker === 'not-running') detail = 'Docker isn’t running.';
+    }
+    return { docker, canInstall, url, running: answers, state, detail };
+  }
+
+  /** `docker compose` on this server's files. */
+  private compose(args: string[], options: Parameters<typeof run>[2] = {}): Promise<Run> {
+    const { dir } = this.deps;
+    return run(
+      this.docker,
+      [
+        'compose',
+        '--project-directory',
+        dir,
+        '-f',
+        join(dir, 'docker-compose.yml'),
+        '--env-file',
+        this.envPath,
+        ...args,
+      ],
+      options,
+    );
+  }
+
+  /**
+   * Start, stop or restart the server set up here (one at a time). It returns once Docker has
+   * done it; a started server answers a little later (`check` says "starting" until then).
+   */
+  control(action: LocalServerAction): Promise<Result> {
+    this.controlling ??= this.runControl(action).finally(() => {
+      this.controlling = null;
+    });
+    return this.controlling;
+  }
+
+  private async runControl(action: LocalServerAction): Promise<Result> {
+    if (this.busy) return { error: 'The server is being set up; try again in a moment.' };
+    if (!(await this.isSetUp())) return { error: 'No server is set up on this computer.' };
+    const version = await this.dockerVersion();
+    const docker = version.code === 0 ? 'ready' : dockerState(version.output, version.missing);
+    if (docker === 'ready') {
+      // The newest compose file (it reads RESTART_POLICY); the settings stay in .env.
+      await this.writeComposeFile();
+      let done: Run;
+      if (action === 'stop') {
+        done = await this.compose(['stop']);
+      } else if (action === 'restart') {
+        const ps = await this.compose(['ps', '--all', '--format', 'json']);
+        done =
+          ps.code === 0 && parsePs(ps.output).size > 0
+            ? await this.compose(['restart'])
+            : await this.compose(['up', '-d', '--remove-orphans']);
+      } else {
+        done = await this.compose(['up', '-d', '--remove-orphans']);
+      }
+      if (done.code !== 0)
+        return { error: `Docker couldn’t ${action} it:\n${lastLines(done.output)}` };
+    } else if (this.platform === 'linux' && existsSync(PKEXEC)) {
+      const failed = await this.asRoot(['--action', action]);
+      if (failed) return { error: failed };
+    } else {
+      return {
+        error:
+          docker === 'missing'
+            ? 'Docker isn’t installed on this computer.'
+            : 'Docker isn’t running. Start Docker Desktop, then try again.',
+      };
+    }
+    this.upSince = action === 'stop' ? null : Date.now();
+    return { ok: true };
+  }
+
+  /**
+   * Whether it starts with the computer: RESTART_POLICY in .env, and the running containers'
+   * policy at once when this account can use Docker (else it applies at the next start).
+   */
+  async setRestartPolicy(withComputer: boolean): Promise<Result<{ applied: boolean }>> {
+    if (!(await this.isSetUp())) return { ok: { applied: false } };
+    const env = await this.readEnv();
+    env.set('RESTART_POLICY', restartPolicy(withComputer));
+    await this.writeEnv(env);
+    const version = await this.dockerVersion();
+    if (version.code !== 0) return { ok: { applied: false } };
+    await this.writeComposeFile();
+    const ids = await this.compose(['ps', '--all', '-q']);
+    const containers = ids.output.split(/\s+/).filter((id) => /^[0-9a-f]{12,64}$/.test(id));
+    if (ids.code !== 0 || containers.length === 0) return { ok: { applied: false } };
+    const updated = await run(this.docker, [
+      'update',
+      `--restart=${restartPolicy(withComputer)}`,
+      ...containers,
+    ]);
+    if (updated.code !== 0) {
+      return { error: `Docker couldn’t change it:\n${lastLines(updated.output)}` };
+    }
+    return { ok: { applied: true } };
+  }
+
+  /** The compose file this version brings, where Docker reads it (kept if it can't be written). */
+  private async writeComposeFile() {
+    await writeFile(join(this.deps.dir, 'docker-compose.yml'), composeFile).catch(() => {});
   }
 
   /** Set the server up, or start it again (one at a time). */
@@ -366,32 +550,39 @@ export class LocalServer {
 
   /** Linux, through pkexec: install.sh installs or starts Docker and starts the stack. */
   private async startAsRoot(port: number): Promise<string | null> {
-    const { dir, emit, owner } = this.deps;
+    const { dir, emit } = this.deps;
     emit({ step: 'docker', detail: 'Asking for your password to set up Docker…' });
-    const args = [
-      '/bin/bash',
-      join(dir, 'setup', 'install.sh'),
-      '--local',
-      '--dir',
-      dir,
-      '--port',
-      String(port),
-      '--from',
-      join(dir, 'setup'),
-      ...(owner ? ['--owner', owner] : []),
-    ];
     let step: LocalServerProgress['step'] = 'docker';
-    const done = await run(PKEXEC, args, {
-      onLine: (line) => {
-        step = stepOf(line) ?? step;
-        emit({ step, detail: line.replace(/^==> /, '') });
-      },
+    return this.asRoot(['--port', String(port), '--from', join(dir, 'setup')], (line) => {
+      step = stepOf(line) ?? step;
+      emit({ step, detail: line.replace(/^==> /, '') });
     });
+  }
+
+  /** install.sh --local as root (pkexec asks for the password each time). An error, or null. */
+  private async asRoot(args: string[], onLine?: (line: string) => void): Promise<string | null> {
+    const { dir, owner } = this.deps;
+    const script = join(dir, 'setup', 'install.sh');
+    // This version's script (with --action), next to the files the setup left.
+    await mkdir(join(dir, 'setup'), { recursive: true });
+    await writeFile(script, installScript, { mode: 0o755 }).catch(() => {});
+    const action = args.includes('--action');
+    const done = await run(
+      PKEXEC,
+      ['/bin/bash', script, '--local', '--dir', dir, ...args, ...(owner ? ['--owner', owner] : [])],
+      { onLine },
+    );
     // pkexec: 126, the password dialog was dismissed; 127, not allowed.
     if (done.code === 126 || done.code === 127) {
-      return 'Setup needs your password to install Docker. Nothing was changed.';
+      return action
+        ? 'This needs your password (this account can’t use Docker). Nothing was changed.'
+        : 'Setup needs your password to install Docker. Nothing was changed.';
     }
-    if (done.code !== 0) return `The setup didn’t finish:\n${lastLines(done.output)}`;
+    if (done.code !== 0) {
+      return action
+        ? `It didn’t work:\n${lastLines(done.output)}`
+        : `The setup didn’t finish:\n${lastLines(done.output)}`;
+    }
     return null;
   }
 }

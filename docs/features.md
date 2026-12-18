@@ -247,6 +247,10 @@ These need the [self-hosted server](self-hosting.md).
   ready, downloads the prebuilt server, starts it, then makes your admin account and uploads the
   workspace. On a machine with a domain, `infra/install.sh --domain` does the same in one
   command, with HTTPS.
+- **Server power:** the server on this computer has a status (Running, Starting, Stopped, Not
+  answering), **Start**, **Stop** and **Restart**, and starts and stops by itself if you like:
+  with the computer, when the app opens or quits, or on a schedule. **Pause sync** is separate:
+  it stops syncing without signing out, and **Resume** carries on.
 
 - **Sync between devices:** sign in with a password or single sign-on, upload this workspace or
   use one from the server, and keep working offline. Changes stay on the computer until you sync

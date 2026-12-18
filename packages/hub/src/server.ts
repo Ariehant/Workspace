@@ -6,7 +6,8 @@
  * - `WS  /api/sync/<workspace>`: sync (the desktop holds every doc, as with a server).
  * - `HEAD/GET/PUT /api/workspaces/<workspace>/files/<id>`: attachments.
  * - `GET /hub/info`, `POST /hub/workspaces`, `POST /hub/shutdown`.
- * - `POST /hub/upstream/<workspace>` (the server and token, from the app), `POST /hub/sync/<id>`
+ * - `POST /hub/upstream/<workspace>` (the server and token, from the app; `DELETE` while it
+ *   pauses syncing), `POST /hub/sync/<id>`
  *   (Sync now) and `GET /hub/status/<id>`: see `upstream.ts`.
  *
  * Every request needs the token from `hub.json` (readable by this user only), and a `Host`
@@ -273,6 +274,10 @@ export async function startHub(options: HubOptions): Promise<RunningHub> {
           token: secret,
           deviceId,
         });
+        return json(res, 200, upstream.status(workspaceId));
+      }
+      if (action === 'upstream' && method === 'DELETE') {
+        upstream.unlink(workspaceId);
         return json(res, 200, upstream.status(workspaceId));
       }
       if (action === 'sync' && method === 'POST') {

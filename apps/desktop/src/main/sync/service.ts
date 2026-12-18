@@ -56,6 +56,8 @@ import { SecretSlot, secretPolicy, type StoredSecret } from '../secrets';
 const CONFIG = 'sync.config';
 const ACCOUNT = 'sync.account';
 const TOKEN = 'sync.token';
+/** Syncing is paused (still signed in, the workspace kept): nothing goes to or comes from the server. */
+const PAUSED = 'sync.paused';
 /**
  * This database's workspace on the local hub. A sync setting (`sync.`), so a backup leaves it
  * out: a restored workspace starts a new one on the hub instead of taking back the hub's log
@@ -222,6 +224,11 @@ export class SyncService {
     return this.deps.store.getSetting<StoredAccount>(ACCOUNT) ?? null;
   }
 
+  /** Syncing is paused (see `pause`). */
+  get paused(): boolean {
+    return !!this.config && this.deps.store.getSetting<boolean>(PAUSED) === true;
+  }
+
   /** Null if signed out, or the keyring changed (another login, a reinstall): sign in again. */
   private get token(): string | null {
     return this.tokenSlot.get();
@@ -303,11 +310,13 @@ export class SyncService {
     const insecure = config ? this.insecure : null;
     const state: SyncInfo['state'] = !config
       ? 'off'
-      : insecure
-        ? 'error'
-        : !this.token
-          ? 'unauthorized'
-          : s.state;
+      : this.paused
+        ? 'paused'
+        : insecure
+          ? 'error'
+          : !this.token
+            ? 'unauthorized'
+            : s.state;
     const pending = config
       ? store.outboxCount() + (viaHub ? (this.hubStatus?.pending ?? 0) : 0)
       : 0;
@@ -320,13 +329,15 @@ export class SyncService {
       account: account ? { email: account.email, name: account.name } : null,
       workspace: config ? { id: config.workspaceId, name: config.workspaceName } : null,
       state,
-      reason: insecure
-        ? insecure
-        : s.state === 'offline' || s.state === 'unauthorized' || s.state === 'error'
-          ? s.reason
-          : config && !this.token
-            ? 'Sign in again to keep syncing.'
-            : this.syncError,
+      reason: this.paused
+        ? null
+        : insecure
+          ? insecure
+          : s.state === 'offline' || s.state === 'unauthorized' || s.state === 'error'
+            ? s.reason
+            : config && !this.token
+              ? 'Sign in again to keep syncing.'
+              : this.syncError,
       retryAt: s.state === 'offline' ? s.retryAt : null,
       pending,
       files: config ? store.unsyncedFileCount() : 0,
@@ -392,12 +403,47 @@ export class SyncService {
    * on one), or straight to the server with the hub off.
    */
   private connect() {
-    if (this.config && !hubEnabled()) return this.connectServer();
+    if (this.config && !hubEnabled()) {
+      if (!this.paused) return this.connectServer();
+      // Paused: changes wait in the outbox.
+      this.stop();
+      this.deps.manager.setOutbox(true);
+      return;
+    }
     this.stop();
     // Queue changes from now on: the hub may take a moment to start.
     this.deps.manager.setOutbox(true);
     void this.startHub();
-    if (this.config) this.openSignal();
+    // Paused: the hub still serves this computer's apps, but doesn't reach the server.
+    if (this.config && !this.paused) this.openSignal();
+  }
+
+  /**
+   * Pause syncing: still signed in, the workspace kept, but nothing goes to or comes from the
+   * server (changes wait on this computer) until `resume`. Kept across restarts.
+   */
+  async pause(): Promise<Result> {
+    const config = this.config;
+    if (!config) return { error: 'This workspace isn’t on a server.' };
+    this.deps.store.setSetting(PAUSED, true);
+    const link = this.hubLink;
+    if (hubEnabled() && link) {
+      // The hub stops reaching the server too.
+      await hubRequest(link, 'DELETE', `/hub/upstream/${config.workspaceId}`).catch(
+        (error: unknown) => console.warn('hub: unlinking the server failed:', message(error)),
+      );
+    }
+    this.connect();
+    this.emit();
+    return { ok: true };
+  }
+
+  resume(): Result {
+    if (!this.config) return { error: 'This workspace isn’t on a server.' };
+    this.deps.store.deleteSetting(PAUSED);
+    this.connect();
+    this.emit();
+    return { ok: true };
   }
 
   private connectServer() {
@@ -504,7 +550,7 @@ export class SyncService {
     const token = this.token;
     const link = this.hubLink;
     if (!config || !account || !token || !link || this.target?.kind !== 'hub') return;
-    if (this.insecure) return;
+    if (this.insecure || this.paused) return;
     try {
       this.hubStatus = await hubRequest<HubSyncStatus>(
         link,
@@ -548,6 +594,7 @@ export class SyncService {
   syncNow(): Promise<Result> {
     const config = this.config;
     if (!config) return Promise.resolve({ error: 'This workspace isn’t on a server.' });
+    if (this.paused) return Promise.resolve({ error: 'Syncing is paused. Resume it first.' });
     if (!hubEnabled()) {
       this.retryNow();
       return Promise.resolve({ ok: true });
@@ -970,6 +1017,7 @@ export class SyncService {
     store.clearSyncedFiles();
     store.deleteSetting(CONFIG);
     store.deleteSetting(SYNC_CURSOR);
+    store.deleteSetting(PAUSED);
   }
 
   // --- Attachments ---------------------------------------------------------------------
