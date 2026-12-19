@@ -54,6 +54,12 @@ are on this branch; none of them is in the app yet (see the README's status tabl
 
   Those are refused, and every merge is checked again before it is stored. A sealed (blind)
   hub never parses Yjs at all: it checks only the envelope framing.
+- **ws-hub** answers only on 127.0.0.1, only with the token from `hub.json` (0600, compared
+  in constant time) and only for a `Host` of 127.0.0.1 or localhost at its port, so neither
+  another user nor a web page (DNS rebinding) can talk to it. Its update log, doc scopes and
+  attachments are in the encrypted store; attachments are encrypted as they arrive, so no
+  plaintext copy touches the disk. One hub per folder, by an OS file lock that a crashed hub
+  can't leave held.
 - **fast/ and ws-fast**: C/C++ is built hardened, fuzzed with libFuzzer, and run under ASan and
   UBSan in CI. Its Rust wrapper passes exact lengths and clamps what comes back, and property
   tests check it gives the same answers as the pure-Rust code. It is off by default (see the

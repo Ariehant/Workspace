@@ -29,8 +29,10 @@ use rusqlite::{Connection, OptionalExtension, params};
 use ws_crypto::file::{self as stream, FileKey};
 use zeroize::{Zeroize, Zeroizing};
 
+pub mod hub;
 pub mod vault;
 
+pub use hub::{FROM_SERVER, HubFile, HubRow, HubWorkspace, NewHubRow, UpstreamState};
 pub use vault::{SlotKind, Unlock, Vault};
 
 const DB_FILE: &str = "workspace.db";
@@ -196,6 +198,43 @@ const MIGRATIONS: &[&str] = &[
     );
     CREATE TABLE sync_files (file_id TEXT PRIMARY KEY);
     ",
+    // 2: the local hub's logs (see `hub`), as main's packages/hub keeps them.
+    "
+    CREATE TABLE hub_workspaces (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL DEFAULT '',
+      last_seq INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      upstream TEXT,
+      upstream_cursor INTEGER NOT NULL DEFAULT 0,
+      pushed_seq INTEGER NOT NULL DEFAULT 0,
+      last_synced_at INTEGER,
+      scopes TEXT
+    );
+    CREATE TABLE hub_updates (
+      workspace_id TEXT NOT NULL REFERENCES hub_workspaces (id),
+      seq INTEGER NOT NULL,
+      doc_id TEXT NOT NULL,
+      data BLOB NOT NULL,
+      device_id TEXT,
+      PRIMARY KEY (workspace_id, seq)
+    ) WITHOUT ROWID;
+    CREATE INDEX hub_updates_doc ON hub_updates (workspace_id, doc_id, seq);
+    CREATE TABLE hub_doc_scopes (
+      workspace_id TEXT NOT NULL,
+      doc_id TEXT NOT NULL,
+      scope TEXT NOT NULL,
+      PRIMARY KEY (workspace_id, doc_id)
+    ) WITHOUT ROWID;
+    CREATE TABLE hub_files (
+      workspace_id TEXT NOT NULL REFERENCES hub_workspaces (id),
+      id TEXT NOT NULL,
+      file_id TEXT NOT NULL UNIQUE REFERENCES files (id),
+      uploaded INTEGER NOT NULL DEFAULT 0,
+      added_at INTEGER NOT NULL,
+      PRIMARY KEY (workspace_id, id)
+    ) WITHOUT ROWID;
+    ",
 ];
 
 /// A saved version of a doc.
@@ -231,7 +270,7 @@ impl fmt::Debug for Store {
     }
 }
 
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
@@ -504,44 +543,47 @@ impl Store {
         if self.file_info(id)?.is_some() {
             return Err(Error::Exists);
         }
-        let key = FileKey::generate()?;
-        let disk_name = random_name()?;
-        let path = self.dir.join(FILES_DIR).join(&disk_name);
-        let tmp = path.with_extension("part");
-        let size = {
-            let f = fs::File::create(&tmp)?;
-            vault::restrict(&f)?;
-            let mut w = std::io::BufWriter::new(f);
-            let size = stream::seal_stream(&key, content, &mut w)?;
-            let f = w.into_inner().map_err(|e| Error::Io(e.into_error()))?;
-            f.sync_all()?;
-            size
-        };
-        fs::rename(&tmp, &path)?;
+        let sealed = seal_file(&self.dir, content)?;
+        self.add_sealed_file(id, name, mime, sealed)
+    }
+
+    /// The store's folder (for [`seal_file`], which needs no database).
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Records a file sealed with [`seal_file`] under `id`.
+    pub fn add_sealed_file(
+        &mut self,
+        id: &str,
+        name: &str,
+        mime: &str,
+        mut sealed: SealedFile,
+    ) -> Result<FileInfo> {
+        if sealed.dir != self.dir {
+            return Err(Error::Invalid("sealed for another store"));
+        }
         let info = FileInfo {
             id: id.to_owned(),
             name: name.to_owned(),
             mime: mime.to_owned(),
-            size,
+            size: sealed.size,
             created_at: now(),
         };
-        let stored = self.db.execute(
+        self.db.execute(
             "INSERT INTO files (id, name, mime, size, created_at, disk_name, file_key)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 info.id,
                 info.name,
                 info.mime,
-                i64::try_from(size).map_err(|_| Error::Invalid("file too large"))?,
+                i64::try_from(sealed.size).map_err(|_| Error::Invalid("file too large"))?,
                 info.created_at,
-                disk_name,
-                key_bytes(&key)?.as_slice()
+                sealed.disk_name,
+                key_bytes(&sealed.key)?.as_slice()
             ],
-        );
-        if let Err(e) = stored {
-            let _ = fs::remove_file(&path);
-            return Err(e.into());
-        }
+        )?;
+        sealed.kept = true;
         Ok(info)
     }
 
@@ -567,9 +609,17 @@ impl Store {
     /// Decrypts an attachment to `out`. On [`Error::Corrupt`] what was written must be
     /// thrown away (the file on disk was changed or cut).
     pub fn read_file(&self, id: &str, out: impl Write) -> Result<u64> {
+        self.open_file(id)?.read_to(out)
+    }
+
+    /// What it takes to decrypt an attachment later, without the database (for streaming
+    /// a big file while the store serves other callers).
+    pub fn open_file(&self, id: &str) -> Result<OpenFile> {
         let (disk_name, key) = self.file_secret(id)?;
-        let f = fs::File::open(self.dir.join(FILES_DIR).join(disk_name))?;
-        Ok(stream::open_stream(&key, std::io::BufReader::new(f), out)?)
+        Ok(OpenFile {
+            path: self.dir.join(FILES_DIR).join(disk_name),
+            key,
+        })
     }
 
     pub fn delete_file(&mut self, id: &str) -> Result<()> {
@@ -595,6 +645,100 @@ impl Store {
             return Err(Error::Corrupt);
         }
         Ok((disk_name, FileKey::from_bytes(&raw)?))
+    }
+}
+
+/// An attachment encrypted to disk but not yet recorded: removed again if dropped before
+/// [`Store::add_sealed_file`] keeps it.
+pub struct SealedFile {
+    dir: PathBuf,
+    disk_name: String,
+    key: FileKey,
+    size: u64,
+    kept: bool,
+}
+
+impl SealedFile {
+    /// Plaintext size.
+    pub fn size(&self) -> u64 {
+        self.size
+    }
+}
+
+impl fmt::Debug for SealedFile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SealedFile")
+            .field("size", &self.size)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for SealedFile {
+    fn drop(&mut self) {
+        if !self.kept {
+            let _ = fs::remove_file(self.dir.join(FILES_DIR).join(&self.disk_name));
+        }
+    }
+}
+
+/// Encrypts `content` into a new file of the store in `dir`, under a fresh key. Needs no
+/// database, so it can run while the store does other work.
+pub fn seal_file(dir: &Path, content: impl Read) -> Result<SealedFile> {
+    let key = FileKey::generate()?;
+    let disk_name = random_name()?;
+    let path = dir.join(FILES_DIR).join(&disk_name);
+    let tmp = path.with_extension("part");
+    let sealed = (|| -> Result<u64> {
+        let f = fs::File::create(&tmp)?;
+        vault::restrict(&f)?;
+        let mut w = std::io::BufWriter::new(f);
+        let size = stream::seal_stream(&key, content, &mut w)?;
+        let f = w.into_inner().map_err(|e| Error::Io(e.into_error()))?;
+        f.sync_all()?;
+        fs::rename(&tmp, &path)?;
+        Ok(size)
+    })();
+    match sealed {
+        Ok(size) => Ok(SealedFile {
+            dir: dir.to_owned(),
+            disk_name,
+            key,
+            size,
+            kept: false,
+        }),
+        Err(e) => {
+            let _ = fs::remove_file(&tmp);
+            Err(e)
+        }
+    }
+}
+
+/// An attachment ready to decrypt (see [`Store::open_file`]).
+pub struct OpenFile {
+    path: PathBuf,
+    key: FileKey,
+}
+
+impl fmt::Debug for OpenFile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OpenFile").finish_non_exhaustive()
+    }
+}
+
+impl OpenFile {
+    /// Removes the encrypted bytes (its record is already gone).
+    pub(crate) fn remove(self) {
+        let _ = fs::remove_file(&self.path);
+    }
+
+    /// Decrypts to `out`. On [`Error::Corrupt`] what was written must be thrown away.
+    pub fn read_to(self, out: impl Write) -> Result<u64> {
+        let f = fs::File::open(&self.path)?;
+        Ok(stream::open_stream(
+            &self.key,
+            std::io::BufReader::new(f),
+            out,
+        )?)
     }
 }
 

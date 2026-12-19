@@ -17,7 +17,7 @@ napi-rs (desktop, hub), WASM (web), or as a process (the SSH gateway).
 | `crates/ws-store` | Rust + SQLCipher | Encrypted `workspace.db` (updates, outbox, settings, versions) and attachments; key vault with machine / passphrase / recovery slots, rekey, wipe after N failures | ✅ no-plaintext-on-disk, tamper and `kill -9` crash tests |
 | `fast/` + `crates/ws-fast` | C++20 (hardened) + Rust | FastCDC content-defined chunking, with a pure-Rust twin | ✅ ASan/UBSan, libFuzzer, clang-tidy, C++ ≡ Rust property tests; Rust is the default (see below) |
 | `crates/ws-sync` | Rust, no `unsafe` | The sync hub of main's `packages/sync` (`SyncHub`), over plain Yjs or sealed updates for a blind server; a bounded Yjs update validator in front of `yrs` | 🚧 Phase 3: 17 hub tests, Yjs vectors from main's `yjs`, fuzz target |
-| `crates/ws-hub` | Rust | The local hub as a memory-safe daemon, syncing sealed updates | Phase 3 |
+| `crates/ws-hub` | Rust, no `unsafe` | The local hub as a daemon on 127.0.0.1 (axum): sync, attachments, `hub.json`/`hub.lock`, idle exit; its log and attachments in the encrypted store | 🚧 Phase 3: token + `Host` checks, encryption-at-rest and shutdown tests; upstream E2E sync next |
 | `go/sshgate` | Go | The SSH gateway and VPS relay on `x/crypto/ssh`, as an unprivileged process | Phase 4 |
 | `crates/ws-ffi` | Rust → C ABI | One header for Go, C++, Node (napi-rs) and WASM | Phase 5 |
 
@@ -33,6 +33,13 @@ cargo deny check                             # advisories, licences, sources
 cargo +nightly miri test -p ws-proto --lib   # undefined-behaviour check
 cd crates/ws-proto/fuzz && cargo +nightly fuzz run decode_client corpus/decode_client seeds/decode_client
 cd crates/ws-sync/fuzz && cargo +nightly fuzz run yjs_update corpus/yjs_update seeds/yjs_update -- -rss_limit_mb=1024
+```
+
+Run the hub (the machine secret, 64 hex characters, comes on stdin; the app gets it from the
+OS keyring):
+
+```sh
+cargo run -p ws-hub --release -- --dir /tmp/hub --port 0 < secret.hex
 ```
 
 The C/C++ side builds with CMake presets (`release` clang, `gcc`, `sanitize` ASan+UBSan,
