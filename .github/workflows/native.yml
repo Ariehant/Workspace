@@ -1,0 +1,93 @@
+name: native
+
+# The secure-core branch: Rust (and later Go and C/C++) parts, checked on every push.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  rust:
+    name: Rust (fmt, clippy, test)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+      - name: Release build (overflow checks stay on)
+        run: cargo test --workspace --locked --release
+
+  deny:
+    name: cargo deny (advisories, licences, sources)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - run: cargo install cargo-deny --locked --version 0.22.3
+      - run: cargo deny check
+
+  miri:
+    name: Miri (undefined behaviour)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - run: rustup toolchain install nightly --profile minimal --component miri,rust-src
+      - run: cargo +nightly miri setup
+      - run: cargo +nightly miri test -p ws-proto --lib
+      - run: cargo +nightly miri test -p ws-crypto --test e2e keyring
+        env:
+          MIRIFLAGS: -Zmiri-disable-isolation
+
+  fuzz:
+    name: Fuzz (60 s per decoder)
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [decode_client, decode_server]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - run: rustup toolchain install nightly --profile minimal
+      - run: cargo install cargo-fuzz --locked
+      - working-directory: crates/ws-proto/fuzz
+        run: |
+          mkdir -p corpus/${{ matrix.target }}
+          cargo +nightly fuzz run ${{ matrix.target }} corpus/${{ matrix.target }} seeds/${{ matrix.target }} -- -max_total_time=60
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fuzz-${{ matrix.target }}
+          path: crates/ws-proto/fuzz/artifacts
+
+  vectors:
+    name: Protocol vectors match main's TypeScript codec
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: main
+          path: main
+          sparse-checkout: |
+            packages/sync
+            pnpm-lock.yaml
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+      - name: Install lib0 (the codec's only dependency), at main's locked version
+        run: |
+          version=$(grep -oE "^  lib0@[0-9.]+" main/pnpm-lock.yaml | head -1 | cut -d@ -f2)
+          npm install --prefix "$RUNNER_TEMP/lib0" --no-save "lib0@$version"
+          mkdir -p main/node_modules
+          ln -s "$RUNNER_TEMP/lib0/node_modules/lib0" main/node_modules/lib0
+      - run: node --experimental-transform-types --no-warnings tools/gen-vectors.mjs main
+      - name: The vectors in this branch are what main makes
+        run: git diff --exit-code -- testdata/proto

@@ -1,0 +1,62 @@
+# Threat model
+
+What the secure core defends against, what each part promises, and what it does not. The parts
+are on this branch; none of them is in the app yet (see the README's status table).
+
+## What we protect
+
+- **Content**: pages, databases, comments (Yjs updates) and attachments.
+- **Keys**: each device's own keys, and the scope keys that open content.
+- **Integrity**: who wrote what, and that nothing was changed, moved, dropped or replayed into
+  another doc.
+
+## Who we defend against
+
+| Adversary | Today on main | With the secure core |
+| --- | --- | --- |
+| **A curious or compromised server** (or whoever holds its disk, backups, or S3 bucket) | Reads every page and file. | In an encrypted scope it stores ciphertext, key envelopes and signatures. It can't read content and can't forge or move an update (a signature check fails). |
+| **The VPS relay** | Sees only SSH-encrypted bytes. | Same, plus the content inside is E2E-encrypted. |
+| **A stolen laptop, powered off** | `workspace.db` and attachments are plaintext on disk. | Phase 2: the database (SQLCipher) and attachments (STREAM) are encrypted; the key is wrapped by the OS keyring and, optionally, the app lock passphrase (Argon2id). |
+| **A stolen laptop, unlocked and running** | Everything. | Still everything the app has open; the lock closes keys after idle time (Phase 2). Out of scope beyond that. |
+| **A removed member** | Loses server access; keeps their local copy. | Same, and after the new epoch they can't read anything written later, even with a copy of the server's data. |
+| **A malicious member** | Can do whatever their role allows. | Same. They can't pose as another member's device (updates are signed). |
+| **A malicious peer sending crafted bytes** (to the server, hub or desktop) | Parsed in JavaScript (memory safe, but a crash or a bug in limits takes the process down). | Parsed in Rust with no `unsafe`: every length checked, nothing reserved from a claimed count, fuzzed in CI. |
+
+## What each part promises
+
+- **ws-proto** decodes any bytes without panicking or allocating more than the bytes it was
+  given. It accepts exactly what the TypeScript decoder accepts, except integers past 2^53 − 1
+  (which JavaScript can't hold exactly). The vectors in `testdata/proto` come from main's
+  encoder and are checked in CI.
+- **ws-crypto**:
+  - An update opens only with the right scope key, for the workspace and doc it was sealed for,
+    with its author's signature intact. Any changed bit, cut or extension is refused.
+  - A key envelope opens only on the device it names, and says which device made it.
+  - A file opens only whole: chunks can't be dropped, reordered or added.
+  - The passphrase lock can't be weakened by editing its stored settings, and refuses settings
+    that would make unlocking hang.
+  - Secrets are zeroized when dropped and never printed by `Debug`.
+
+## What it does not promise (yet)
+
+- **Who is a member is still the server's word.** A malicious server could add a device of its
+  own to a scope, and an admin's device would hand it the key. The planned defence:
+  - every member device is listed in a membership log that admin devices sign;
+  - people can compare **safety codes** (`DevicePublic::safety_code`) for the devices they
+    share a scope with.
+
+  Until then, E2E protects against a server that is *read-only compromised* (a leaked backup,
+  a stolen disk) better than against one that is actively malicious.
+- **Metadata stays visible.** The server still sees:
+  - doc ids, scope ids, sizes and timing;
+  - which device wrote each update;
+  - which files are the same within a scope (file ids are keyed per scope, so not across scopes).
+- **No forward secrecy inside an epoch.** Anyone holding an epoch's key reads all of that
+  epoch. Epochs change when someone loses access; time-based rotation can be added later.
+- **Server-side features can't read encrypted scopes.** That covers search, publishing,
+  AI/MCP, automations, forms, link previews and server-side compaction. So encryption is per
+  scope and opt-in ("Encrypted teamspace").
+- **Side channels** are left to the libraries (RustCrypto, dalek, hpke), which aim for constant
+  time; `cargo deny` fails CI on any published advisory against them.
+- **Post-quantum**: envelopes use X25519 today. The format has a suite byte; adding X-Wing
+  (ML-KEM-768 + X25519, already in the `hpke` crate) is a new suite, not a new format.

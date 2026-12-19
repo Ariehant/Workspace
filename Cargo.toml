@@ -1,0 +1,39 @@
+[workspace]
+resolver = "3"
+members = ["crates/ws-proto", "crates/ws-crypto"]
+exclude = ["crates/ws-proto/fuzz"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+indexing_slicing = "warn"
+arithmetic_side_effects = "warn"
+
+[profile.release]
+overflow-checks = true
+panic = "abort"
+lto = "thin"
+
+[profile.dev]
+overflow-checks = true
+
+# Argon2 and BLAKE3 are slow unoptimised; keep tests quick.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
+[profile.dev.package.blake3]
+opt-level = 3
