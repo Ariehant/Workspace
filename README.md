@@ -14,8 +14,8 @@ napi-rs (desktop, hub), WASM (web), or as a process (the SSH gateway).
 | --- | --- | --- | --- |
 | `crates/ws-proto` | Rust, no `unsafe` | Sync protocol v8, byte-for-byte with main's `packages/sync` | ✅ vectors from the TS encoder, property tests, 2 fuzz targets |
 | `crates/ws-crypto` | Rust, no `unsafe` | E2E: device keys, scope keys and epochs, HPKE envelopes, signed sealed updates, STREAM files, Argon2id lock, recovery key | ✅ RFC 9180 and RFC 8032 known-answer tests, tamper tests, blind-server round trip |
-| `crates/ws-store` | Rust + SQLCipher | Encrypted `workspace.db` and attachments | Phase 2 |
-| `fast/` | C/C++ (hardened) | FastCDC chunking, zstd, BLAKE3 SIMD: kept only where benchmarks win | Phase 2 |
+| `crates/ws-store` | Rust + SQLCipher | Encrypted `workspace.db` (updates, outbox, settings, versions) and attachments; key vault with machine / passphrase / recovery slots, rekey, wipe after N failures | ✅ no-plaintext-on-disk, tamper and `kill -9` crash tests |
+| `fast/` + `crates/ws-fast` | C++20 (hardened) + Rust | FastCDC content-defined chunking, with a pure-Rust twin | ✅ ASan/UBSan, libFuzzer, clang-tidy, C++ ≡ Rust property tests; Rust is the default (see below) |
 | `crates/ws-hub` | Rust | The local hub as a memory-safe daemon, syncing sealed updates | Phase 3 |
 | `go/sshgate` | Go | The SSH gateway and VPS relay on `x/crypto/ssh`, as an unprivileged process | Phase 4 |
 | `crates/ws-ffi` | Rust → C ABI | One header for Go, C++, Node (napi-rs) and WASM | Phase 5 |
@@ -33,6 +33,16 @@ cargo +nightly miri test -p ws-proto --lib   # undefined-behaviour check
 cd crates/ws-proto/fuzz && cargo +nightly fuzz run decode_client corpus/decode_client seeds/decode_client
 ```
 
+The C/C++ side builds with CMake presets (`release` clang, `gcc`, `sanitize` ASan+UBSan,
+`fuzz` libFuzzer):
+
+```sh
+cd fast && cmake --preset sanitize && cmake --build --preset sanitize && ctest --preset sanitize
+cmake --preset fuzz && cmake --build --preset fuzz && ./build/fuzz/fastcdc_fuzz -max_total_time=60
+cargo test -p ws-fast --features cpp        # the C++ backend must match the Rust one
+cargo bench -p ws-fast --features cpp       # C++ vs Rust
+```
+
 The protocol vectors come from main's TypeScript codec. To regenerate them:
 
 ```sh
@@ -43,9 +53,28 @@ CI (`.github/workflows/native.yml`) runs all of the above on every push. It also
 vectors here still match what main's encoder makes, so a protocol change on main shows up
 as a failing check here.
 
+## C/C++ vs Rust: benchmarks
+
+The plan was to keep a C/C++ path only where it clearly beats Rust. The numbers so far:
+
+| Work | C/C++ | Pure Rust | Kept as default |
+| --- | --- | --- | --- |
+| FastCDC, 16 MiB of random bytes, 8 KiB average chunks | 1.43 GiB/s (`fast/src/fastcdc.cpp`, clang -O3) | **1.57 GiB/s** (`ws_fast::reference`) | Rust |
+
+(`cargo bench -p ws-fast --features cpp`, one core of a 2.1 GHz Xeon. The loop is one
+dependent shift-add per byte, so neither language has room to pull ahead.) The C++ code stays,
+fuzzed and sanitized, behind the `cpp` feature: it is the reference for C/C++ callers of the
+coming C ABI, and CI checks it still cuts exactly where Rust does.
+
+Two other C candidates from the plan were not added:
+
+- **zstd** is already C: `ws-store` uses it through `zstd-sys`'s vendored, upstream sources.
+- **BLAKE3**: the `blake3` crate already ships the official SIMD (SSE4.1, AVX2, AVX-512, NEON)
+  kernels, so a separate C build would only add a second copy.
+
 ## Rules for code on this branch
 
-- No `unsafe` outside `ws-ffi` and the `fast/` bindings. Each crate says
+- No `unsafe` outside `ws-ffi` and `ws-fast`'s `cpp` feature. Each crate says
   `#![forbid(unsafe_code)]`, and every `unsafe` block that is allowed has a `// SAFETY:` note.
 - Decoders never panic and never trust a length: clippy denies `unwrap`, `expect`, indexing and
   unchecked arithmetic in library code. Release builds keep overflow checks on and abort on
@@ -53,9 +82,10 @@ as a failing check here.
 - Use only well-reviewed cryptography crates (RustCrypto, dalek, hpke), with no home-made
   primitives. Every format has a version byte.
 - Secrets are zeroized on drop and never printed by `Debug`.
-- C/C++ is built with `-fstack-protector-strong -D_FORTIFY_SOURCE=3 -fPIE -pie -Wl,-z,relro,-z,now
-  -ftrivial-auto-var-init=zero -fcf-protection`, runs under ASan and UBSan in CI, and has a
-  libFuzzer target per module.
+- C/C++ is built with `-Wall -Wextra -Wpedantic -Wconversion -Werror -fstack-protector-strong
+  -fstack-clash-protection -D_FORTIFY_SOURCE=3 -Wl,-z,relro,-z,now -ftrivial-auto-var-init=zero
+  -fcf-protection`, runs under ASan and UBSan in CI, passes clang-tidy, and has a libFuzzer
+  target per module.
 
 ## Licence
 

@@ -1,0 +1,26 @@
+[package]
+name = "ws-store"
+description = "Workspace's local store, encrypted at rest: SQLCipher database and STREAM-encrypted attachments"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Build OpenSSL (SQLCipher's crypto) from source instead of linking the system's libcrypto:
+# for app bundles that shouldn't depend on what the machine has.
+vendored-openssl = ["rusqlite/bundled-sqlcipher-vendored-openssl"]
+
+[dependencies]
+rusqlite = { version = "0.44", features = ["bundled-sqlcipher"] }
+zstd = { version = "0.14", default-features = false }
+ws-crypto = { path = "../ws-crypto" }
+zeroize = "1.9"
+getrandom = "0.4"
+
+[dev-dependencies]
+tempfile = "3"

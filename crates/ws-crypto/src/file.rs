@@ -47,6 +47,15 @@ impl FileKey {
     pub fn generate() -> Result<Self> {
         Ok(FileKey(random()?))
     }
+    /// For keeping the key somewhere already encrypted (the store's database).
+    pub fn to_bytes(&self) -> zeroize::Zeroizing<[u8; 32]> {
+        zeroize::Zeroizing::new(self.0)
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        Ok(FileKey(bytes.try_into().map_err(|_| Error::Malformed)?))
+    }
+
     fn stream_key(&self) -> Result<zeroize::Zeroizing<[u8; 32]>> {
         subkey(&self.0, b"file-stream")
     }

@@ -16,8 +16,8 @@ are on this branch; none of them is in the app yet (see the README's status tabl
 | --- | --- | --- |
 | **A curious or compromised server** (or whoever holds its disk, backups, or S3 bucket) | Reads every page and file. | In an encrypted scope it stores ciphertext, key envelopes and signatures. It can't read content and can't forge or move an update (a signature check fails). |
 | **The VPS relay** | Sees only SSH-encrypted bytes. | Same, plus the content inside is E2E-encrypted. |
-| **A stolen laptop, powered off** | `workspace.db` and attachments are plaintext on disk. | Phase 2: the database (SQLCipher) and attachments (STREAM) are encrypted; the key is wrapped by the OS keyring and, optionally, the app lock passphrase (Argon2id). |
-| **A stolen laptop, unlocked and running** | Everything. | Still everything the app has open; the lock closes keys after idle time (Phase 2). Out of scope beyond that. |
+| **A stolen laptop, powered off** | `workspace.db` and attachments are plaintext on disk. | ✅ `ws-store`: the database (SQLCipher, AES-256 pages with HMAC, WAL included) and attachments (STREAM, a key per file, random names) are encrypted. One random database key sits in `store.key`, wrapped by a machine secret (OS keyring / `safeStorage`), the app lock passphrase (Argon2id) and the recovery key. Optional wipe after N failed unlocks. |
+| **A stolen laptop, unlocked and running** | Everything. | Still everything the app has open; the lock should close keys after idle time (the hub, Phase 3). Out of scope beyond that. |
 | **A removed member** | Loses server access; keeps their local copy. | Same, and after the new epoch they can't read anything written later, even with a copy of the server's data. |
 | **A malicious member** | Can do whatever their role allows. | Same. They can't pose as another member's device (updates are signed). |
 | **A malicious peer sending crafted bytes** (to the server, hub or desktop) | Parsed in JavaScript (memory safe, but a crash or a bug in limits takes the process down). | Parsed in Rust with no `unsafe`: every length checked, nothing reserved from a claimed count, fuzzed in CI. |
@@ -36,6 +36,17 @@ are on this branch; none of them is in the app yet (see the README's status tabl
   - The passphrase lock can't be weakened by editing its stored settings, and refuses settings
     that would make unlocking hang.
   - Secrets are zeroized when dropped and never printed by `Debug`.
+- **ws-store**:
+  - Nothing in `workspace.db`, its WAL or `files/` is readable without the database key
+    (tested by searching the files for a known marker).
+  - A wrong key, a changed byte in the key file, or a changed or cut attachment is refused.
+  - A crash at any point (tested with `kill -9` mid-write) leaves a database that passes
+    `integrity_check`, with every update and its outbox entry written together or not at all.
+  - Rekeying changes the database key and rewraps it in every slot.
+- **fast/ and ws-fast**: C/C++ is built hardened, fuzzed with libFuzzer, and run under ASan and
+  UBSan in CI. Its Rust wrapper passes exact lengths and clamps what comes back, and property
+  tests check it gives the same answers as the pure-Rust code. It is off by default (see the
+  README's benchmarks), so the default build has no C/C++ of ours and no `unsafe`.
 
 ## What it does not promise (yet)
 
@@ -56,6 +67,15 @@ are on this branch; none of them is in the app yet (see the README's status tabl
 - **Server-side features can't read encrypted scopes.** That covers search, publishing,
   AI/MCP, automations, forms, link previews and server-side compaction. So encryption is per
   scope and opt-in ("Encrypted teamspace").
+- **The machine slot is as strong as the OS account.** With only the machine slot, anyone who
+  can log in as the user (or read the keyring) opens the store. Turning on the app lock and
+  removing the machine slot makes the passphrase the only everyday way in.
+- **The failed-unlock counter lives in `store.key`.** Someone with the disk can copy the file
+  and guess offline; the wipe only stops guessing through the app. Argon2id (64 MiB, 3 passes
+  by default) is what slows offline guessing.
+- **Wiping is best effort on SSDs.** The key file is zero-overwritten and deleted, but flash
+  wear levelling can keep old blocks. Without the key the database is still unreadable, as long
+  as no other slot's secret is known.
 - **Side channels** are left to the libraries (RustCrypto, dalek, hpke), which aim for constant
   time; `cargo deny` fails CI on any published advisory against them.
 - **Post-quantum**: envelopes use X25519 today. The format has a suite byte; adding X-Wing

@@ -1,6 +1,6 @@
 name: native
 
-# The secure-core branch: Rust (and later Go and C/C++) parts, checked on every push.
+# The secure-core branch: Rust and C/C++ (and later Go) parts, checked on every push.
 on:
   push:
   pull_request:
@@ -25,6 +25,10 @@ jobs:
       - run: cargo test --workspace --locked
       - name: Release build (overflow checks stay on)
         run: cargo test --workspace --locked --release
+      - name: ws-fast with the C++ backend (must match the Rust reference)
+        run: |
+          cargo clippy -p ws-fast --all-targets --features cpp --locked -- -D warnings
+          cargo test -p ws-fast --features cpp --locked --release
 
   deny:
     name: cargo deny (advisories, licences, sources)
@@ -66,6 +70,54 @@ jobs:
         with:
           name: fuzz-${{ matrix.target }}
           path: crates/ws-proto/fuzz/artifacts
+
+  cpp:
+    name: C/C++ (${{ matrix.preset }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [release, gcc, sanitize]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build clang-18 libclang-rt-18-dev
+      - working-directory: fast
+        run: |
+          cmake --preset ${{ matrix.preset }}
+          cmake --build --preset ${{ matrix.preset }}
+          ctest --preset ${{ matrix.preset }}
+        env:
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+          ASAN_OPTIONS: detect_leaks=1:strict_string_checks=1:detect_stack_use_after_return=1
+
+  cpp-tidy:
+    name: C/C++ clang-tidy
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build clang-18 clang-tidy-18
+      - working-directory: fast
+        run: |
+          cmake --preset release
+          clang-tidy-18 -p build/release src/fastcdc.cpp tests/fastcdc_test.cpp fuzz/fastcdc_fuzz.cpp
+
+  cpp-fuzz:
+    name: C/C++ fuzz (60 s, libFuzzer + ASan + UBSan)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build clang-18 libclang-rt-18-dev
+      - working-directory: fast
+        run: |
+          cmake --preset fuzz
+          cmake --build --preset fuzz
+          mkdir -p corpus artifacts
+          ./build/fuzz/fastcdc_fuzz corpus -max_total_time=60 -artifact_prefix=artifacts/
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fuzz-fastcdc
+          path: fast/artifacts
 
   vectors:
     name: Protocol vectors match main's TypeScript codec

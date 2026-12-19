@@ -12,8 +12,8 @@
 //!   its workspace, doc, scope and epoch, and signed by the device that wrote it.
 //! - [`file`]: attachments in 64 KiB authenticated chunks (STREAM), each file under its own
 //!   random key, which is itself wrapped under the scope key.
-//! - [`lock`] and [`recovery`]: the device's secrets at rest, wrapped by a passphrase
-//!   (Argon2id) or by a printable recovery key.
+//! - [`lock`], [`recovery`] and [`keywrap`]: secrets at rest, wrapped by a passphrase
+//!   (Argon2id), a printable recovery key, or a key the OS keyring keeps.
 //!
 //! Secrets are zeroized when dropped and never printed by `Debug`.
 
@@ -26,6 +26,7 @@ mod bytes;
 pub mod device;
 pub mod envelope;
 pub mod file;
+pub mod keywrap;
 pub mod lock;
 pub mod recovery;
 pub mod scope;
