@@ -36,7 +36,8 @@ fn parse_secret(line: &str) -> Option<zeroize::Zeroizing<[u8; 32]>> {
         return None;
     }
     let mut out = zeroize::Zeroizing::new([0u8; 32]);
-    for (byte, pair) in out.iter_mut().zip(hex.chunks_exact(2)) {
+    let (pairs, _) = hex.as_chunks::<2>();
+    for (byte, pair) in out.iter_mut().zip(pairs) {
         let text = std::str::from_utf8(pair).ok()?;
         *byte = u8::from_str_radix(text, 16).ok()?;
     }
