@@ -43,6 +43,17 @@ are on this branch; none of them is in the app yet (see the README's status tabl
   - A crash at any point (tested with `kill -9` mid-write) leaves a database that passes
     `integrity_check`, with every update and its outbox entry written together or not at all.
   - Rekeying changes the database key and rewraps it in every slot.
+- **ws-sync** checks every Yjs update before `yrs` sees it, with a validator that reads a strict
+  subset of what Yjs reads and has a budget (1,000,000 structs and delete ranges, 128 levels of
+  nesting). That matters because `yrs` is not safe on hostile bytes on its own (found by
+  measuring and fuzzing `yrs` 0.28):
+  - 25 crafted bytes make it allocate about 260 MB;
+  - honest-looking updates cost it about 25 bytes per struct to decode and 90 to merge;
+  - clocks past `u32::MAX`, XML hooks, GC structs with flag bits and Yjs 12's JSON content
+    make it panic, misread the bytes or write updates Yjs refuses.
+
+  Those are refused, and every merge is checked again before it is stored. A sealed (blind)
+  hub never parses Yjs at all: it checks only the envelope framing.
 - **fast/ and ws-fast**: C/C++ is built hardened, fuzzed with libFuzzer, and run under ASan and
   UBSan in CI. Its Rust wrapper passes exact lengths and clamps what comes back, and property
   tests check it gives the same answers as the pure-Rust code. It is off by default (see the

@@ -51,25 +51,28 @@ jobs:
           MIRIFLAGS: -Zmiri-disable-isolation
 
   fuzz:
-    name: Fuzz (60 s per decoder)
+    name: Fuzz (60 s, ${{ matrix.target }})
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        target: [decode_client, decode_server]
+        include:
+          - { dir: crates/ws-proto/fuzz, target: decode_client }
+          - { dir: crates/ws-proto/fuzz, target: decode_server }
+          - { dir: crates/ws-sync/fuzz, target: yjs_update }
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - run: rustup toolchain install nightly --profile minimal
       - run: cargo install cargo-fuzz --locked
-      - working-directory: crates/ws-proto/fuzz
+      - working-directory: ${{ matrix.dir }}
         run: |
           mkdir -p corpus/${{ matrix.target }}
-          cargo +nightly fuzz run ${{ matrix.target }} corpus/${{ matrix.target }} seeds/${{ matrix.target }} -- -max_total_time=60
+          cargo +nightly fuzz run ${{ matrix.target }} corpus/${{ matrix.target }} seeds/${{ matrix.target }} -- -max_total_time=60 -rss_limit_mb=1024 -timeout=5
       - if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: fuzz-${{ matrix.target }}
-          path: crates/ws-proto/fuzz/artifacts
+          path: ${{ matrix.dir }}/artifacts
 
   cpp:
     name: C/C++ (${{ matrix.preset }})
@@ -120,7 +123,7 @@ jobs:
           path: fast/artifacts
 
   vectors:
-    name: Protocol vectors match main's TypeScript codec
+    name: Protocol and Yjs vectors match main's TypeScript
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -134,12 +137,15 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
-      - name: Install lib0 (the codec's only dependency), at main's locked version
+      - name: Install lib0 and yjs at main's locked versions
         run: |
-          version=$(grep -oE "^  lib0@[0-9.]+" main/pnpm-lock.yaml | head -1 | cut -d@ -f2)
-          npm install --prefix "$RUNNER_TEMP/lib0" --no-save "lib0@$version"
+          lib0=$(grep -oE "^  lib0@[0-9.]+" main/pnpm-lock.yaml | head -1 | cut -d@ -f2)
+          yjs=$(grep -oE "^  yjs@[0-9.]+" main/pnpm-lock.yaml | head -1 | cut -d@ -f2)
+          npm install --prefix "$RUNNER_TEMP/deps" --no-save "lib0@$lib0" "yjs@$yjs"
           mkdir -p main/node_modules
-          ln -s "$RUNNER_TEMP/lib0/node_modules/lib0" main/node_modules/lib0
+          ln -s "$RUNNER_TEMP/deps/node_modules/lib0" main/node_modules/lib0
+          ln -s "$RUNNER_TEMP/deps/node_modules/yjs" main/node_modules/yjs
       - run: node --experimental-transform-types --no-warnings tools/gen-vectors.mjs main
+      - run: node tools/gen-yjs-vectors.mjs main
       - name: The vectors in this branch are what main makes
-        run: git diff --exit-code -- testdata/proto
+        run: git diff --exit-code -- testdata/proto testdata/yjs

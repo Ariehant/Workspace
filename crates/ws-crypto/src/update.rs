@@ -175,3 +175,55 @@ pub fn open(keys: &Keyring, workspace: &str, doc: &str, bytes: &[u8]) -> Result<
         update,
     })
 }
+
+/// The first byte of a bundle (a sealed update starts with its version, 1).
+pub const BUNDLE: u8 = 0xB1;
+
+/// Several sealed updates of one doc in one blob, oldest first: what a blind server sends
+/// where a plain one would send a merged Yjs update (a catch-up, a doc's state), since it
+/// can't merge what it can't read.
+///
+/// ```text
+/// u8 0xB1 | u32 count | count × (u32 length | sealed update)
+/// ```
+pub fn bundle<'a>(items: impl IntoIterator<Item = &'a [u8]>) -> Result<Vec<u8>> {
+    let mut out = Out::default();
+    out.u8(BUNDLE);
+    let start = out.0.len();
+    out.u32(0);
+    let mut count: u32 = 0;
+    for item in items {
+        // A bundle inside a bundle is flattened, so merging bundles stays one level deep.
+        for one in unbundle(item)? {
+            out.bytes32(one)?;
+            count = count.checked_add(1).ok_or(Error::TooLarge)?;
+        }
+    }
+    if let Some(slot) = out.0.get_mut(start..start.saturating_add(4)) {
+        slot.copy_from_slice(&count.to_be_bytes());
+    }
+    Ok(out.0)
+}
+
+/// The sealed updates in `bytes`: a bundle's items, or `bytes` itself if it is one sealed
+/// update. Each is only checked to parse ([`peek`]), not verified.
+pub fn unbundle(bytes: &[u8]) -> Result<Vec<&[u8]>> {
+    if bytes.first() != Some(&BUNDLE) {
+        peek(bytes)?;
+        return Ok(vec![bytes]);
+    }
+    let mut input = In::new(bytes.get(1..).ok_or(Error::Malformed)?);
+    let count = input.u32()? as usize;
+    // Each item takes at least its 4-byte length: no reserving from a claimed count.
+    if count > input.remaining() / 4 {
+        return Err(Error::Malformed);
+    }
+    let mut items = Vec::with_capacity(count);
+    for _ in 0..count {
+        let item = input.bytes32()?;
+        peek(item)?;
+        items.push(item);
+    }
+    input.end()?;
+    Ok(items)
+}

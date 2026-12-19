@@ -18,6 +18,13 @@ impl Out {
         self.0.extend_from_slice(v);
         self
     }
+    /// u32-length-prefixed bytes.
+    pub(crate) fn bytes32(&mut self, v: &[u8]) -> Result<&mut Self> {
+        let len = u32::try_from(v.len()).map_err(|_| Error::TooLarge)?;
+        self.u32(len);
+        self.0.extend_from_slice(v);
+        Ok(self)
+    }
     /// A length-prefixed id (refused past [`MAX_ID_BYTES`]).
     pub(crate) fn id(&mut self, v: &str) -> Result<&mut Self> {
         let len = u16::try_from(v.len()).map_err(|_| Error::TooLarge)?;
@@ -34,6 +41,16 @@ impl Out {
 pub(crate) struct In<'a>(pub(crate) &'a [u8]);
 
 impl<'a> In<'a> {
+    pub(crate) fn new(bytes: &'a [u8]) -> Self {
+        In(bytes)
+    }
+    pub(crate) fn remaining(&self) -> usize {
+        self.0.len()
+    }
+    pub(crate) fn bytes32(&mut self) -> Result<&'a [u8]> {
+        let len = usize::try_from(self.u32()?).map_err(|_| Error::Malformed)?;
+        self.take(len)
+    }
     pub(crate) fn take(&mut self, n: usize) -> Result<&'a [u8]> {
         let (head, rest) = self.0.split_at_checked(n).ok_or(Error::Malformed)?;
         self.0 = rest;

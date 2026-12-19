@@ -1,0 +1,22 @@
+[package]
+name = "ws-sync-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+ws-sync = { path = ".." }
+yrs = "0.28"
+
+[workspace]
+
+[[bin]]
+name = "yjs_update"
+path = "fuzz_targets/yjs_update.rs"
+test = false
+doc = false
+bench = false

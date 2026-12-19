@@ -16,6 +16,7 @@ napi-rs (desktop, hub), WASM (web), or as a process (the SSH gateway).
 | `crates/ws-crypto` | Rust, no `unsafe` | E2E: device keys, scope keys and epochs, HPKE envelopes, signed sealed updates, STREAM files, Argon2id lock, recovery key | ✅ RFC 9180 and RFC 8032 known-answer tests, tamper tests, blind-server round trip |
 | `crates/ws-store` | Rust + SQLCipher | Encrypted `workspace.db` (updates, outbox, settings, versions) and attachments; key vault with machine / passphrase / recovery slots, rekey, wipe after N failures | ✅ no-plaintext-on-disk, tamper and `kill -9` crash tests |
 | `fast/` + `crates/ws-fast` | C++20 (hardened) + Rust | FastCDC content-defined chunking, with a pure-Rust twin | ✅ ASan/UBSan, libFuzzer, clang-tidy, C++ ≡ Rust property tests; Rust is the default (see below) |
+| `crates/ws-sync` | Rust, no `unsafe` | The sync hub of main's `packages/sync` (`SyncHub`), over plain Yjs or sealed updates for a blind server; a bounded Yjs update validator in front of `yrs` | 🚧 Phase 3: 17 hub tests, Yjs vectors from main's `yjs`, fuzz target |
 | `crates/ws-hub` | Rust | The local hub as a memory-safe daemon, syncing sealed updates | Phase 3 |
 | `go/sshgate` | Go | The SSH gateway and VPS relay on `x/crypto/ssh`, as an unprivileged process | Phase 4 |
 | `crates/ws-ffi` | Rust → C ABI | One header for Go, C++, Node (napi-rs) and WASM | Phase 5 |
@@ -31,6 +32,7 @@ cargo deny check                             # advisories, licences, sources
 
 cargo +nightly miri test -p ws-proto --lib   # undefined-behaviour check
 cd crates/ws-proto/fuzz && cargo +nightly fuzz run decode_client corpus/decode_client seeds/decode_client
+cd crates/ws-sync/fuzz && cargo +nightly fuzz run yjs_update corpus/yjs_update seeds/yjs_update -- -rss_limit_mb=1024
 ```
 
 The C/C++ side builds with CMake presets (`release` clang, `gcc`, `sanitize` ASan+UBSan,
@@ -43,10 +45,13 @@ cargo test -p ws-fast --features cpp        # the C++ backend must match the Rus
 cargo bench -p ws-fast --features cpp       # C++ vs Rust
 ```
 
-The protocol vectors come from main's TypeScript codec. To regenerate them:
+The protocol vectors come from main's TypeScript codec, and the Yjs update vectors from the
+`yjs` main uses (honest updates plus thousands of mutations, each marked with whether Yjs reads
+it). To regenerate them:
 
 ```sh
 node --experimental-transform-types tools/gen-vectors.mjs /path/to/a/main/checkout
+node tools/gen-yjs-vectors.mjs /path/to/a/main/checkout   # needs main's node_modules
 ```
 
 CI (`.github/workflows/native.yml`) runs all of the above on every push. It also checks that the

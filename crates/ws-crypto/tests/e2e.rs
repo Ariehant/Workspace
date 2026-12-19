@@ -457,3 +457,42 @@ fn keyring_picks_the_newest_epoch() {
         "ScopeKey { scope: \"teamspace:eng\", epoch: 0, .. }"
     );
 }
+
+#[test]
+fn bundles_flatten_and_refuse_bad_bytes() {
+    let ada = DeviceKeys::generate().unwrap();
+    let key = ScopeKey::generate(SCOPE, 0).unwrap();
+    let mut ring = Keyring::new();
+    ring.insert(key.clone());
+    let a = update::seal(&ada, &key, WS, DOC, b"one").unwrap();
+    let b = update::seal(&ada, &key, WS, DOC, b"two").unwrap();
+    let c = update::seal(&ada, &key, WS, DOC, b"three").unwrap();
+
+    let ab = update::bundle([a.as_slice(), b.as_slice()]).unwrap();
+    let abc = update::bundle([ab.as_slice(), c.as_slice()]).unwrap();
+    let items = update::unbundle(&abc).unwrap();
+    assert_eq!(items, vec![a.as_slice(), b.as_slice(), c.as_slice()]);
+    let opened: Vec<Vec<u8>> = items
+        .iter()
+        .map(|i| update::open(&ring, WS, DOC, i).unwrap().update)
+        .collect();
+    assert_eq!(
+        opened,
+        vec![b"one".to_vec(), b"two".to_vec(), b"three".to_vec()]
+    );
+    assert_eq!(update::unbundle(&a).unwrap(), vec![a.as_slice()]);
+    assert!(
+        update::unbundle(&update::bundle([]).unwrap())
+            .unwrap()
+            .is_empty()
+    );
+
+    // A claimed count past the bytes, a cut item, trailing bytes, junk inside.
+    assert!(update::unbundle(&[update::BUNDLE, 0xff, 0xff, 0xff, 0xff]).is_err());
+    assert!(update::unbundle(&abc[..abc.len() - 1]).is_err());
+    let mut longer = abc.clone();
+    longer.push(0);
+    assert!(update::unbundle(&longer).is_err());
+    assert!(update::unbundle(&[update::BUNDLE, 0, 0, 0, 1, 0, 0, 0, 1, 9]).is_err());
+    assert!(update::unbundle(b"").is_err());
+}
