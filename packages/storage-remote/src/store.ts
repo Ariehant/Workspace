@@ -39,6 +39,10 @@ export interface NewUpdate {
   userId?: string | null;
 }
 
+/** The name of a workspace's first owner (`w` is the workspace), as SQL. */
+const OWNER = `(SELECT u.name FROM workspace_members o JOIN users u ON u.id = o.user_id
+  WHERE o.workspace_id = w.id AND o.role = 'owner' ORDER BY o.created_at LIMIT 1)`;
+
 export interface Workspace {
   id: string;
   name: string;
@@ -225,16 +229,28 @@ export class PgStore {
     await this.pool.query('UPDATE workspaces SET name = $2 WHERE id = $1', [id, name]);
   }
 
-  /** The workspaces a user belongs to, with their role. */
-  async workspacesOf(userId: string): Promise<(Workspace & Membership)[]> {
+  /** The workspace's owner's name (the first owner), shown to teammates who join it. */
+  async workspaceOwner(id: string): Promise<string | null> {
+    const { rows } = await this.pool.query<{ owner: string | null }>(
+      `SELECT ${OWNER} AS owner FROM workspaces w WHERE w.id = $1`,
+      [id],
+    );
+    return rows[0]?.owner ?? null;
+  }
+
+  /** The workspaces a user belongs to, with their role (and whose each is). */
+  async workspacesOf(
+    userId: string,
+  ): Promise<(Workspace & Membership & { owner: string | null })[]> {
     const { rows } = await this.pool.query<{
       id: string;
       name: string;
       created_at: Date;
       role: MemberRole;
       access: MemberAccess;
+      owner: string | null;
     }>(
-      `SELECT w.id, w.name, w.created_at, m.role, m.access FROM workspaces w
+      `SELECT w.id, w.name, w.created_at, m.role, m.access, ${OWNER} AS owner FROM workspaces w
        JOIN workspace_members m ON m.workspace_id = w.id
        WHERE m.user_id = $1 ORDER BY w.created_at`,
       [userId],
@@ -245,6 +261,7 @@ export class PgStore {
       createdAt: r.created_at,
       role: r.role,
       access: r.access,
+      owner: r.owner,
     }));
   }
 

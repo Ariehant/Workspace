@@ -1,6 +1,5 @@
 /**
- * AI apps on this computer, as the person set them up in Workspace (Settings → AI apps on
- * this computer): each has its own id, a workspace, and what it may do there (Read only, or
+ * AI apps on this computer, as the person set them up in Workspace (Settings → Connect AI): each has its own id, a workspace, and what it may do there (Read only, or
  * Read and edit). The hub decides from this list, not from what a bridge says about itself:
  * an app's bridge only names its id (`--client`), and an id the person removed stops working.
  */

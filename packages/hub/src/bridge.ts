@@ -48,7 +48,7 @@ export function bridgeArgs(argv: readonly string[]): { workspaceId: string; clie
   const clientId = value('--client');
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(workspaceId) || !AGENT_ID.test(clientId)) {
     throw new Error(
-      'Usage: mcp.js --workspace <id> --client <id> (copy it from Workspace: Settings → AI apps on this computer)',
+      'Usage: mcp.js --workspace <id> --client <id> (copy it from Workspace: Settings → Connect AI)',
     );
   }
   return { workspaceId, clientId };

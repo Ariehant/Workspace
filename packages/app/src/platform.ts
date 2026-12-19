@@ -307,6 +307,38 @@ export interface AccountInfo {
   signOut(): void;
 }
 
+/** A file going to or coming from the server (`SyncInfo.transfers`). */
+export interface TransferItem {
+  key: string;
+  direction: 'up' | 'down';
+  name: string;
+  /** In bytes, when known. */
+  size: number | null;
+  /** Bytes moved so far. */
+  done: number;
+  state: 'active' | 'queued' | 'retrying';
+  attempts: number;
+  /** Why the last try failed. */
+  error: string | null;
+  /** When it tries again (retrying). */
+  retryAt: number | null;
+}
+
+/**
+ * The order files move in: changes first, a file being opened next, then oldest first; a
+ * few at a time.
+ */
+export interface TransfersInfo {
+  /** Moving now. */
+  active: TransferItem[];
+  /** Next in line, in order (the first few). */
+  next: TransferItem[];
+  /** Waiting to try again after a failure. */
+  retrying: TransferItem[];
+  /** How many wait in each direction. */
+  queued: { up: number; down: number };
+}
+
 /** Where this device's sync stands. */
 export interface SyncInfo {
   /** off: not set up; account: signed in, no workspace chosen yet; on: syncing a workspace. */
@@ -330,6 +362,8 @@ export interface SyncInfo {
   pending: number;
   /** Attachments waiting to upload. */
   files: number;
+  /** Attachments moving now and waiting, in order (the desktop). */
+  transfers?: TransfersInfo;
   lastSyncedAt: number | null;
   /**
    * Changes reach the server only on Sync now (through the local hub); `pending` counts what
@@ -354,6 +388,8 @@ export interface SavedServerInfo {
   id: string;
   url: string;
   account: { email: string; name: string } | null;
+  /** The workspace synced with it, and whose it is (null when not known yet). */
+  workspace?: { name: string; owner: string | null } | null;
   /** Its sign-in is kept. */
   signedIn: boolean;
   current: boolean;

@@ -378,9 +378,9 @@ process, the **local hub**:
 gives integrations (people, pages, databases and search), from its copy, so an event changed in
 the calendar is in Workspace at once.
 
-**AI apps on this computer** (Claude Desktop and Code, Cursor, Gemini CLI, Codex, ...) can use
-your workspace through the hub too, once you turn them on in Settings → **AI apps on this
-computer**: see [AI agents](agents.md#ai-apps-on-this-computer-no-server). Each app gets its own
+AI apps on this computer (Claude Desktop and Code, Cursor, Gemini CLI, Codex, ...) can use your
+workspace through the hub too, once you turn them on in Settings → **Connect AI**: see
+[AI agents](agents.md#connect-ai-on-this-computer-no-server). Each app gets its own
 entry there, Read only or Read and edit, and the hub checks it on every connection.
 
 A workspace on a server goes through the hub too: the hub, not the app, syncs it with the server,
@@ -428,6 +428,25 @@ schedule of days and hours. Stopping the server isn't the same as pausing sync: 
 - **Live meanwhile:** who's online, Ping, other people's cursors and notifications don't wait. The
   app keeps a light connection to the server for them, which carries no pages.
 
+**Files go in order.** Attachments (images, PDFs, anything you drop in a page) don't all crawl
+along at once, and a big one never holds up your text:
+
+1. **Changes first.** A file waits while edits, comments or other changes are still to be sent.
+2. **A file you open goes next:** an attachment made on another device, opened here, goes ahead
+   of everything else waiting to download.
+3. **Then in the order they were added**, oldest first: one upload and two downloads at a time.
+4. **A failure doesn't block the line.** That file waits (1 s, 5 s, 30 s, 2 min, then every
+   5 min) while the ones behind it go, then tries again. One the server refuses as too large is
+   dropped, not retried forever.
+
+Settings → Sync shows the **File queue** while anything waits: what's moving now with its
+progress, what's next, and what failed with why and when it tries again (**Try again now** goes
+at once). The sidebar says "Sending gripper.png (40%)" or "Receiving …". This works the same
+over SSH, through a relay, or at an https address, and in the hub, between this computer and
+the server.
+
+![The file queue while offline: a file added meanwhile waits, 1 to send](images/sync-file-queue.png)
+
 **Pause sync** (in Settings → Sync, or the tray menu) stops talking to the server without
 signing out: no syncing, Sync now or Ctrl+S, and no live connection. The sidebar says "Sync
 paused" and counts the changes waiting; it stays paused after a restart. **Resume** picks up
@@ -436,10 +455,17 @@ out and keeps the pages on this computer only.
 
 ### Several servers
 
-Every server you sign in to is kept in **Servers**, at the bottom of Settings → Sync, with its
-sign-in (encrypted with the keyring, like the one in use).
+Every server you sign in to is kept at the bottom of Settings → Sync, with its sign-in
+(encrypted with the keyring, like the one in use):
 
-![Two saved servers: the one in use, and one to switch to](images/saved-servers.png)
+- **Servers:** the server on this computer, if you set one up.
+- **Team shared connections & workspaces:** every other one. A workspace you joined over SSH is
+  named by the workspace, with whose it is ("Lab · Ada's workspace · Over SSH, port 2222"); one
+  you made yourself on a team server says "Your workspace". A server run elsewhere (a VPS, or a
+  hosted server your team uses) is listed here too, by its workspace once you sync with it, and
+  by its address until then.
+
+![A teammate's workspace joined over SSH: Lab, Ada's workspace, under Team shared connections & workspaces](images/saved-servers.png)
 
 - **Switch** stops syncing with the server in use and goes to the other, without typing its
   address or password again. Your pages stay on this computer, as with **Stop syncing**, and
@@ -499,8 +525,10 @@ With a relay, the code says "Over SSH through the relay …": Workspace checks t
 too, goes through the VPS with the code's relay key, and runs the same SSH connection to the
 server inside it, so the VPS sees only encrypted bytes.
 
-The server is at `http://127.0.0.1:<port>` on this computer, through the tunnel, and stays in
-**Servers** with "Over SSH" (or "through the relay") and the tunnel's state. The tunnel reconnects by itself after sleep or
+The code also says whose workspace it is, so the join shows "Join **Lab** (Ada's workspace) as
+Editor". The server is at `http://127.0.0.1:<port>` on this computer, through the tunnel, and
+stays under **Team shared connections & workspaces**, named by its workspace and owner, with
+"Over SSH" (or "through the relay") and the tunnel's state. The tunnel reconnects by itself after sleep or
 a dropped connection. If you're removed from the workspace, it stops with "didn't let this
 computer in".
 

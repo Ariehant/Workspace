@@ -286,6 +286,7 @@ export function memberRoutes(app: FastifyInstance, ctx: ServerContext) {
         }
       } else if (!(await manager(request, reply))) return reply;
       const workspace = (await store.getWorkspace(id))!;
+      const owner = await store.workspaceOwner(id);
       const inviter = request.auth!.user;
       const members = new Map((await teams.members(id)).map((m) => [m.email, m]));
       const emails = [...new Set(request.body.emails.map(normalizeEmail))];
@@ -356,6 +357,7 @@ export function memberRoutes(app: FastifyInstance, ctx: ServerContext) {
             token,
             email: invite.email,
             workspace: workspace.name,
+            owner,
             role: seatOf(invite.role as WorkspaceRole, invite.access),
           }),
           emailed,
@@ -570,7 +572,7 @@ export async function workspaceInviteFor(
  */
 function inviteCode(
   ctx: ServerContext,
-  invite: Pick<InviteCode, 'token' | 'email' | 'workspace' | 'role'>,
+  invite: Pick<InviteCode, 'token' | 'email' | 'workspace' | 'owner' | 'role'>,
 ): string | null {
   const ssh = ctx.config.ssh;
   if (!ctx.ssh || !ssh || (!ssh.publicHost && !ssh.relay)) return null;

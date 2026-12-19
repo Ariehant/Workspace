@@ -91,11 +91,18 @@ page, live cursors, comments and suggested edits, an inbox for mentions and remi
 Gmail and Outlook accounts, together or one at a time), and pages published to the web. Sign in with a password or your organisation's single sign-on. The same
 workspace opens in a browser, and edits made offline merge cleanly when you're back.
 
+Teammates can join a workspace on your computer over SSH, even with no domain, or through a VPS
+of yours: they paste an invite code, and their app lists it by name and owner ("Lab · Ada's
+workspace") under **Team shared connections & workspaces**. Files go in order: your changes
+first, a file someone opens next, then the rest oldest first, with the queue and its progress in
+Settings → Sync.
+
 ### Bring your AI and your other apps
 
 There's no AI inside Workspace. If you want one, ChatGPT, Claude, Gemini, Grok and other MCP apps
 can connect with your sign-in, to the workspace you choose, read only or read and edit. AI apps
-on your computer (Claude Desktop, Cursor and others) connect without a server.
+on your computer (Claude Desktop, Cursor and others) connect without a server, from Settings →
+**Connect AI**.
 
 The other way round, Workspace connects to GitHub, Slack, Google Drive, Linear, Jira, Asana,
 Sentry or any MCP server, each person with their own account: links preview through them, `/`

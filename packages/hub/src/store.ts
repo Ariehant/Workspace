@@ -53,6 +53,8 @@ const COLUMNS: [string, string, string][] = [
   // The server's `access` scopes, for the apps on this computer (JSON).
   ['workspaces', 'scopes', 'TEXT'],
   ['files', 'uploaded', 'INTEGER NOT NULL DEFAULT 0'],
+  // When it was added here: files go to the server oldest first.
+  ['files', 'added_at', 'INTEGER NOT NULL DEFAULT 0'],
 ];
 
 /** The device the server's rows are stored as (`SyncHub.appendFromServer`). */
@@ -410,7 +412,7 @@ export class HubStore implements LogStore {
   filesToUpload(workspaceId: string): HubFileInfo[] {
     return this.db
       .prepare(
-        'SELECT id, name, mime, size FROM files WHERE workspace_id = ? AND uploaded = 0 ORDER BY id',
+        'SELECT id, name, mime, size FROM files WHERE workspace_id = ? AND uploaded = 0 ORDER BY added_at, id',
       )
       .all(workspaceId) as unknown as HubFileInfo[];
   }
@@ -424,10 +426,11 @@ export class HubStore implements LogStore {
   addFile(workspaceId: string, file: HubFileInfo, uploaded = false): void {
     this.db
       .prepare(
-        `INSERT INTO files (workspace_id, id, name, mime, size, uploaded) VALUES (?, ?, ?, ?, ?, ?)
+        `INSERT INTO files (workspace_id, id, name, mime, size, uploaded, added_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (workspace_id, id) DO UPDATE SET name = excluded.name, mime = excluded.mime,
            size = excluded.size, uploaded = excluded.uploaded`,
       )
-      .run(workspaceId, file.id, file.name, file.mime, file.size, uploaded ? 1 : 0);
+      .run(workspaceId, file.id, file.name, file.mime, file.size, uploaded ? 1 : 0, Date.now());
   }
 }

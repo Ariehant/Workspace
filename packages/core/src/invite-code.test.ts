@@ -8,6 +8,7 @@ const code: InviteCode = {
   token: 'kq3-Lx_9aZ0bCdEfGhIjKl',
   email: 'bob@lab.io',
   workspace: 'Robotics läb',
+  owner: 'Ada Lovelace',
   role: 'Editor',
 };
 
@@ -18,6 +19,12 @@ describe('invite codes', () => {
     expect(decodeInviteCode(text)).toEqual(code);
     const wrapped = `  ${text.slice(0, 30)}\n${text.slice(30)} \n`;
     expect(decodeInviteCode(wrapped)).toEqual(code);
+  });
+
+  it('says whose workspace it is when it knows (older codes don’t)', () => {
+    const { owner: _owner, ...older } = code;
+    expect(decodeInviteCode(encodeInviteCode(older))?.owner).toBeNull();
+    expect(decodeInviteCode(encodeInviteCode(code))?.owner).toBe('Ada Lovelace');
   });
 
   it('carries a relay (the VPS, its key, the port there, the join key), with or without a direct address', () => {

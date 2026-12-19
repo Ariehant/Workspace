@@ -218,7 +218,9 @@ Without Docker, set `SSH_PORT` for the server process.
 
 **Inviting:** with the gateway on and an address set, **Members → Invite** shows an invite code
 under each invite link. Send the code to the teammate (privately: it works once, like the link).
-In the desktop app they choose **Sync → Join with an invite code** ([desktop](desktop.md#teammates-over-ssh)).
+In the desktop app they choose **Sync → Join with an invite code** ([desktop](desktop.md#teammates-over-ssh)). The code
+carries the workspace's name and its owner's, so the teammate's app lists the server as, say,
+"Lab · Ada's workspace" under **Team shared connections & workspaces**.
 
 What the gateway allows is in [security](security.md#teammates-over-ssh): only forwarding to
 the server itself, for a person's registered key or, once, an unused invite.

@@ -1,5 +1,5 @@
 /**
- * Settings → AI apps on this computer (the desktop): Claude Desktop and Code, Cursor, Gemini
+ * Settings → Connect AI (the desktop): Claude Desktop and Code, Cursor, Gemini
  * CLI, Codex and other MCP clients on this computer use this workspace through the local hub,
  * no server needed. They start Workspace's bridge (this app's binary as Node, with its
  * `mcp.js`) as a local MCP server. Off until turned on. Each app is set up here and gets its
@@ -183,9 +183,9 @@ export function LocalAgentsPanel({ agents }: { agents: LocalAgentsPlatform }) {
   return (
     <div className="flex flex-col gap-4 p-4" data-testid="local-agents">
       <p className="text-sm text-muted">
-        AI apps on this computer (Claude Desktop and Claude Code, Cursor, Gemini CLI, Codex and
-        others that support MCP) can use this workspace directly, without a server. Their changes
-        show here at once.
+        Connect the AI apps on this computer (Claude Desktop and Claude Code, Cursor, Gemini CLI,
+        Codex and others that support MCP): they use this workspace directly, without a server.
+        Their changes show here at once.
       </p>
       <label className="flex items-start gap-2 text-sm">
         <input

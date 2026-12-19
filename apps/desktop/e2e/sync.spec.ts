@@ -285,7 +285,26 @@ test('offline changes wait in the outbox, and a restart keeps syncing', async ()
   await A.window.keyboard.press('Enter');
   await A.window.keyboard.type('Written while the server was down.');
   await expect(indicator(A.window)).toContainText(/Offline · \d+ changes? to sync/);
+  // An attachment added offline waits in the file queue (behind the changes) until the server
+  // is back. Other bytes than the first image: attachments are named by their content.
+  await editor(A.window).evaluate(
+    (el, base64) => {
+      const data = new DataTransfer();
+      const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+      data.items.add(new File([bytes], 'offline-sketch.png', { type: 'image/png' }));
+      el.dispatchEvent(
+        new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+      );
+    },
+    Buffer.concat([PNG, Buffer.from('offline')]).toString('base64'),
+  );
   await indicator(A.window).click();
+  const queue = A.window.getByTestId('sync-transfers');
+  await expect(queue).toContainText('offline-sketch.png', { timeout: 10_000 });
+  await expect(A.window.getByTestId('sync-transfers-counts')).toHaveText(
+    '1 to send · 0 to receive',
+  );
+  if (shotsDir) await queue.screenshot({ path: join(shotsDir, 'sync-file-queue.png') });
   await shot(A.window, '9-offline');
 
   await startServer();
@@ -298,11 +317,17 @@ test('offline changes wait in the outbox, and a restart keeps syncing', async ()
   await expect(A.window.getByTestId('sync-status')).toHaveAttribute('data-state', 'live', {
     timeout: 20_000,
   });
+  // The queued attachment went once the changes had.
+  await expect(queue).toHaveCount(0, { timeout: 30_000 });
   await A.window.keyboard.press('Escape');
   // B reconnects on its own (backoff), then gets the change.
   await expect(editor(b!.window)).toContainText('Written while the server was down.', {
     timeout: 45_000,
   });
+  const sketch = editor(b!.window).locator('.ws-image img').nth(1);
+  await expect
+    .poll(() => sketch.evaluate((img: HTMLImageElement) => img.naturalWidth), { timeout: 20_000 })
+    .toBe(4);
 
   // Quit and start A again: still signed in, still syncing.
   await A.app.close();

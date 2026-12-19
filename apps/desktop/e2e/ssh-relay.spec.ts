@@ -141,7 +141,9 @@ test('a teammate joins through the VPS relay with an invite code', async () => {
   await expect(indicator(window)).toHaveText('Synced', { timeout: 30_000 });
   await expect(sidebarTitles(window).filter({ hasText: /^Calendars$/ })).toHaveCount(1);
   await indicator(window).click();
-  const row = window.getByTestId('saved-server');
+  const row = window.getByTestId('team-servers').getByTestId('saved-server');
+  await expect(row.getByTestId('saved-server-name')).toHaveText('Lab');
+  await expect(row.getByTestId('saved-server-owner')).toContainText('Ada’s workspace');
   await expect(row).toContainText(`through the relay ${sshd!.host}`);
   await expect(row.getByTestId('saved-server-ssh')).toHaveAttribute('data-state', 'connected');
 });

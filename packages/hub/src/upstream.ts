@@ -16,14 +16,18 @@ import { pipeline } from 'node:stream/promises';
 import {
   CloseCode,
   SyncClient,
+  TransferQueue,
   type AccessScope,
   type ClientStore,
   type SyncHub,
   type SyncStatus,
+  type TransferContext,
+  type TransferRequest,
+  type TransferSnapshot,
 } from '@workspace/sync';
 import WebSocket from 'ws';
 import { credentialUrlProblem, fetchWithCredentials } from './secure-url';
-import type { HubStore } from './store';
+import type { HubFileInfo, HubStore } from './store';
 
 export interface UpstreamLink {
   /** `https://notes.example.com` */
@@ -52,6 +56,8 @@ export interface UpstreamStatus {
   latest: number;
   lastSyncedAt: number | null;
   error: string | null;
+  /** Attachments going to and coming from the server, in order (`TransferQueue`). */
+  transfers: TransferSnapshot;
 }
 
 /** Changes of the server's access to pass on to the apps here. */
@@ -74,6 +80,9 @@ export class UpstreamError extends Error {
 
 const SYNC_TIMEOUT_MS = 10 * 60_000;
 const TIMEOUT_MS = 15_000;
+/** An upload tries this often before it waits for the next sync (or the next file added). */
+const UPLOAD_ATTEMPTS = 3;
+const UPLOAD_WAITS = [1_000, 5_000];
 
 export class Upstream {
   private readonly links = new Map<string, UpstreamLink>();
@@ -81,6 +90,20 @@ export class Upstream {
   private readonly errors = new Map<string, string>();
   /** Auto mode: an open connection per workspace. */
   private readonly live = new Map<string, SyncClient>();
+  /** Auto mode: changes the server refused as too large (they never go, so files don't wait). */
+  private readonly oversized = new Map<string, number>();
+  /** Sync now is sending changes: files wait for them. */
+  private readonly sending = new Set<string>();
+  /**
+   * Attachments to and from the server: changes first, a file an app is opening next, then
+   * the rest oldest first; one upload and two downloads at a time.
+   */
+  private readonly transfers = new TransferQueue({
+    run: (request, context) => this.transfer(request, context),
+    concurrency: { up: 1, down: 2 },
+    ready: (request) => request.direction === 'down' || this.filesMayGo(request.group ?? ''),
+  });
+  private readonly uploadInfo = new Map<string, HubFileInfo>();
 
   constructor(
     private readonly store: HubStore,
@@ -109,6 +132,7 @@ export class Upstream {
     this.links.delete(workspaceId);
     this.live.get(workspaceId)?.stop();
     this.live.delete(workspaceId);
+    this.transfers.cancel(workspaceId);
   }
 
   linked(workspaceId: string): boolean {
@@ -124,6 +148,7 @@ export class Upstream {
       latest: this.store.latestSync(workspaceId),
       lastSyncedAt: state.lastSyncedAt,
       error: this.errors.get(workspaceId) ?? null,
+      transfers: this.transfers.snapshot(workspaceId),
     };
   }
 
@@ -133,11 +158,13 @@ export class Upstream {
     return state === 'connecting' || state === 'catching-up';
   }
 
-  /** An app added an attachment: in auto mode, send it now. */
+  /**
+   * An app added an attachment: in auto mode, queue it (it goes once the server is reachable
+   * and the changes before it have gone).
+   */
   fileAdded(workspaceId: string): void {
-    const link = this.links.get(workspaceId);
-    if (!link || this.live.get(workspaceId)?.state.state !== 'live') return;
-    void this.uploadFiles(workspaceId, link).catch((error: unknown) =>
+    if (!this.links.has(workspaceId) || !this.live.has(workspaceId)) return;
+    void this.uploadFiles(workspaceId).catch((error: unknown) =>
       this.log(`upload ${workspaceId}: ${String(error)}`),
     );
   }
@@ -171,6 +198,7 @@ export class Upstream {
   close(): void {
     for (const client of this.live.values()) client.stop();
     this.live.clear();
+    this.transfers.cancel();
   }
 
   // --- A sync -----------------------------------------------------------------------------
@@ -183,6 +211,7 @@ export class Upstream {
     const counts = { pushed: 0, pulled: 0 };
     let oversized = 0;
     const client = this.client(workspaceId, link, counts, () => oversized++);
+    this.sending.add(workspaceId);
     try {
       await new Promise<void>((resolve, reject) => {
         const started = Date.now();
@@ -215,8 +244,9 @@ export class Upstream {
     } finally {
       await client.idle();
       client.stop();
+      this.sending.delete(workspaceId);
     }
-    const files = await this.uploadFiles(workspaceId, link);
+    const files = await this.uploadFiles(workspaceId);
     const at = Date.now();
     this.store.setSynced(workspaceId, at);
     this.log(
@@ -226,11 +256,14 @@ export class Upstream {
   }
 
   private openLive(workspaceId: string, link: UpstreamLink): void {
-    const client = this.client(workspaceId, link, { pushed: 0, pulled: 0 }, () => {});
+    this.oversized.set(workspaceId, 0);
+    const client = this.client(workspaceId, link, { pushed: 0, pulled: 0 }, () =>
+      this.oversized.set(workspaceId, (this.oversized.get(workspaceId) ?? 0) + 1),
+    );
     client.onStatus((status) => {
       if (status.state === 'live') {
         this.store.setSynced(workspaceId, Date.now());
-        void this.uploadFiles(workspaceId, link).catch(() => {});
+        void this.uploadFiles(workspaceId).catch(() => {});
       }
     });
     this.live.set(workspaceId, client);
@@ -263,6 +296,8 @@ export class Upstream {
         if (ids.length === 0) return;
         store.setPushed(workspaceId, Math.max(...ids));
         counts.pushed += ids.length;
+        // Files wait for changes: the line may move now.
+        this.transfers.kick();
       },
       applyRemote: async (items, cursor) => {
         await fromServer(items);
@@ -344,80 +379,141 @@ export class Upstream {
     return `${link.server}/api/workspaces/${workspaceId}/files/${encodeURIComponent(id)}`;
   }
 
-  private readonly uploads = new Map<string, Promise<number>>();
-
-  /** Upload the attachments the server doesn't have; how many went up. One pass at a time. */
-  private uploadFiles(workspaceId: string, link: UpstreamLink): Promise<number> {
-    const before = this.uploads.get(workspaceId) ?? Promise.resolve(0);
-    const next = before
-      .catch(() => 0)
-      .then(() => this.uploadPass(workspaceId, link))
-      .finally(() => {
-        if (this.uploads.get(workspaceId) === next) this.uploads.delete(workspaceId);
-      });
-    this.uploads.set(workspaceId, next);
-    return next;
+  /** Whether attachments may go now: linked, and no changes waiting to go before them. */
+  private filesMayGo(workspaceId: string): boolean {
+    if (!this.links.has(workspaceId) || this.sending.has(workspaceId)) return false;
+    // Sync now, past its changes; or no live link (files go with Sync now only).
+    const live = this.live.get(workspaceId);
+    if (!live || this.running.has(workspaceId)) return true;
+    return (
+      live.state.state === 'live' &&
+      this.store.unsentCount(workspaceId) - (this.oversized.get(workspaceId) ?? 0) <= 0
+    );
   }
 
-  private async uploadPass(workspaceId: string, link: UpstreamLink): Promise<number> {
+  /**
+   * Queue the attachments the server doesn't have (oldest first) and wait for them; how many
+   * went. One that fails after a few tries fails the sync, and is tried again next time.
+   */
+  private async uploadFiles(workspaceId: string): Promise<number> {
+    const outcomes = this.store.filesToUpload(workspaceId).map((file) => {
+      const key = `${workspaceId}:${file.id}`;
+      this.uploadInfo.set(key, file);
+      return this.transfers
+        .add({
+          key,
+          direction: 'up',
+          name: file.name,
+          size: file.size,
+          maxAttempts: UPLOAD_ATTEMPTS,
+          waits: UPLOAD_WAITS,
+          group: workspaceId,
+        })
+        .then((outcome) => ({ file, outcome }));
+    });
+    this.transfers.kick();
     let uploaded = 0;
-    for (const file of this.store.filesToUpload(workspaceId)) {
-      const url = this.fileUrl(link, workspaceId, file.id);
-      const auth = { authorization: `Bearer ${link.token}` };
-      const head = await fetchWithCredentials(fetch, url, {
-        method: 'HEAD',
-        headers: auth,
-        signal: AbortSignal.timeout(TIMEOUT_MS),
-      });
-      if (head.status === 404) {
-        const response = await fetchWithCredentials(fetch, url, {
-          method: 'PUT',
-          headers: {
-            ...auth,
-            'content-type': 'application/octet-stream',
-            'x-file-name': encodeURIComponent(file.name),
-            'x-file-mime': file.mime,
-          },
-          body: Readable.toWeb(
-            createReadStream(join(this.filesDir, workspaceId, file.id)),
-          ) as ReadableStream,
-          duplex: 'half',
-        } as RequestInit & { duplex: 'half' });
-        // Too large for that server: it never will be.
-        if (!response.ok && response.status !== 413) {
-          throw new UpstreamError('failed', `Uploading ${file.name} failed (${response.status}).`);
-        }
-        if (response.ok) uploaded++;
-      } else if (!head.ok) {
-        throw new UpstreamError('failed', `Checking ${file.name} failed (${head.status}).`);
-      }
-      this.store.markUploaded(workspaceId, file.id);
+    let failed: string | null = null;
+    for (const { file, outcome } of await Promise.all(outcomes)) {
+      if (outcome.ok) uploaded++;
+      else failed ??= `Uploading ${file.name} failed (${outcome.error}).`;
     }
+    if (failed) throw new UpstreamError('failed', failed);
     return uploaded;
+  }
+
+  /** Send or fetch one attachment (the queue decides when). */
+  private async transfer(request: TransferRequest, context: TransferContext): Promise<void> {
+    const workspaceId = request.group ?? '';
+    const link = this.links.get(workspaceId);
+    if (!link) throw new Error('Not signed in to the server.');
+    const id = request.key.slice(workspaceId.length + 1);
+    const url = this.fileUrl(link, workspaceId, id);
+    const auth = { authorization: `Bearer ${link.token}` };
+    if (request.direction === 'down') return this.download(workspaceId, id, url, auth, context);
+    const file = this.uploadInfo.get(request.key);
+    if (!file) throw new Error('Not queued.');
+    const head = await fetchWithCredentials(fetch, url, {
+      method: 'HEAD',
+      headers: auth,
+      signal: AbortSignal.any([context.signal, AbortSignal.timeout(TIMEOUT_MS)]),
+    });
+    if (head.status === 404) {
+      const source = createReadStream(join(this.filesDir, workspaceId, file.id));
+      let sent = 0;
+      source.on('data', (chunk: Buffer | string) => {
+        sent += chunk.length;
+        context.progress(sent);
+      });
+      const response = await fetchWithCredentials(fetch, url, {
+        method: 'PUT',
+        headers: {
+          ...auth,
+          'content-type': 'application/octet-stream',
+          'x-file-name': encodeURIComponent(file.name),
+          'x-file-mime': file.mime,
+        },
+        body: Readable.toWeb(source) as ReadableStream,
+        duplex: 'half',
+        signal: context.signal,
+      } as RequestInit & { duplex: 'half' }).finally(() => source.destroy());
+      // Too large for that server: it never will be.
+      if (response.status === 413) this.log(`${file.name} is too large for the server`);
+      else if (!response.ok) throw new Error(`the server answered ${response.status}`);
+    } else if (!head.ok) {
+      throw new Error(`checking it failed: ${head.status}`);
+    }
+    this.store.markUploaded(workspaceId, file.id);
+    this.uploadInfo.delete(request.key);
   }
 
   /** Fetch an attachment this hub doesn't have from the server; false if it hasn't either. */
   async fetchFile(workspaceId: string, id: string): Promise<boolean> {
-    const link = this.links.get(workspaceId);
-    if (!link) return false;
-    const response = await fetchWithCredentials(fetch, this.fileUrl(link, workspaceId, id), {
-      headers: { authorization: `Bearer ${link.token}` },
-      signal: AbortSignal.timeout(5 * 60_000),
+    if (!this.links.has(workspaceId)) return false;
+    const outcome = await this.transfers.add({
+      key: `${workspaceId}:${id}`,
+      direction: 'down',
+      name: 'Attachment',
+      size: null,
+      // An app is opening it: ahead of the rest. The app asks again if it isn't there yet.
+      priority: 0,
+      maxAttempts: 1,
+      group: workspaceId,
     });
-    if (!response.ok || !response.body) return false;
+    return outcome.ok;
+  }
+
+  private async download(
+    workspaceId: string,
+    id: string,
+    url: string,
+    auth: Record<string, string>,
+    context: TransferContext,
+  ): Promise<void> {
+    const response = await fetchWithCredentials(fetch, url, {
+      headers: auth,
+      signal: AbortSignal.any([context.signal, AbortSignal.timeout(60 * 60_000)]),
+    });
+    if (!response.ok || !response.body) throw new Error(`the server answered ${response.status}`);
     let name = 'Untitled';
     try {
       name = decodeURIComponent(response.headers.get('x-file-name') ?? '') || name;
     } catch {
       // Keep the default.
     }
+    context.describe(name);
+    const length = Number(response.headers.get('content-length'));
+    const total = Number.isFinite(length) && length > 0 ? length : undefined;
     const dir = join(this.filesDir, workspaceId);
     mkdirSync(dir, { recursive: true });
     const target = join(dir, id);
     const partial = `${target}.part`;
     let size = 0;
     const body = Readable.fromWeb(response.body as never);
-    body.on('data', (chunk: Buffer) => (size += chunk.length));
+    body.on('data', (chunk: Buffer) => {
+      size += chunk.length;
+      context.progress(size, total);
+    });
     await pipeline(body, createWriteStream(partial));
     renameSync(partial, target);
     this.store.addFile(
@@ -430,6 +526,5 @@ export class Upstream {
       },
       true,
     );
-    return true;
   }
 }

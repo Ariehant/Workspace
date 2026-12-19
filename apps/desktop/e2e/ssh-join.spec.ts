@@ -99,6 +99,7 @@ test('a teammate joins over SSH with an invite code, and is cut off when removed
     token: invites[0]!.link.split('/invite/')[1]!,
     email: 'bob@lab.io',
     workspace: 'Lab',
+    owner: 'Ada',
     role: 'editor',
   });
 
@@ -109,7 +110,9 @@ test('a teammate joins over SSH with an invite code, and is cut off when removed
   const dialog = window.getByTestId('sync-dialog');
   await dialog.getByTestId('sync-join-open').click();
   await dialog.getByTestId('sync-join-code').fill(code);
-  await expect(dialog.getByTestId('sync-join-summary')).toContainText('Join Lab as Editor');
+  await expect(dialog.getByTestId('sync-join-summary')).toContainText(
+    'Join Lab (Ada’s workspace) as Editor',
+  );
   await expect(dialog.getByTestId('sync-join-summary')).toContainText(info.fingerprint);
   await dialog.getByTestId('sync-join-name').fill('Bob');
   await dialog.getByTestId('sync-join-password').fill(PASSWORD);
@@ -129,9 +132,17 @@ test('a teammate joins over SSH with an invite code, and is cut off when removed
   await expect(indicator(window)).toHaveText('Synced', { timeout: 30_000 });
   await expect(sidebarTitles(window).filter({ hasText: /^Calendars$/ })).toHaveCount(1);
   await indicator(window).click();
-  const row = window.getByTestId('saved-server');
-  await expect(row).toContainText('127.0.0.1');
+  // A teammate's workspace: named, with whose it is, under the team's connections.
+  const row = window.getByTestId('team-servers').getByTestId('saved-server');
+  await expect(row.getByTestId('saved-server-name')).toHaveText('Lab');
+  await expect(row.getByTestId('saved-server-owner')).toContainText('Ada’s workspace');
   await expect(row).toContainText(`Over SSH, port ${info.port}`);
+  if (process.env.WORKSPACE_SHOTS) {
+    await window.waitForTimeout(250);
+    await window
+      .getByTestId('saved-servers')
+      .screenshot({ path: join(process.env.WORKSPACE_SHOTS, 'saved-servers.png') });
+  }
   await expect(row.getByTestId('saved-server-ssh')).toHaveAttribute('data-state', 'connected');
   // Not the server's own address: a local one that stands for it.
   await expect(window.getByTestId('sync-server')).not.toHaveText(server!.base);

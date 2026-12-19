@@ -27,6 +27,8 @@ export interface RemoteWorkspace {
   id: string;
   name: string;
   role: string;
+  /** Whose it is (the owner's name; older servers don't say). */
+  owner?: string | null;
 }
 
 /** A refusal from the server, with its message (shown to the user as is). */
@@ -41,6 +43,20 @@ export class ApiError extends Error {
 }
 
 const TIMEOUT_MS = 15_000;
+
+/** How a file transfer reports back (`TransferQueue`): bytes moved, and a way to stop it. */
+export interface TransferOptions {
+  signal?: AbortSignal;
+  onProgress?: (done: number, size?: number) => void;
+  /** A download's file name, from the answer's headers. */
+  onName?: (name: string) => void;
+}
+
+/** The caller's signal, or a long timeout (a large file on a slow link takes a while). */
+const transferSignal = (options: TransferOptions, ms: number) =>
+  options.signal
+    ? AbortSignal.any([options.signal, AbortSignal.timeout(ms)])
+    : AbortSignal.timeout(ms);
 
 /**
  * `https://host/` → `https://host`; throws on anything but https, or http to this computer
@@ -205,12 +221,20 @@ export class ServerApi {
     return true;
   }
 
-  /** Upload a stored file (streamed from disk). */
+  /** Upload a stored file (streamed from disk), counting the bytes sent. */
   async putFile(
     workspaceId: string,
     file: { id: string; name: string; mime: string },
     path: string,
+    options: TransferOptions = {},
   ): Promise<void> {
+    const source = createReadStream(path);
+    let sent = 0;
+    source.on('data', (chunk: Buffer | string) => {
+      sent += chunk.length;
+      options.onProgress?.(sent);
+    });
+    options.signal?.addEventListener('abort', () => source.destroy(), { once: true });
     const response = await fetchWithCredentials(fetch, this.fileUrl(workspaceId, file.id), {
       method: 'PUT',
       headers: {
@@ -219,10 +243,12 @@ export class ServerApi {
         'x-file-name': encodeURIComponent(file.name),
         'x-file-mime': file.mime,
       },
-      body: Readable.toWeb(createReadStream(path)) as ReadableStream,
+      body: Readable.toWeb(source) as ReadableStream,
       // Node's fetch needs this to send a stream.
       duplex: 'half',
+      signal: transferSignal(options, 60 * 60_000),
     } as RequestInit & { duplex: 'half' }).catch((error: unknown) => {
+      source.destroy();
       throw refused(error);
     });
     if (!response.ok) {
@@ -242,10 +268,11 @@ export class ServerApi {
   async getFile(
     workspaceId: string,
     fileId: string,
+    options: TransferOptions = {},
   ): Promise<{ bytes: Uint8Array; name: string; mime: string } | null> {
     const response = await fetchWithCredentials(fetch, this.fileUrl(workspaceId, fileId), {
       headers: { authorization: `Bearer ${this.token}` },
-      signal: AbortSignal.timeout(5 * 60_000),
+      signal: transferSignal(options, 60 * 60_000),
     }).catch((error: unknown) => {
       throw refused(error);
     });
@@ -257,8 +284,30 @@ export class ServerApi {
     } catch {
       // Keep the default.
     }
+    options.onName?.(name);
+    const length = Number(response.headers.get('content-length'));
+    const size = Number.isFinite(length) && length > 0 ? length : undefined;
+    // Read as it comes, so the transfer shows how far it got.
+    const chunks: Uint8Array[] = [];
+    let received = 0;
+    if (response.body) {
+      const reader = response.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        received += value.byteLength;
+        options.onProgress?.(received, size);
+      }
+    }
+    const bytes = new Uint8Array(received);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
     return {
-      bytes: new Uint8Array(await response.arrayBuffer()),
+      bytes,
       name,
       mime: response.headers.get('content-type') ?? 'application/octet-stream',
     };

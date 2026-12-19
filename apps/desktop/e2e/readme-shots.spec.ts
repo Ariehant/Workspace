@@ -302,18 +302,15 @@ async function sketch(window: Page): Promise<Buffer> {
   return Buffer.from(data, 'base64');
 }
 
-test('README screenshots: AI apps on this computer, linked files, held webhooks', async ({
-  launch,
-  dataDir,
-}) => {
+test('README screenshots: Connect AI, linked files, held webhooks', async ({ launch, dataDir }) => {
   test.setTimeout(180_000);
   const { app, window } = await launch();
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900));
   const files = realpathSync(mkdtempSync(join(tmpdir(), 'workspace-shots-')));
   try {
-    // Settings → AI apps on this computer: allowed, Claude Desktop set up to read and edit.
+    // Settings → Connect AI: allowed, Claude Desktop set up to read and edit.
     await window.keyboard.press('Control+,');
-    await window.getByRole('tab', { name: 'AI apps on this computer' }).click();
+    await window.getByRole('tab', { name: 'Connect AI' }).click();
     const panel = window.getByTestId('local-agents');
     await panel.getByTestId('local-agents-enabled').check();
     await panel.getByTestId('local-agents-access').selectOption('write');

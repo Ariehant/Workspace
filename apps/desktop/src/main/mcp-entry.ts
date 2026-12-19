@@ -1,7 +1,7 @@
 /**
  * The stdio bridge for AI apps on this computer (out/main/mcp.js): Claude Desktop and Code,
  * Cursor, Gemini CLI, Codex and other MCP clients start it, with this app's binary as Node
- * (`ELECTRON_RUN_AS_NODE=1`), as a local MCP server. Settings → AI apps on this computer
+ * (`ELECTRON_RUN_AS_NODE=1`), as a local MCP server. Settings → Connect AI
  * shows the exact command. See packages/hub/src/bridge.ts.
  */
 import { fileURLToPath } from 'node:url';

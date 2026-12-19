@@ -60,16 +60,16 @@ started, open in the web app a moment later.
   integration, not as you.
 - **Others**: any MCP client that does OAuth sign-in (most do) connects the same way.
 - **Apps on your own computer** can also skip the server: see
-  [AI apps on this computer](#ai-apps-on-this-computer-no-server).
+  [Connect AI on this computer](#connect-ai-on-this-computer-no-server).
 
-## AI apps on this computer (no server)
+## Connect AI on this computer (no server)
 
 Apps that run on your computer (**Claude Desktop** and **Claude Code**, **Cursor**, **Gemini CLI**,
 **Codex** and other MCP clients) can use the Workspace desktop app's workspace directly, without a
 server, through its local hub.
 
-1. In Workspace: Settings → **AI apps on this computer**, and turn on **Let AI apps on this
-   computer use Workspace**. (It's off until you do.)
+1. In Workspace: Settings → **Connect AI**, and turn on **Let AI apps on this computer use
+   Workspace**. (It's off until you do.)
 2. Choose your app and what it may do (**Read only**, the default, or **Read and edit**), then
    **Set up**. Settings shows the exact config with this computer's paths and the app's own id,
    for example for Claude Desktop:
@@ -94,7 +94,7 @@ server, through its local hub.
 
 3. Paste it where the app keeps its MCP servers (Settings tells you where), and restart the app.
 
-<img src="images/ai-apps-local.png" alt="Settings, AI apps on this computer: the switch on, Claude Desktop set up to read and edit, and its config to paste" width="720">
+<img src="images/ai-apps-local.png" alt="Settings, Connect AI: the switch on, Claude Desktop set up to read and edit, and its config to paste" width="720">
 
 The app starts Workspace's small **bridge**, which talks to the local hub (starting it if Workspace
 isn't open). Changes show in Workspace at once, and go to your server with the rest when you sync.
