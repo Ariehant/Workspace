@@ -17,7 +17,7 @@ napi-rs (desktop, hub), WASM (web), or as a process (the SSH gateway).
 | `crates/ws-store` | Rust + SQLCipher | Encrypted `workspace.db` (updates, outbox, settings, versions) and attachments; key vault with machine / passphrase / recovery slots, rekey, wipe after N failures | ✅ no-plaintext-on-disk, tamper and `kill -9` crash tests |
 | `fast/` + `crates/ws-fast` | C++20 (hardened) + Rust | FastCDC content-defined chunking, with a pure-Rust twin | ✅ ASan/UBSan, libFuzzer, clang-tidy, C++ ≡ Rust property tests; Rust is the default (see below) |
 | `crates/ws-sync` | Rust, no `unsafe` | The sync hub of main's `packages/sync` (`SyncHub`), over plain Yjs or sealed updates for a blind server; a bounded Yjs update validator in front of `yrs` | 🚧 Phase 3: 17 hub tests, Yjs vectors from main's `yjs`, fuzz target |
-| `crates/ws-hub` | Rust, no `unsafe` | The local hub as a daemon on 127.0.0.1 (axum): sync, attachments, `hub.json`/`hub.lock`, idle exit; its log and attachments in the encrypted store | 🚧 Phase 3: token + `Host` checks, encryption-at-rest and shutdown tests; upstream E2E sync next |
+| `crates/ws-hub` | Rust, no `unsafe` | The local hub as a daemon on 127.0.0.1 (axum): sync, attachments, `hub.json`/`hub.lock`, idle exit; its log and attachments in the encrypted store | 🚧 Phase 3: token + `Host` checks, encryption-at-rest and shutdown tests; E2E "Sync now" through a blind server, with removal and forgery tests |
 | `go/sshgate` | Go | The SSH gateway and VPS relay on `x/crypto/ssh`, as an unprivileged process | Phase 4 |
 | `crates/ws-ffi` | Rust → C ABI | One header for Go, C++, Node (napi-rs) and WASM | Phase 5 |
 

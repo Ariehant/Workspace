@@ -13,12 +13,13 @@
 //! can't reach it through a rebound name. It exits once nothing has used it for a while; the
 //! apps start it again.
 //!
-//! Not here yet: the upstream sync with a server, the local REST/MCP API and AI agents
-//! (still main's Node hub), presence, and the protocol's ping.
+//! The sync with a server is end-to-end encrypted ([`upstream`]). Not here yet: the local
+//! REST/MCP API and AI agents (still main's Node hub), presence, and the protocol's ping.
 
 #![forbid(unsafe_code)]
 
 mod log;
+pub mod upstream;
 
 use std::{
     fmt,
@@ -55,9 +56,10 @@ use tokio::{
 };
 use ws_proto::{MAX_CLIENT_MESSAGE_BYTES, PROTOCOL_VERSION, close_code};
 use ws_store::{Store, seal_file};
-use ws_sync::{Access, Codec, Options, Peer, SyncHub, YjsCodec};
+use ws_sync::{Access, Codec, LogStore, Options, Peer, SyncHub, YjsCodec};
 
 pub use log::{COMPACT_MIN_ROWS, StoreLog};
+pub use upstream::{E2eIdentity, SyncSummary, UpstreamError, UpstreamLink};
 
 /// The port the hub asks for first (another one if it's taken), as on main.
 pub const HUB_PORT: u16 = 47821;
@@ -263,6 +265,17 @@ impl RunningHub {
 
     pub fn sync(&self) -> &SyncHub<StoreLog> {
         &self.shared.sync
+    }
+
+    /// "Sync now" with an end-to-end server: see [`upstream`].
+    pub async fn sync_upstream(
+        &self,
+        workspace: &str,
+        link: &UpstreamLink,
+        me: &E2eIdentity,
+    ) -> Result<SyncSummary, UpstreamError> {
+        let _busy = self.shared.busy();
+        upstream::sync_once(&self.shared.log, &self.shared.sync, workspace, link, me).await
     }
 
     /// Shuts down and waits until it has.
@@ -693,6 +706,32 @@ fn later(after: Duration) -> tokio::time::Instant {
 async fn run_socket(st: Arc<Shared>, socket: WebSocket, workspace: String) {
     st.sockets.fetch_add(1, Ordering::AcqRel);
     st.touch();
+    let access = Access {
+        user_id: Some(LOCAL_USER.into()),
+        user_name: Some("This computer".into()),
+        policy: Some(Arc::new(log::LocalPolicy {
+            log: Arc::clone(&st.log),
+            workspace: workspace.clone(),
+        })),
+        scopes: None,
+        reconcile: None,
+    };
+    let active = Arc::clone(&st);
+    serve_socket(&st.sync, socket, &workspace, access, move || active.touch()).await;
+    st.sockets.fetch_sub(1, Ordering::AcqRel);
+    st.touch();
+}
+
+/// Runs one sync socket against a [`SyncHub`] until it closes: binary frames in, the hub's
+/// messages out (with its backpressure), a ping every 30 s, text frames refused. The local hub
+/// uses it, and so can a server (the blind server in the tests does).
+pub async fn serve_socket<S: LogStore>(
+    sync: &SyncHub<S>,
+    socket: WebSocket,
+    workspace: &str,
+    access: Access,
+    on_message: impl Fn(),
+) {
     let (mut sink, mut stream) = socket.split();
     let (out, mut queue) = mpsc::unbounded_channel();
     let buffered = Arc::new(AtomicUsize::new(0));
@@ -700,20 +739,7 @@ async fn run_socket(st: Arc<Shared>, socket: WebSocket, workspace: String) {
         out: out.clone(),
         buffered: Arc::clone(&buffered),
     });
-    let connection = st.sync.connect(
-        &workspace,
-        peer,
-        Access {
-            user_id: Some(LOCAL_USER.into()),
-            user_name: Some("This computer".into()),
-            policy: Some(Arc::new(log::LocalPolicy {
-                log: Arc::clone(&st.log),
-                workspace: workspace.clone(),
-            })),
-            scopes: None,
-            reconcile: None,
-        },
-    );
+    let connection = sync.connect(workspace, peer, access);
 
     let mut writer = tokio::spawn(async move {
         while let Some(item) = queue.recv().await {
@@ -752,7 +778,7 @@ async fn run_socket(st: Arc<Shared>, socket: WebSocket, workspace: String) {
         tokio::select! {
             message = stream.next() => match message {
                 Some(Ok(Message::Binary(data))) => {
-                    st.touch();
+                    on_message();
                     connection.receive(data.to_vec()).await;
                 }
                 Some(Ok(Message::Text(_))) => {
@@ -781,8 +807,6 @@ async fn run_socket(st: Arc<Shared>, socket: WebSocket, workspace: String) {
     if !writer_done {
         writer.abort();
     }
-    st.sockets.fetch_sub(1, Ordering::AcqRel);
-    st.touch();
 }
 
 // --- Attachments ---------------------------------------------------------------------------

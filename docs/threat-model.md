@@ -60,6 +60,11 @@ are on this branch; none of them is in the app yet (see the README's status tabl
   attachments are in the encrypted store; attachments are encrypted as they arrive, so no
   plaintext copy touches the disk. One hub per folder, by an OS file lock that a crashed hub
   can't leave held.
+- **The hub's sync with a server** sends only sealed updates and opens only updates sealed
+  by someone holding the scope key; even those must pass the Yjs validator, so a malicious
+  member can't crash or bloat other members' hubs through the server. The server can refuse
+  forged pushes and pushes from removed devices (old epoch) without reading anything. The
+  token goes only to a server on the same computer until the link has TLS.
 - **fast/ and ws-fast**: C/C++ is built hardened, fuzzed with libFuzzer, and run under ASan and
   UBSan in CI. Its Rust wrapper passes exact lengths and clamps what comes back, and property
   tests check it gives the same answers as the pure-Rust code. It is off by default (see the

@@ -80,3 +80,32 @@ item, unchanged on the wire. In Phase 3 `hello` advertises `e2e: 1`.
 | Desktop / hub (Rust) | yes | seals, opens, compacts (a signed, encrypted snapshot) |
 | Web app (WASM) | yes, while open | seals, opens |
 | Server | no | checks signatures, stores, relays, enforces access as today |
+
+## The hub's sync with a server (Phase 3, `ws-hub::upstream`)
+
+"Sync now" is the replica protocol v8 that main's hub already speaks, with sealing in
+between:
+
+1. Catch up: every `updates` item the server sends is a **bundle** of sealed updates (the
+   server merges a doc's rows by concatenating them: `0xB1 | count | (len | sealed)*`). The
+   hub opens each with its keyring, checks the plaintext with the Yjs validator, merges what
+   opened, and writes it to its log as from the server. Anything that doesn't open (forged,
+   or an epoch this device has no key for) is skipped and counted as unreadable.
+2. Push: rows made on this computer are sealed under the current key of the doc's scope
+   (the scope the app named for it, else the default) and pushed. Rows the server refuses
+   are not sent again.
+
+The server side is `ws_sync::SyncHub` with `SealedCodec` and `blind::BlindPolicy`: it checks
+framing, each part's signature for this workspace and doc, and asks its membership records
+whether that device may write in that scope **at that epoch**. Requiring the current epoch is
+what stops a removed member writing with the key it still has.
+
+Tested end to end (`crates/ws-hub/tests/e2e.rs`): two hubs and a blind server; the server's
+rows never contain plaintext; after a removal the removed hub can neither read new rows nor
+push with the old key; a device that was never a member can do neither; a member who seals
+bytes that aren't valid Yjs (including a 25-byte allocation bomb) doesn't get them past the
+other hubs' validator.
+
+Not yet: TLS for the link (so only a server on the same computer may get the token), a live
+link that stays open, attachments over the link, and the `e2e` advertisement in `hello`
+(which needs a protocol bump on main).

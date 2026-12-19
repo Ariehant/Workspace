@@ -18,6 +18,7 @@
 //! (`ping`/`pong` are dropped). Both are relayed by main's hub between people; on one
 //! computer they matter less, and they come next.
 
+pub mod blind;
 mod codec;
 mod hub;
 mod store;
