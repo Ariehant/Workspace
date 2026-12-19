@@ -130,8 +130,9 @@ impl DevicePublic {
             .chain_update(b"workspace-safety-code-v1")
             .chain_update(self.fingerprint())
             .finalize();
-        digest
-            .chunks_exact(5)
+        let (chunks, _) = digest.as_chunks::<5>();
+        chunks
+            .iter()
             .take(12)
             .map(|chunk| {
                 let n = chunk.iter().fold(0u64, |acc, &b| (acc << 8) | u64::from(b));
