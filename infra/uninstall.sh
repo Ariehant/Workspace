@@ -56,10 +56,10 @@ note() { printf '    %s\n' "$*"; }
 # Whose home: yours, even when started with sudo.
 user="${SUDO_USER:-$(id -un)}"
 home="$(getent passwd "$user" | cut -d: -f6)"
-[ -n "$home" ] && [ -d "$home" ] || {
+if [ -z "$home" ] || [ ! -d "$home" ]; then
   echo "Can't find the home folder of $user." >&2
   exit 1
-}
+fi
 data_home="${XDG_DATA_HOME:-$home/.local/share}"
 config_home="${XDG_CONFIG_HOME:-$home/.config}"
 cache_home="${XDG_CACHE_HOME:-$home/.cache}"
@@ -238,7 +238,9 @@ done
 say "Removing the apt repository, the AppArmor profile, launchers and start at login"
 remove /etc/apt/sources.list.d/workspace.list /usr/share/keyrings/workspace-archive-keyring.gpg
 if [ -e /etc/apparmor.d/workspace-appimage ]; then
-  command -v apparmor_parser > /dev/null 2>&1 && run sudo apparmor_parser -R /etc/apparmor.d/workspace-appimage 2> /dev/null || true
+  if command -v apparmor_parser > /dev/null 2>&1; then
+    run sudo apparmor_parser -R /etc/apparmor.d/workspace-appimage 2> /dev/null || true
+  fi
   remove /etc/apparmor.d/workspace-appimage
 fi
 remove "$config_home/autostart/workspace-app.desktop" "$config_home/autostart/workspace-calendar.desktop"
