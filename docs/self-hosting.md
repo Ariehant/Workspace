@@ -333,7 +333,8 @@ SMTP_FROM=Workspace <notes@example.com>
 ## Attachments in S3
 
 By default attachments are on a Docker volume. To keep them in S3 (AWS, MinIO, SeaweedFS…), add
-the S3 file to the stack and set the bucket and keys:
+the S3 file to the stack and set the bucket and keys, and `SECRETS_KEY` (see
+[Integrations](#integrations)):
 
 ```sh
 docker compose -f docker-compose.yml -f docker-compose.s3.yml up -d
@@ -371,7 +372,8 @@ echo "SECRETS_KEY=$(openssl rand -base64 32)" >> infra/.env
 ```
 
 Without it, the server makes a random key on first start, in `.secrets-key` in its files folder
-(mode 0600). Keep whichever key with your backups: without it (or with a different one) people
+(mode 0600). With attachments in S3 there's no files folder, so `SECRETS_KEY` is required
+(the server won't start without it). Keep whichever key with your backups: without it (or with a different one) people
 must connect again. Sign-ins stored in plain text by an older server are sealed when it starts.
 
 **Sign in with browser.** GitHub, Google Drive, Gmail and Outlook sign in with Workspace's own
