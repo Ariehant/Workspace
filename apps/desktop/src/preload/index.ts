@@ -296,6 +296,18 @@ const api = {
     change: (change: LocalAgentChange): Promise<LocalAgentsInfo | null> =>
       ipcRenderer.invoke(IPC.agentsChange, change),
   },
+  /** Connected apps (Integrations) on the synced workspace's server. */
+  connected: {
+    /**
+     * Connect one's own account to an app with the browser, no developer credentials: it
+     * comes back to a one-off listener on 127.0.0.1 here. Who signed in, or why it didn't.
+     */
+    signIn: (
+      workspaceId: string,
+      pluginId: string,
+    ): Promise<Result<{ pluginId: string; app: string | null; account: string | null }>> =>
+      ipcRenderer.invoke(IPC.connectedSignIn, workspaceId, pluginId),
+  },
   automations: {
     runs: (databaseId: string, automationId: string): Promise<unknown[]> =>
       ipcRenderer.invoke(IPC.automationRuns, databaseId, automationId),

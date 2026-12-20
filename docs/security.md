@@ -63,6 +63,29 @@ membership.
 
 The local hub on a desktop listens on `127.0.0.1` only and checks its token before upgrading.
 
+## On this computer (localhost)
+
+- **Bind address.** The server listens on `127.0.0.1` unless `HOST` says otherwise; the Docker
+  image sets `HOST=0.0.0.0` inside the container only, and the compose files publish the port on
+  `127.0.0.1` (or behind the bundled proxy). Listening on another address outside a container
+  logs a warning. The desktop's hub is on `127.0.0.1` only.
+- **The hub's API** needs its per-run token and a loopback `Host`, refuses every request that
+  carries an `Origin` header (a web page) with 403 (401 on its socket), and sends no CORS
+  headers, so no website can drive it. `hub.json` is readable only by you.
+- **Sign-in listeners.** Desktop SSO and built-in app sign-ins come back to a one-off listener on
+  `127.0.0.1`, on a random port, that takes exactly one answer at `/callback` whose `state` is
+  the one this sign-in made (compared in constant time), answers it, and closes every connection;
+  a wrong state is refused and closes it too, and it closes after 5 minutes if nothing comes. The
+  code is useless without the PKCE verifier only that sign-in holds, and the server's state is
+  used once. (An older server sends desktop SSO back without a state; that answer is
+  still taken, since its code is bound to the verifier.)
+- **IPC.** Every request from the desktop's window to its main process is checked to come from
+  the app's own page; anything else is refused.
+- **What the window gets.** Provider tokens stay on the server (or, for the desktop's own
+  secrets, in the OS keyring through Electron's `safeStorage`, which refuses to store them when
+  only plain-text storage is available). The window gets titles, lines and links; tool schemas
+  only for the Developer tools and the automation editor.
+
 ## AI apps (MCP)
 
 - **On the server,** `/mcp` follows the MCP authorization spec: OAuth 2.1 with PKCE, tokens bound
@@ -77,8 +100,8 @@ The local hub on a desktop listens on `127.0.0.1` only and checks its token befo
 
 ## Integrations (other apps' MCP servers)
 
-The server calls other apps' MCP servers for link previews, `/` insert, Quick find, buttons and
-automations ([integrations guide](integrations.md)).
+The server calls other apps' MCP servers for chips and link previews, `/` and `@` insert, AI
+context, Quick find, buttons and automations ([integrations guide](integrations.md)).
 
 - **Network.** The same rules as webhooks: https only; every address a name resolves to is
   checked and the connection goes to the one checked (no DNS rebinding); loopback, private,
@@ -95,8 +118,9 @@ automations ([integrations guide](integrations.md)).
   tools the app marks as read-only (and that are on); `/` refuses anything else. Only buttons and
   automations call tools that write. Previews and searches time out (5 and 4 seconds) and are
   rate limited per person.
-- **Stored secrets.** Tokens, OAuth tokens and admins' OAuth clients are sealed with AES-256-GCM
-  when `SECRETS_KEY` is set, and never sent to the browser; an OAuth client's secret isn't shown
+- **Stored secrets.** Tokens, OAuth tokens and admins' OAuth clients are always sealed with
+  AES-256-GCM (with `SECRETS_KEY`, or else a random key the server keeps in `.secrets-key`,
+  mode 0600; plain-text ones from before are resealed at start), and never sent to the browser; an OAuth client's secret isn't shown
   again. Members don't see an app's address or how it signs in. Turning an app off deletes
   everyone's connection to it; deleting a user deletes theirs.
 - **OAuth sign-in.** PKCE, and a state bound to the browser that started it: a cookie scoped to
@@ -104,6 +128,19 @@ automations ([integrations guide](integrations.md)).
   hashed, with the person it belongs to. So a sign-in link someone else opens can't attach their
   account to yours. The app's sign-in page must be https. From the desktop app, a start link
   opens the default browser, which must be signed in to Workspace as someone allowed the app.
+- **Built-in sign-in.** GitHub, Google and Microsoft sign in with Workspace's own desktop-type
+  OAuth apps, back to a listener on `127.0.0.1` (see above), with PKCE and least-privilege scopes.
+  The desktop only hands the one-time code to the server; the tokens never reach it.
+- **Whose account.** An account is linked only with the email the provider says is verified
+  (unverified: refused), and one provider account can belong to only one person in a workspace,
+  so nobody can attach someone else's account, or theirs to yours.
+- **Activity and revoke.** Each sign-in, disconnect, revoke and read (searches, previews, AI
+  context; a line a minute) is logged for the person, kept 180 days; owners and admins can see
+  everyone's. **Disconnect & revoke** also revokes the grant at the provider where it can
+  (Google, GitHub, RFC 7009 servers) and says so where it can't (Microsoft).
+- **The `connected` routes** need a session, Workspace's client header, and an `Origin` that is
+  the server's own; they're rate limited per person. A page's AI context stores only what each
+  thing is; an AI app reads the contents as the person asking, with their own connections.
 - **Known limit:** an answer is another app's text. Added to a page, it's an ordinary edit (in
   page history), but an AI app reading the page later may follow instructions in it.
 - **Mail (Gmail and Outlook).** The same sign-in rules (PKCE, a browser-bound state used once, its

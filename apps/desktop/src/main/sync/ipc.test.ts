@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('electron', () => ({
+  app: { isPackaged: true },
   BrowserWindow: { getAllWindows: () => [] },
-  ipcMain: { handle() {} },
+  ipcMain: { handle() {}, on() {} },
 }));
 const { isTeamRequest } = await import('./ipc');
 

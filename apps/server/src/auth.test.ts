@@ -500,6 +500,8 @@ describe('single sign-on', () => {
     const loopback = new URL(done.headers.location as string);
     expect(loopback.origin).toBe('http://127.0.0.1:45123');
     expect(loopback.pathname).toBe('/callback');
+    // The listener checks it's the answer to its own sign-in.
+    expect(loopback.searchParams.get('state')).toBe(challenge);
     const code = loopback.searchParams.get('code')!;
     expect(s.cookieOf(done)).toBeUndefined();
 

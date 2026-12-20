@@ -1,7 +1,8 @@
 /**
  * Mail accounts for the Inbox: signing a Gmail or Outlook account in to a workspace's mail
- * integration (OAuth with PKCE, with the client its admins registered), keeping its tokens
- * sealed, refreshing them, and the account's mail API.
+ * integration (OAuth with PKCE, with the client its admins registered, else the server's
+ * built-in one for Google or Microsoft, which comes back to a loopback address), checking
+ * who the account is, keeping its tokens sealed, refreshing them, and the account's mail API.
  *
  * Mail apps aren't MCP servers: they're read and sent with the vendors' own APIs
  * (`@workspace/mail`), and a person may connect several accounts to one of them.
@@ -10,7 +11,6 @@ import { catalogApp } from '@workspace/core';
 import {
   MailError,
   authorizationUrl,
-  exchangeCode,
   isEmail,
   mailApi,
   pkce,
@@ -22,6 +22,16 @@ import {
 import type { MailAccount, Plugin } from '@workspace/storage-remote';
 import { randomBytes } from 'node:crypto';
 import type { ServerContext } from '../context';
+import { audit } from '../connected/audit';
+import {
+  BuiltinError,
+  builtinClient,
+  exchangeCode,
+  identityOf,
+  isDesktopRedirect,
+  loopbackRedirect,
+  revokeBuiltin,
+} from '../connected/builtin';
 import { guardedFetch } from '../plugins/net';
 import { mayUse } from '../plugins/run';
 import { seal, unseal } from '../plugins/secrets';
@@ -33,7 +43,14 @@ export const MAIL_CALLBACK_PATH = '/api/mail/oauth/callback';
 export class MailProblem extends Error {
   constructor(
     message: string,
-    readonly code: 'not_found' | 'forbidden' | 'needs_auth' | 'invalid' | 'failing',
+    readonly code:
+      | 'not_found'
+      | 'forbidden'
+      | 'needs_auth'
+      | 'invalid'
+      | 'failing'
+      | 'needs_loopback'
+      | 'refused',
   ) {
     super(message);
     this.name = 'MailProblem';
@@ -43,6 +60,9 @@ export class MailProblem extends Error {
 /** Is this integration a mail app, and which? */
 export const mailProvider = (plugin: Pick<Plugin, 'catalogKey'>): MailProviderId | null =>
   catalogApp(plugin.catalogKey)?.mail ?? null;
+
+/** The provider whose built-in client a mail app signs in with. */
+const BUILTIN = { gmail: 'google', outlook: 'microsoft' } as const;
 
 export class MailService {
   readonly redirectUrl: string;
@@ -55,41 +75,85 @@ export class MailService {
     this.fetch = guardedFetch(ctx.config.plugins) as typeof fetch;
   }
 
+  /** The client a mail app signs in with: its admins' own, else the built-in one. */
   private async client(plugin: Plugin) {
     const stored = await this.ctx.plugins.oauthClient(plugin.workspaceId, plugin.id);
     const clientId = stored?.client.client_id;
-    if (!clientId) {
-      throw new MailProblem(
-        `${plugin.name} needs the client ID and secret its admins registered (Settings → Integrations).`,
-        'invalid',
-      );
+    if (clientId) {
+      return { clientId, clientSecret: stored.client.client_secret, builtin: false };
     }
-    return { clientId, clientSecret: stored.client.client_secret };
+    const provider = mailProvider(plugin);
+    const builtin = provider && builtinClient(this.ctx.config, BUILTIN[provider]);
+    if (builtin) {
+      return {
+        clientId: builtin.clientId,
+        clientSecret: builtin.clientSecret ?? undefined,
+        builtin: true,
+      };
+    }
+    throw new MailProblem(
+      `${plugin.name} needs a client: its admins can bring their own OAuth app (Settings → Integrations).`,
+      'invalid',
+    );
   }
 
-  /** Begin signing an account in: where to send the browser (its `state` is the cookie's). */
-  async startSignIn(workspaceId: string, pluginId: string, userId: string): Promise<string> {
+  /**
+   * Begin signing an account in: where to send the browser. With its admins' client it comes
+   * back to this server (a cookie says which browser); with the built-in client, to a
+   * loopback address: the desktop app's listener (`desktopPort`), or this server on loopback.
+   */
+  async startSignIn(
+    workspaceId: string,
+    pluginId: string,
+    userId: string,
+    desktopPort?: number | null,
+  ): Promise<string> {
     const plugin = await this.ctx.store.plugins.get(workspaceId, pluginId);
     const provider = plugin && mailProvider(plugin);
     if (!plugin || !provider) throw new MailProblem('No such mail integration.', 'not_found');
     if (!(await mayUse(this.ctx, plugin, userId))) {
       throw new MailProblem(`Only owners and admins use ${plugin.name}.`, 'forbidden');
     }
-    const { clientId } = await this.client(plugin);
+    const client = await this.client(plugin);
+    const redirectUri = client.builtin
+      ? loopbackRedirect(this.ctx.config, MAIL_CALLBACK_PATH, desktopPort)
+      : this.redirectUrl;
+    if (!redirectUri) {
+      throw new MailProblem(
+        `Sign in to ${plugin.name} from the desktop app, or bring your own OAuth app (Settings → Integrations).`,
+        'needs_loopback',
+      );
+    }
     const { verifier, challenge } = await pkce();
     const state = randomBytes(32).toString('base64url');
-    await this.ctx.store.mailAccounts.startSignIn({ pluginId, userId, state, verifier });
+    await this.ctx.store.mailAccounts.startSignIn({
+      pluginId,
+      userId,
+      state,
+      // Sealed like every other secret, even for the ten minutes it's kept.
+      verifier: seal(verifier, this.ctx.config.plugins.secretsKey),
+      redirectUri,
+    });
     return authorizationUrl(provider, {
-      clientId,
-      redirectUri: this.redirectUrl,
+      clientId: client.clientId,
+      redirectUri,
       state,
       challenge,
       endpoints: this.ctx.config.mail[provider],
     });
   }
 
-  /** Finish a sign-in: the account, kept by its address (signing in again replaces its tokens). */
-  async finishSignIn(state: string, code: string): Promise<{ plugin: Plugin; email: string }> {
+  /**
+   * Finish a sign-in: check who the account is (its provider id, and that the provider says
+   * its address is verified), then keep it by its address (signing in again replaces its
+   * tokens). Refused when someone else in the workspace already has that account.
+   * `expected`: who must have started it, and whether it came back through the desktop app.
+   */
+  async finishSignIn(
+    state: string,
+    code: string,
+    expected?: { userId: string; desktop: boolean },
+  ): Promise<{ plugin: Plugin; email: string }> {
     const pending = await this.ctx.store.mailAccounts.finishSignIn(state);
     if (!pending) {
       throw new MailProblem(
@@ -97,20 +161,39 @@ export class MailService {
         'invalid',
       );
     }
+    const redirectUri = pending.redirectUri ?? this.redirectUrl;
+    if (
+      expected &&
+      (expected.userId !== pending.userId || expected.desktop !== isDesktopRedirect(redirectUri))
+    ) {
+      throw new MailProblem('This sign-in wasn’t yours to finish. Start it again.', 'invalid');
+    }
     const plugin = await this.ctx.store.plugins.get(pending.workspaceId, pending.pluginId);
     const provider = plugin && mailProvider(plugin);
     if (!plugin || !provider)
       throw new MailProblem('That mail integration was turned off.', 'not_found');
     const endpoints = this.ctx.config.mail[provider];
+    const key = this.ctx.config.plugins.secretsKey;
+    const verifier = pending.verifier.startsWith('v1:')
+      ? (unseal<string>(pending.verifier, key) ?? '')
+      : pending.verifier;
+    const client = await this.client(plugin);
     try {
-      const tokens = await exchangeCode(provider, {
-        ...(await this.client(plugin)),
-        code,
-        verifier: pending.verifier,
-        redirectUri: this.redirectUrl,
-        endpoints,
-        fetch: this.fetch,
-      });
+      const { tokens, idToken } = await exchangeCode(
+        this.ctx.config,
+        BUILTIN[provider],
+        { clientId: client.clientId, clientSecret: client.clientSecret ?? null },
+        { code, verifier, redirectUri },
+        this.fetch,
+      );
+      const who = await identityOf(
+        this.ctx.config,
+        BUILTIN[provider],
+        { clientId: client.clientId, clientSecret: client.clientSecret ?? null },
+        tokens,
+        idToken,
+        this.fetch,
+      );
       const profile = await mailApi(provider, {
         token: async () => tokens.access,
         fetch: this.fetch,
@@ -118,6 +201,19 @@ export class MailService {
       }).profile();
       if (!isEmail(profile.email))
         throw new MailProblem(`${plugin.name} didn’t say which account this is.`, 'failing');
+      if (who.emailVerified === false) {
+        await audit(this.ctx, {
+          plugin,
+          userId: pending.userId,
+          account: profile.email,
+          action: 'refused',
+          detail: 'The address isn’t verified',
+        });
+        throw new MailProblem(
+          `${plugin.name} says ${profile.email} isn’t verified. Verify it there, then connect again.`,
+          'refused',
+        );
+      }
       if (!tokens.refresh) {
         // Without one the account would stop working within the hour.
         throw new MailProblem(
@@ -125,18 +221,79 @@ export class MailService {
           'failing',
         );
       }
-      await this.ctx.store.mailAccounts.save({
+      const saved = await this.ctx.store.mailAccounts.save({
         pluginId: plugin.id,
         userId: pending.userId,
         email: profile.email,
         name: profile.name,
-        secret: seal(tokens, this.ctx.config.plugins.secretsKey),
+        secret: seal(
+          { access: tokens.access, refresh: tokens.refresh, expiresAt: tokens.expiresAt },
+          key,
+        ),
+        providerAccountId: who.accountId,
+        emailVerified: who.emailVerified,
+      });
+      if (!saved) {
+        await audit(this.ctx, {
+          plugin,
+          userId: pending.userId,
+          account: profile.email,
+          action: 'refused',
+          detail: 'Already connected by someone else',
+        });
+        throw new MailProblem(
+          `${profile.email} is already connected by someone else in this workspace.`,
+          'refused',
+        );
+      }
+      await audit(this.ctx, {
+        plugin,
+        userId: pending.userId,
+        account: profile.email.toLowerCase(),
+        action: 'connected',
+        detail: client.builtin ? 'Signed in with the browser' : 'Signed in (own OAuth app)',
       });
       return { plugin, email: profile.email.toLowerCase() };
     } catch (error) {
-      if (error instanceof MailError) throw new MailProblem(error.message, 'failing');
+      if (error instanceof MailError || error instanceof BuiltinError) {
+        throw new MailProblem(error.message, 'failing');
+      }
       throw error;
     }
+  }
+
+  /**
+   * Disconnect & revoke one of a person's accounts: Google is told to forget the sign-in
+   * (Microsoft has no way for an app to), then it's forgotten here. What revoking managed.
+   */
+  async revoke(
+    workspaceId: string,
+    userId: string,
+    accountId: string,
+  ): Promise<'revoked' | 'unsupported' | 'failed' | 'none'> {
+    const found = await this.ctx.store.mailAccounts.get(workspaceId, userId, accountId);
+    if (!found) return 'none';
+    const plugin = await this.ctx.store.plugins.get(workspaceId, found.account.pluginId);
+    const provider = plugin && mailProvider(plugin);
+    if (!plugin || !provider) return 'none';
+    if (provider === 'outlook') return 'unsupported';
+    let tokens: MailTokens | null;
+    try {
+      tokens = unseal<MailTokens>(found.secret, this.ctx.config.plugins.secretsKey);
+    } catch {
+      return 'failed';
+    }
+    if (!tokens) return 'none';
+    const client = await this.client(plugin).catch(() => null);
+    if (!client) return 'failed';
+    const done = await revokeBuiltin(
+      this.ctx.config,
+      'google',
+      { clientId: client.clientId, clientSecret: client.clientSecret ?? null },
+      tokens,
+      this.fetch,
+    );
+    return done ? 'revoked' : 'failed';
   }
 
   /**

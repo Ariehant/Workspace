@@ -48,8 +48,8 @@ function mention(editor: CoreEditor, { url, from, to }: PastedUrl) {
 }
 
 /**
- * A link of a connected app, pasted: a card on a line of its own, else (inside text) a
- * mention, both showing what the app says it is.
+ * A link of a connected app, pasted: a chip (the app's logo and what the app says it is),
+ * as Google Docs shows a pasted Sheet. Undo takes it back to the plain link.
  */
 export function pasteAsCard(editor: CoreEditor, pasted: PastedUrl): void {
   const { doc } = editor.state;
@@ -60,11 +60,15 @@ export function pasteAsCard(editor: CoreEditor, pasted: PastedUrl): void {
   const undo = yUndoPluginKey.getState(editor.state) as
     { undoManager?: { stopCapturing(): void } } | undefined;
   undo?.undoManager?.stopCapturing();
-  if (doc.resolve(pasted.from).parent.textContent === pasted.url) {
-    convert(editor, pasted, 'bookmark');
-  } else {
-    mention(editor, pasted);
-  }
+  editor
+    .chain()
+    .focus()
+    .insertContentAt({ from: pasted.from, to: pasted.to }, [
+      // Its title and app are looked up by the chip itself.
+      { type: 'mention', attrs: { kind: 'app', url: pasted.url } },
+      { type: 'text', text: ' ' },
+    ])
+    .run();
 }
 
 /** Small menu after pasting a link: keep it as a link, or make a mention, bookmark or embed. */

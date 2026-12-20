@@ -48,6 +48,17 @@ export interface Plugin {
   lastUsedAt: number | null;
 }
 
+/** Who a connected account is, as the app (or its sign-in) said. */
+export interface AccountIdentity {
+  /** The app's own id for the account. */
+  providerAccountId: string | null;
+  email: string | null;
+  /** The app says the email is verified (null: it doesn't say, or shares no email). */
+  emailVerified: boolean | null;
+  /** Where it was read: `google`, `microsoft`, `github`, or `app` (one of its tools). */
+  source: string | null;
+}
+
 /** A person's own account with a plugin. */
 export interface PluginConnection {
   pluginId: string;
@@ -56,6 +67,15 @@ export interface PluginConnection {
   lastError: string | null;
   createdAt: number;
   lastUsedAt: number | null;
+  identity: AccountIdentity;
+}
+
+/** Someone else already linked this account (the same id at the app) to the plugin. */
+export class AccountTakenError extends Error {
+  constructor() {
+    super('That account is already connected by someone else in this workspace.');
+    this.name = 'AccountTakenError';
+  }
 }
 
 interface Row {
@@ -85,6 +105,10 @@ interface ConnectionRow {
   last_error: string | null;
   created_at: Date;
   last_used_at: Date | null;
+  provider_account_id: string | null;
+  account_email: string | null;
+  email_verified: boolean | null;
+  identity_source: string | null;
 }
 
 const toPlugin = (r: Row): Plugin => ({
@@ -113,6 +137,12 @@ const toConnection = (r: ConnectionRow): PluginConnection => ({
   lastError: r.last_error,
   createdAt: r.created_at.getTime(),
   lastUsedAt: r.last_used_at?.getTime() ?? null,
+  identity: {
+    providerAccountId: r.provider_account_id,
+    email: r.account_email,
+    emailVerified: r.email_verified,
+    source: r.identity_source,
+  },
 });
 
 const hash = (state: string) => createHash('sha256').update(state).digest();
@@ -295,6 +325,89 @@ export class Plugins {
       await this.pool.query(
         'UPDATE plugin_connections SET last_used_at = now() WHERE plugin_id = $1 AND user_id = $2',
         [id, userId],
+      );
+    }
+  }
+
+  /**
+   * Who a person's connected account is. Refused (`AccountTakenError`) when someone else in
+   * the workspace has the same account linked to this plugin.
+   */
+  async setIdentity(pluginId: string, userId: string, identity: AccountIdentity): Promise<void> {
+    try {
+      await this.pool.query(
+        `UPDATE plugin_connections SET provider_account_id = $3, account_email = $4,
+           email_verified = $5, identity_source = $6
+         WHERE plugin_id = $1 AND user_id = $2`,
+        [
+          pluginId,
+          userId,
+          identity.providerAccountId,
+          identity.email,
+          identity.emailVerified,
+          identity.source,
+        ],
+      );
+    } catch (error) {
+      if ((error as { code?: string }).code === '23505') throw new AccountTakenError();
+      throw error;
+    }
+  }
+
+  /** Who else has this account linked to the plugin (to refuse before keeping tokens). */
+  async accountHolder(pluginId: string, providerAccountId: string): Promise<string | null> {
+    const { rows } = await this.pool.query<{ user_id: string }>(
+      'SELECT user_id FROM plugin_connections WHERE plugin_id = $1 AND provider_account_id = $2',
+      [pluginId, providerAccountId],
+    );
+    return rows[0]?.user_id ?? null;
+  }
+
+  /** Every stored secret still kept as given (`plain:`), to seal once a key exists. */
+  async plainSecrets(): Promise<
+    { kind: 'connection' | 'client'; pluginId: string; userId: string | null; secret: string }[]
+  > {
+    const connections = await this.pool.query<{
+      plugin_id: string;
+      user_id: string;
+      secret: string;
+    }>("SELECT plugin_id, user_id, secret FROM plugin_connections WHERE secret LIKE 'plain:%'");
+    const clients = await this.pool.query<{ id: string; oauth_client: string }>(
+      "SELECT id, oauth_client FROM plugins WHERE oauth_client LIKE 'plain:%'",
+    );
+    return [
+      ...connections.rows.map((r) => ({
+        kind: 'connection' as const,
+        pluginId: r.plugin_id,
+        userId: r.user_id,
+        secret: r.secret,
+      })),
+      ...clients.rows.map((r) => ({
+        kind: 'client' as const,
+        pluginId: r.id,
+        userId: null,
+        secret: r.oauth_client,
+      })),
+    ];
+  }
+
+  /** Replace a plain secret with its sealed form (only if it's still the plain one). */
+  async resealed(
+    kind: 'connection' | 'client',
+    pluginId: string,
+    userId: string | null,
+    plain: string,
+    sealed: string,
+  ): Promise<void> {
+    if (kind === 'client') {
+      await this.pool.query(
+        'UPDATE plugins SET oauth_client = $3 WHERE id = $1 AND oauth_client = $2',
+        [pluginId, plain, sealed],
+      );
+    } else {
+      await this.pool.query(
+        'UPDATE plugin_connections SET secret = $4 WHERE plugin_id = $1 AND user_id = $2 AND secret = $3',
+        [pluginId, userId, plain, sealed],
       );
     }
   }

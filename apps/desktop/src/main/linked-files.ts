@@ -24,7 +24,8 @@ import {
   type LinkedFileRef,
 } from '@workspace/core';
 import type { SqliteStore } from '@workspace/storage-local';
-import { BrowserWindow, dialog, ipcMain, shell, type OpenDialogOptions } from 'electron';
+import { BrowserWindow, dialog, shell, type OpenDialogOptions } from 'electron';
+import { ipcHandle, ipcOn } from './ipc-guard';
 import { IPC, type LinkedFileStatus } from '../shared/ipc';
 import { access, isWithin, pathStyle, type Access } from './linked-access';
 
@@ -297,13 +298,17 @@ export function registerLinkedFiles(store: SqliteStore, dataDir: string): void {
     value && typeof value === 'object' ? linkedFileOf(value as Record<string, unknown>) : null;
 
   // The app's pages ask for this run's preview key once (see LINKED_PREVIEW_HOST).
-  ipcMain.on(IPC.linkedPreviewKey, (event) => {
-    event.returnValue = PREVIEW_KEY;
-  });
+  ipcOn(
+    IPC.linkedPreviewKey,
+    (event) => {
+      event.returnValue = PREVIEW_KEY;
+    },
+    { sync: true },
+  );
 
   // Pick files to link (`one`: to locate a moved file, or to choose one this computer
   // wasn't given, suggesting `name`). What's picked is granted here.
-  ipcMain.handle(IPC.linkedPick, async (event, one: unknown, name: unknown) => {
+  ipcHandle(IPC.linkedPick, async (event, one: unknown, name: unknown) => {
     const defaultPath = one ? suggestedName(name) : undefined;
     const options: OpenDialogOptions = {
       title: !one ? 'Link files' : defaultPath ? 'Choose the file' : 'Locate the file',
@@ -332,7 +337,7 @@ export function registerLinkedFiles(store: SqliteStore, dataDir: string): void {
   });
 
   // What it is here now. Not looked at unless it's granted here.
-  ipcMain.handle(IPC.linkedStatus, async (_event, raw: unknown): Promise<LinkedFileStatus> => {
+  ipcHandle(IPC.linkedStatus, async (_event, raw: unknown): Promise<LinkedFileStatus> => {
     const where = await whereIs(store, refOf(raw));
     if ('problem' in where) return { state: where.problem };
     const info = await statOf(where.path);
@@ -348,7 +353,7 @@ export function registerLinkedFiles(store: SqliteStore, dataDir: string): void {
 
   // Open with the default app: a file or folder only, and never a program or script (it can
   // be shown in its folder instead, and opened from there).
-  ipcMain.handle(IPC.linkedOpen, async (event, raw: unknown) => {
+  ipcHandle(IPC.linkedOpen, async (event, raw: unknown) => {
     const ref = refOf(raw);
     const where = await whereIs(store, ref);
     if (!('path' in where)) return false;
@@ -376,7 +381,7 @@ export function registerLinkedFiles(store: SqliteStore, dataDir: string): void {
     return (await shell.openPath(where.path)) === '';
   });
 
-  ipcMain.handle(IPC.linkedReveal, async (_event, raw: unknown) => {
+  ipcHandle(IPC.linkedReveal, async (_event, raw: unknown) => {
     const where = await whereIs(store, refOf(raw));
     if (!('path' in where) || !(await statOf(where.path))) return false;
     shell.showItemInFolder(where.path);
@@ -384,9 +389,9 @@ export function registerLinkedFiles(store: SqliteStore, dataDir: string): void {
   });
 
   // This computer's folders.
-  ipcMain.handle(IPC.linkedFolders, () => readFolders(store));
+  ipcHandle(IPC.linkedFolders, () => readFolders(store));
 
-  ipcMain.handle(IPC.linkedFolderChoose, async (event, name: unknown) => {
+  ipcHandle(IPC.linkedFolderChoose, async (event, name: unknown) => {
     if (typeof name !== 'string' || !LINKED_FOLDER_NAME.test(name)) return null;
     const options: OpenDialogOptions = {
       title: `Where is “${name}” on this computer?`,
@@ -406,7 +411,7 @@ export function registerLinkedFiles(store: SqliteStore, dataDir: string): void {
     return path;
   });
 
-  ipcMain.handle(IPC.linkedFolderForget, (_event, name: unknown) => {
+  ipcHandle(IPC.linkedFolderForget, (_event, name: unknown) => {
     if (typeof name !== 'string') return;
     const { [name]: _gone, ...rest } = readFolders(store);
     store.setSetting(LINKED_FOLDERS_SETTING, rest);

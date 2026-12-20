@@ -24,11 +24,9 @@
 import {
   answerMarkdown,
   catalogApp,
-  foundItems,
   previewCallFor,
   previewFrom,
-  searchArgs,
-  searchToolFor,
+  searchToolsFor,
   storedAuth,
   tokenHeaderValue,
 } from '@workspace/core';
@@ -41,7 +39,11 @@ import { CALLBACK_PATH, PluginError, headerNameProblem, type PluginOauthClient }
 import { RateLimiter } from '../api/plugin';
 import { pluginUrlProblem } from './net';
 import { mayUse } from './run';
-import { MAIL_START_PATH, mailProvider } from '../mail/service';
+import { searchConnected } from '../connected/search';
+import { MAIL_START_PATH, MailProblem, mailProvider } from '../mail/service';
+import { builtinClient, loopbackRedirect, PROVIDER_NAMES } from '../connected/builtin';
+import { audit, REVOKE_WORDS } from '../connected/audit';
+import type { BuiltinProvider } from '@workspace/core';
 
 const uuid = { type: 'string', format: 'uuid' } as const;
 const name = { type: 'string', minLength: 1, maxLength: 100 } as const;
@@ -57,11 +59,28 @@ const oauthClient = {
   },
 } as const;
 const STATE_COOKIE = 'ws_plugin_signin';
-/** How long Quick find waits for each app's search (and a link preview, for its app). */
-const SEARCH_TIMEOUT_MS = 4000;
+/** How long a link preview waits for its app. */
 const PREVIEW_TIMEOUT_MS = 5000;
 const START_PATH = '/api/plugins/oauth/start';
 const MAX_PLUGINS = 50;
+/** The desktop app's one-off loopback listener (a port above the privileged ones). */
+const desktopPort = { type: 'integer', minimum: 1024, maximum: 65535 } as const;
+/** What a person sees of a tool by default: what it's for, never its arguments' schema. */
+const toolView = (t: Plugin['tools'][number]) => ({
+  name: t.name,
+  title: t.title,
+  description: t.description,
+  readOnly: t.readOnly,
+});
+const MAIL_STATUS = {
+  not_found: 404,
+  forbidden: 403,
+  needs_auth: 409,
+  invalid: 400,
+  failing: 502,
+  needs_loopback: 409,
+  refused: 403,
+} as const;
 
 type Params = { id: string };
 type PluginParams = { id: string; pluginId: string };
@@ -90,9 +109,18 @@ function view(
     publicUrl: string;
     /** This person's accounts with it, for a mail app (Gmail, Outlook). */
     mailAccounts?: MailAccount[];
+    /** The provider whose built-in client it can sign in with (no developer credentials). */
+    builtin: BuiltinProvider | null;
+    /** A built-in sign-in needs the desktop app here (this server isn't on loopback). */
+    needsLoopback: boolean;
   },
 ) {
   const { manager, usable, connection: c } = opts;
+  const signIn = {
+    builtin: opts.builtin,
+    builtinName: opts.builtin ? PROVIDER_NAMES[opts.builtin] : null,
+    needsLoopback: opts.builtin ? opts.needsLoopback : false,
+  };
   const open = plugin.auth === 'none';
   const mail = mailProvider(plugin);
   if (mail) {
@@ -114,6 +142,9 @@ function view(
       tools: [],
       disabledTools: [],
       lastUsedAt: null,
+      canSearch: accounts.some((a) => a.status === 'connected'),
+      account: null,
+      ...signIn,
       mail,
       accounts: accounts.map((a) => ({
         id: a.id,
@@ -122,6 +153,7 @@ function view(
         status: a.status,
         lastError: a.lastError,
         connectedAt: a.createdAt,
+        emailVerified: a.emailVerified,
       })),
       ...(usable &&
         opts.publicUrl && {
@@ -149,11 +181,24 @@ function view(
     connected: open ? plugin.status === 'connected' : c?.status === 'connected',
     lastError: open ? plugin.lastError : (c?.lastError ?? null),
     connectedAt: c?.createdAt ?? null,
-    tools: plugin.tools.filter((t) => manager || !plugin.disabledTools.includes(t.name)),
+    // Names and what they're for; their arguments' schemas are only in the developer tools.
+    tools: plugin.tools
+      .filter((t) => manager || !plugin.disabledTools.includes(t.name))
+      .map(toolView),
     disabledTools: plugin.disabledTools,
     lastUsedAt: c?.lastUsedAt ?? null,
+    canSearch:
+      searchToolsFor(catalogApp(plugin.catalogKey), plugin.tools, plugin.disabledTools).length > 0,
+    // Who signed in (as the app says), so people can see which account is connected.
+    account: c?.identity
+      ? {
+          email: c.identity.email,
+          emailVerified: c.identity.emailVerified,
+        }
+      : null,
+    ...signIn,
     // Where to open the sign-in (in a browser signed in to Workspace).
-    ...(plugin.auth === 'oauth' &&
+    ...((plugin.auth === 'oauth' || (signIn.builtin && !signIn.needsLoopback)) &&
       usable &&
       opts.publicUrl && {
         signInUrl: `${opts.publicUrl}${START_PATH}?workspace=${plugin.workspaceId}&plugin=${plugin.id}`,
@@ -193,9 +238,52 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
 
   const pluginError = (reply: FastifyReply, error: unknown) => {
     if (!(error instanceof PluginError)) throw error;
-    const status = error.code === 'not_found' ? 404 : error.code === 'needs_auth' ? 409 : 502;
+    const status = {
+      not_found: 404,
+      needs_auth: 409,
+      needs_loopback: 409,
+      refused: 403,
+      failing: 502,
+    }[error.code];
     return fail(reply, status, error.code, error.message);
   };
+
+  /** The provider a plugin can sign in with using the server's built-in client. */
+  const builtinOf = (p: Plugin): BuiltinProvider | null => {
+    const mail = mailProvider(p);
+    if (mail) {
+      const provider = mail === 'gmail' ? 'google' : 'microsoft';
+      return builtinClient(config, provider) ? provider : null;
+    }
+    return ctx.plugins.builtinFor(p);
+  };
+
+  /**
+   * Start a person's OAuth sign-in: with the built-in client when the app has one and its
+   * admins brought no client of their own (back to the desktop's loopback listener, or to
+   * this server on loopback), else the app's own sign-in (dynamic registration, or theirs).
+   */
+  async function beginSignIn(
+    workspaceId: string,
+    plugin: Plugin,
+    userId: string,
+    port: number | null,
+  ): Promise<{ authorizationUrl: string } | { tools: unknown[] }> {
+    const builtin = ctx.plugins.builtinFor(plugin);
+    const own =
+      plugin.auth === 'oauth' ? await ctx.plugins.oauthClient(workspaceId, plugin.id) : null;
+    if (builtin && !own?.supplied) {
+      const redirect = loopbackRedirect(config, CALLBACK_PATH, port);
+      if (!redirect) {
+        throw new PluginError(
+          `Sign in to ${plugin.name} from the desktop app, or bring your own OAuth app (Settings → Integrations).`,
+          'needs_loopback',
+        );
+      }
+      return ctx.plugins.startBuiltinSignIn(workspaceId, plugin.id, userId, redirect);
+    }
+    return ctx.plugins.startSignIn(workspaceId, plugin.id, userId);
+  }
 
   /** The workspace's integrations as this person sees them. */
   async function shown(workspaceId: string, userId: string, manager: boolean) {
@@ -214,6 +302,8 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
           client: manager ? await ctx.plugins.oauthClient(workspaceId, p.id) : null,
           publicUrl: config.publicUrl,
           mailAccounts: mailAccounts.filter((a) => a.pluginId === p.id),
+          builtin: builtinOf(p),
+          needsLoopback: !loopbackRedirect(config, CALLBACK_PATH, null),
         }),
       );
     }
@@ -237,6 +327,8 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
         plugins: await shown(request.params.id, userId, manages(role)),
         canManage: manages(role),
         redirectUrl: ctx.plugins.redirectUrl,
+        // Providers this server has built-in sign-in for (no developer credentials needed).
+        builtinProviders: Object.keys(config.builtinOauth.clients),
         // Mail apps (Gmail, Outlook) sign in through their own redirect address.
         mailRedirectUrl: ctx.mail.redirectUrl,
       };
@@ -292,7 +384,8 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
         if (app.url && existing.some((p) => p.catalogKey === app.key)) {
           return fail(reply, 400, 'exists', `${app.name} is on already.`);
         }
-        if (app.signIn === 'oauth-client' && !b.oauthClient) {
+        const builtinReady = !!app.builtin && !!builtinClient(config, app.builtin.provider);
+        if (app.signIn === 'oauth-client' && !b.oauthClient && !builtinReady) {
           return fail(
             reply,
             400,
@@ -522,58 +615,25 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
       const userId = request.auth!.user.id;
       if (!(await roleIn(workspaceId, userId, reply, false))) return reply;
       const q = request.query.q.trim();
-      const only = request.query.plugin;
       if (!q) return { results: [], failed: [] };
-      // The apps this person can search: theirs to use, connected, with a search tool.
-      const mine = new Map(
-        (await store.plugins.connectionsFor(workspaceId, userId)).map((c) => [c.pluginId, c]),
-      );
-      const searchable = [];
-      for (const p of await store.plugins.list(workspaceId)) {
-        if (only && p.id !== only) continue;
-        const connected =
-          p.auth === 'none' ? p.status === 'connected' : mine.get(p.id)?.status === 'connected';
-        const how = searchToolFor(catalogApp(p.catalogKey), p.tools, p.disabledTools);
-        if (connected && how && (await mayUse(ctx, p, userId))) searchable.push({ p, how });
-      }
-      if (searchable.length === 0) return { results: [], failed: [] };
       if (limited(reply, searchLimit, userId)) return reply;
-      const settled = await Promise.allSettled(
-        searchable.map(({ p, how }) =>
-          Promise.race([
-            ctx.plugins.call(workspaceId, p.id, userId, how.tool, searchArgs(how, q)),
-            new Promise<never>((_, reject) =>
-              setTimeout(
-                () => reject(new PluginError('It took too long', 'failing')),
-                SEARCH_TIMEOUT_MS,
-              ).unref(),
-            ),
-          ]),
-        ),
+      // The same search as the picker's (`connected/search`), as one list for Quick find.
+      const { groups, failed, searched } = await searchConnected(ctx, workspaceId, userId, q, {
+        plugin: request.query.plugin,
+      });
+      for (const p of searched) await audit(ctx, { plugin: p, userId, action: 'search' });
+      const results = groups.flatMap((g) =>
+        g.items.map((item) => ({
+          pluginId: g.pluginId,
+          app: g.app,
+          catalogKey: g.catalogKey,
+          title: item.title,
+          url: item.url,
+          kind: item.type,
+          subtitle: item.subtitle,
+          snippet: null,
+        })),
       );
-      const results = [];
-      const failed = [];
-      for (const [i, outcome] of settled.entries()) {
-        const { p, how } = searchable[i]!;
-        if (outcome.status === 'rejected' || outcome.value.isError) {
-          const reason =
-            outcome.status === 'rejected'
-              ? outcome.reason instanceof Error
-                ? outcome.reason.message
-                : 'It failed'
-              : outcome.value.text.slice(0, 200);
-          failed.push({ pluginId: p.id, app: p.name, message: reason });
-          continue;
-        }
-        for (const item of foundItems(
-          outcome.value.structured,
-          outcome.value.text,
-          8,
-          how.itemUrl,
-        )) {
-          results.push({ pluginId: p.id, app: p.name, catalogKey: p.catalogKey, ...item });
-        }
-      }
       return { results, failed };
     },
   );
@@ -619,6 +679,7 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
             ),
           ]);
           const read = answer.isError ? null : previewFrom(answer.structured, answer.text);
+          await audit(ctx, { plugin: p, userId, action: 'preview' });
           if (read) {
             return {
               preview: { url, ...read, image: null, icon: null, siteName: p.name },
@@ -665,7 +726,10 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
       maxAge: 10 * 60,
     });
 
-  app.post<{ Params: PluginParams; Body: { token?: string } | undefined }>(
+  app.post<{
+    Params: PluginParams;
+    Body: { token?: string; browser?: boolean; desktopPort?: number } | undefined;
+  }>(
     '/api/workspaces/:id/plugins/:pluginId/connect',
     {
       preHandler: signedIn,
@@ -674,7 +738,14 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
         body: {
           type: ['object', 'null'],
           additionalProperties: false,
-          properties: { token: { type: 'string', minLength: 1, maxLength: 4096 } },
+          properties: {
+            // Bring your own: a token pasted in (Advanced).
+            token: { type: 'string', minLength: 1, maxLength: 4096 },
+            // Sign in with the browser (the built-in client), even if a token is kept.
+            browser: { type: 'boolean' },
+            // The desktop app's loopback listener the sign-in comes back to.
+            desktopPort,
+          },
         },
       },
     },
@@ -687,17 +758,45 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
       if (!(await mayUse(ctx, plugin, userId))) {
         return fail(reply, 403, 'forbidden', `Only owners and admins use ${plugin.name}.`);
       }
+      const port = request.body?.desktopPort ?? null;
       if (mailProvider(plugin)) {
-        // Mail accounts sign in in a browser (the link sets that browser's sign-in cookie).
+        if (port) {
+          // The desktop app: back to its listener, then handed over at loopback-finish.
+          try {
+            return {
+              authorizationUrl: await ctx.mail.startSignIn(workspaceId, pluginId, userId, port),
+            };
+          } catch (error) {
+            if (!(error instanceof MailProblem)) throw error;
+            return fail(reply, MAIL_STATUS[error.code], error.code, error.message);
+          }
+        }
+        // In a browser (the link sets that browser's sign-in cookie).
         return {
           authorizationUrl: `${config.publicUrl}${MAIL_START_PATH}?workspace=${workspaceId}&plugin=${pluginId}`,
         };
       }
       try {
-        if (plugin.auth === 'header') {
-          const token = request.body?.token;
+        const token = request.body?.token;
+        const known =
+          plugin.auth === 'header' && !token
+            ? await store.plugins.connection(pluginId, userId)
+            : null;
+        // A token-signed app with a built-in client (GitHub): the browser sign-in, unless a
+        // token was pasted, or one is kept and the person only wants its tools listed again.
+        const builtinHeader =
+          plugin.auth === 'header' &&
+          !token &&
+          !!ctx.plugins.builtinFor(plugin) &&
+          (request.body?.browser || !!port || !known?.secret);
+        if (builtinHeader) {
+          const started = await beginSignIn(workspaceId, plugin, userId, port);
+          if ('authorizationUrl' in started) {
+            if (!port) bindState(reply, started.authorizationUrl);
+            return { authorizationUrl: started.authorizationUrl };
+          }
+        } else if (plugin.auth === 'header') {
           if (!token) {
-            const known = await store.plugins.connection(pluginId, userId);
             if (!known?.secret) {
               return fail(reply, 400, 'invalid_token', `Paste your ${plugin.name} token.`);
             }
@@ -707,9 +806,10 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
             await ctx.plugins.saveToken(workspaceId, pluginId, userId, value);
           }
         } else {
-          const started = await ctx.plugins.startSignIn(workspaceId, pluginId, userId);
+          const started = await beginSignIn(workspaceId, plugin, userId, port);
           if ('authorizationUrl' in started) {
-            bindState(reply, started.authorizationUrl);
+            // Back to this browser (a cookie says so); the desktop app checks its own state.
+            if (!port) bindState(reply, started.authorizationUrl);
             return { authorizationUrl: started.authorizationUrl };
           }
         }
@@ -730,13 +830,118 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
       const { id: workspaceId, pluginId } = request.params;
       const userId = request.auth!.user.id;
       if (!(await roleIn(workspaceId, userId, reply, false))) return reply;
-      if (!(await store.plugins.get(workspaceId, pluginId))) {
+      const plugin = await store.plugins.get(workspaceId, pluginId);
+      if (!plugin) return fail(reply, 404, 'not_found', 'No such integration.');
+      // Disconnect & revoke: the app is told to forget the sign-in where it can.
+      let revoked: Awaited<ReturnType<typeof ctx.plugins.revoke>> = 'none';
+      const known = await store.plugins.connection(pluginId, userId);
+      const account = known?.connection.identity?.email ?? null;
+      if (known?.secret) revoked = await ctx.plugins.revoke(workspaceId, pluginId, userId);
+      await store.plugins.deleteConnection(pluginId, userId);
+      if (known) {
+        await audit(ctx, {
+          plugin,
+          userId,
+          account,
+          action: revoked === 'revoked' ? 'revoked' : 'disconnected',
+          detail: REVOKE_WORDS[revoked],
+        });
+      }
+      // A mail app: all of this person's accounts with it.
+      if (mailProvider(plugin)) {
+        for (const a of await store.mailAccounts.list(workspaceId, userId)) {
+          if (a.pluginId !== pluginId) continue;
+          const outcome = await ctx.mail.revoke(workspaceId, userId, a.id);
+          await audit(ctx, {
+            plugin,
+            userId,
+            account: a.email,
+            action: outcome === 'revoked' ? 'revoked' : 'disconnected',
+            detail: REVOKE_WORDS[outcome],
+          });
+          if (outcome !== 'none') revoked = outcome;
+        }
+        await store.mailAccounts.deleteFor(pluginId, userId);
+      }
+      return { ok: true, revoked };
+    },
+  );
+
+  /**
+   * The desktop app's loopback listener got the sign-in's code back (its state checked
+   * there): it hands it over here, as the person who started it.
+   */
+  app.post<{ Params: Params; Body: { state: string; code: string } }>(
+    '/api/workspaces/:id/plugins/oauth/loopback-finish',
+    {
+      preHandler: signedIn,
+      config: { rateLimit: { max: 30, timeWindow: '1 minute' } },
+      schema: {
+        params: { type: 'object', properties: { id: uuid } },
+        body: {
+          type: 'object',
+          required: ['state', 'code'],
+          additionalProperties: false,
+          properties: {
+            state: { type: 'string', minLength: 16, maxLength: 200 },
+            code: { type: 'string', minLength: 1, maxLength: 4096 },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const workspaceId = request.params.id;
+      const userId = request.auth!.user.id;
+      if (!(await roleIn(workspaceId, userId, reply, false))) return reply;
+      const { state, code } = request.body;
+      const expected = { userId, desktop: true };
+      if (await store.mailAccounts.hasSignIn(state)) {
+        try {
+          const { plugin, email } = await ctx.mail.finishSignIn(state, code, expected);
+          return { ok: true, pluginId: plugin.id, app: plugin.name, account: email };
+        } catch (error) {
+          if (!(error instanceof MailProblem)) throw error;
+          return fail(reply, MAIL_STATUS[error.code], error.code, error.message);
+        }
+      }
+      try {
+        const { plugin } = await ctx.plugins.finishSignIn(state, code, expected);
+        const identity = (await store.plugins.connection(plugin.id, userId))?.connection.identity;
+        return {
+          ok: true,
+          pluginId: plugin.id,
+          app: plugin.name,
+          account: identity?.email ?? null,
+        };
+      } catch (error) {
+        return pluginError(reply, error);
+      }
+    },
+  );
+
+  /**
+   * An app's tools with their arguments' schemas: for the developer tools and the button and
+   * automation step editors, never the default views.
+   */
+  app.get<{ Params: PluginParams }>(
+    '/api/workspaces/:id/plugins/:pluginId/tools',
+    {
+      preHandler: signedIn,
+      schema: { params: { type: 'object', properties: { id: uuid, pluginId: uuid } } },
+    },
+    async (request, reply) => {
+      const { id: workspaceId, pluginId } = request.params;
+      const userId = request.auth!.user.id;
+      const role = await roleIn(workspaceId, userId, reply, false);
+      if (!role) return reply;
+      const plugin = await store.plugins.get(workspaceId, pluginId);
+      if (!plugin || !(await mayUse(ctx, plugin, userId))) {
         return fail(reply, 404, 'not_found', 'No such integration.');
       }
-      await store.plugins.deleteConnection(pluginId, userId);
-      // A mail app: all of this person's accounts with it.
-      await store.mailAccounts.deleteFor(pluginId, userId);
-      return { ok: true };
+      const manager = manages(role);
+      return {
+        tools: plugin.tools.filter((t) => manager || !plugin.disabledTools.includes(t.name)),
+      };
     },
   );
 
@@ -777,7 +982,7 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
         return reply.redirect(`${MAIL_START_PATH}?workspace=${workspace}&plugin=${plugin}`, 302);
       }
       try {
-        const started = await ctx.plugins.startSignIn(workspace!, plugin!, auth.user.id);
+        const started = await beginSignIn(workspace!, found, auth.user.id, null);
         if (!('authorizationUrl' in started)) {
           return donePage(
             reply,

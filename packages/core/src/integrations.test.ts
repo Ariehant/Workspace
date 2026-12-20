@@ -10,6 +10,9 @@ import {
   previewFrom,
   searchArgs,
   searchToolFor,
+  searchToolsFor,
+  describeFound,
+  identityFrom,
   tokenHeaderValue,
 } from './integrations';
 
@@ -54,7 +57,15 @@ describe('integrations', () => {
     expect(searchToolFor(github, [tool('search_issues'), tool('search')])).toEqual({
       tool: 'search_issues',
       queryArg: 'query',
+      kind: 'issue',
     });
+    // GitHub also searches repositories, when it lists that tool.
+    expect(
+      searchToolsFor(github, [tool('search_issues'), tool('search_repositories')]).map(
+        (r) => r.tool,
+      ),
+    ).toEqual(['search_issues', 'search_repositories']);
+    expect(searchToolsFor(github, [tool('search_repositories')])).toEqual([]);
     // The recipe's tool doesn't say it only reads: not used for searching.
     expect(searchToolFor(github, [tool('search_issues', false), tool('search')])).toEqual({
       tool: 'search',
@@ -76,7 +87,9 @@ describe('integrations', () => {
         { results: [{ id: 'p1', title: 'Robots', url: 'https://w/p1', text: 'Arms' }] },
         '',
       ),
-    ).toEqual([{ title: 'Robots', url: 'https://w/p1', snippet: 'Arms' }]);
+    ).toEqual([
+      { title: 'Robots', url: 'https://w/p1', snippet: 'Arms', kind: 'item', subtitle: 'Item' },
+    ]);
     // GitHub's search_issues: JSON text with items.
     const github = JSON.stringify({
       total_count: 1,
@@ -84,12 +97,18 @@ describe('integrations', () => {
         { title: 'Gripper slips', html_url: 'https://github.com/x/y/issues/2', body: 'It\n slips' },
       ],
     });
-    expect(foundItems(null, github)).toEqual([
-      { title: 'Gripper slips', url: 'https://github.com/x/y/issues/2', snippet: 'It slips' },
+    expect(foundItems(null, github, 8, undefined, 'issue')).toEqual([
+      {
+        title: 'Gripper slips',
+        url: 'https://github.com/x/y/issues/2',
+        snippet: 'It slips',
+        kind: 'issue',
+        subtitle: 'Issue',
+      },
     ]);
     // A bare list; a link that isn't http is dropped; plain text gives nothing.
     expect(foundItems(null, '[{"identifier":"ENG-1","url":"javascript:alert(1)"}]')).toEqual([
-      { title: 'ENG-1', url: null, snippet: null },
+      { title: 'ENG-1', url: null, snippet: null, kind: 'item', subtitle: 'Item ENG-1' },
     ]);
     expect(foundItems(null, 'No issues found')).toEqual([]);
   });
@@ -189,14 +208,70 @@ describe('integrations', () => {
       '',
       8,
       how.itemUrl,
+      how.kind,
     );
     expect(found).toEqual([
       {
         title: 'Gripper BOM',
         url: 'https://drive.google.com/open?id=1abcDEFghijkLMN',
         snippet: 'Fingers: 2',
+        kind: 'file',
+        subtitle: 'File',
       },
     ]);
+  });
+
+  it('says what a found thing is in words, never ids or field names', () => {
+    expect(
+      describeFound({
+        title: 'Arm drifts',
+        number: 12,
+        state: 'open',
+        repository_url: 'https://api.github.com/repos/ada/arm',
+        html_url: 'https://github.com/ada/arm/pull/12',
+        pull_request: {},
+        updated_at: '2026-03-04T10:00:00Z',
+      }),
+    ).toEqual({
+      kind: 'pull request',
+      subtitle: 'Pull request #12 · ada/arm · open · edited 2026-03-04',
+    });
+    expect(
+      describeFound({
+        full_name: 'ada/arm',
+        stargazers_count: 3,
+        html_url: 'https://github.com/ada/arm',
+      }),
+    ).toEqual({ kind: 'repository', subtitle: 'Repository · ada/arm' });
+    expect(
+      describeFound({ mimeType: 'application/vnd.google-apps.spreadsheet', id: 'x' }, 'file'),
+    ).toEqual({ kind: 'Google Sheet', subtitle: 'Google Sheet' });
+    expect(describeFound({ object: 'database', id: 'abc-123' }, 'page')).toEqual({
+      kind: 'database',
+      subtitle: 'Database',
+    });
+    expect(
+      describeFound({ identifier: 'ENG-4', status: { name: 'In Progress' } }, 'issue'),
+    ).toEqual({
+      kind: 'issue',
+      subtitle: 'Issue ENG-4 · In Progress',
+    });
+  });
+
+  it('reads who a signed-in account is from a "who am I" answer', () => {
+    expect(identityFrom({ id: 42, login: 'ada', email: 'Ada@Lab.io' }, '')).toEqual({
+      accountId: '42',
+      email: 'ada@lab.io',
+      emailVerified: null,
+    });
+    expect(
+      identityFrom(null, JSON.stringify({ user: { id: 'u1', person: { email: 'b@x.io' } } })),
+    ).toEqual({ accountId: 'u1', email: 'b@x.io', emailVerified: null });
+    expect(identityFrom({ id: 'u2', email: 'c@x.io', email_verified: false }, '')).toMatchObject({
+      emailVerified: false,
+    });
+    expect(identityFrom(null, 'You are Ada')).toBe(null);
+    expect(identityFrom({ name: 'nobody' }, '')).toBe(null);
   });
 
   it('previews Google files, commits, repositories, Asana and Confluence; else fetch', () => {

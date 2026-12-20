@@ -290,6 +290,11 @@ export interface TeamPlatform {
    * message.
    */
   request<T>(method: TeamMethod, path: string, body?: unknown): Promise<T>;
+  /**
+   * Sign in to a connected app in the system browser, back to a one-off listener on this
+   * computer (the desktop app): the built-in sign-in, wherever the server is.
+   */
+  signInWithBrowser?(pluginId: string): Promise<{ app: string; account: string | null }>;
 }
 
 /** Features some hosts don't have (the web app hides them rather than break). */

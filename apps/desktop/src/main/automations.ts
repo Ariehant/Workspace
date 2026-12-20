@@ -21,10 +21,10 @@ import {
   BrowserWindow,
   Notification,
   dialog,
-  ipcMain,
   type MessageBoxOptions,
   type WebContents,
 } from 'electron';
+import { ipcHandle, ipcOn } from './ipc-guard';
 import { IPC } from '../shared/ipc';
 import { localUserId } from './ipc';
 import { openPage } from './reminders';
@@ -81,26 +81,26 @@ export function createAutomations(
     (globalThis as { __automationsTick?: () => void }).__automationsTick = host.tick;
   }
 
-  ipcMain.handle(IPC.automationRuns, (_event, databaseId: unknown, automationId: unknown) =>
+  ipcHandle(IPC.automationRuns, (_event, databaseId: unknown, automationId: unknown) =>
     id(databaseId) && id(automationId)
       ? host.runs(databaseId as string, automationId as string)
       : [],
   );
-  ipcMain.handle(IPC.automationSecret, (_event, databaseId: unknown, automationId: unknown) => {
+  ipcHandle(IPC.automationSecret, (_event, databaseId: unknown, automationId: unknown) => {
     if (!id(databaseId) || !id(automationId)) throw new Error('Invalid automation');
     return host.secret(databaseId as string, automationId as string);
   });
-  ipcMain.handle(IPC.buttonSecret, () => host.buttonSecret());
-  ipcMain.handle(IPC.webhookAllow, async (event, url: unknown) => {
+  ipcHandle(IPC.buttonSecret, () => host.buttonSecret());
+  ipcHandle(IPC.webhookAllow, async (event, url: unknown) => {
     if (typeof url !== 'string') return { ok: false, error: 'Not a valid address' };
     return allow(host, event.sender, url, null);
   });
-  ipcMain.handle(IPC.webhooksAllowed, (_event, urls: unknown) =>
+  ipcHandle(IPC.webhooksAllowed, (_event, urls: unknown) =>
     Array.isArray(urls)
       ? urls.slice(0, 200).map((u) => typeof u === 'string' && host.webhookAllowed(u))
       : [],
   );
-  ipcMain.on(IPC.buttonWebhook, (event, request: unknown) => {
+  ipcOn(IPC.buttonWebhook, (event, request: unknown) => {
     const r = request as { url?: unknown; headers?: unknown; body?: unknown; label?: unknown };
     if (typeof r?.url !== 'string' || !/^https?:\/\//i.test(r.url) || r.url.length > 2048) return;
     if (!host.active()) return;
@@ -114,7 +114,7 @@ export function createAutomations(
       if (ok) host.buttonWebhook(url, stringRecord(r.headers), r.body ?? null, label);
     });
   });
-  ipcMain.on(IPC.buttonNotify, (_event, request: unknown) => {
+  ipcOn(IPC.buttonNotify, (_event, request: unknown) => {
     const r = request as { title?: unknown; body?: unknown; pageId?: unknown };
     if (!host.active() || typeof r?.title !== 'string') return;
     show({

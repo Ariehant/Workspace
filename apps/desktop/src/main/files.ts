@@ -6,7 +6,8 @@ import {
   type LinkPreview,
   type SqliteStore,
 } from '@workspace/storage-local';
-import { BrowserWindow, dialog, ipcMain, net, protocol, shell } from 'electron';
+import { BrowserWindow, dialog, net, protocol, shell } from 'electron';
+import { ipcHandle } from './ipc-guard';
 import { IPC } from '../shared/ipc';
 import { LINKED_PREVIEW_HOST, isProgramName, linkedPreview } from './linked-files';
 
@@ -90,7 +91,7 @@ export function registerFiles(
     return new Response(response.body, { status: response.status, headers });
   });
 
-  ipcMain.handle(IPC.fileImport, (_event, bytes: unknown, name: unknown, mime: unknown) => {
+  ipcHandle(IPC.fileImport, (_event, bytes: unknown, name: unknown, mime: unknown) => {
     if (!(bytes instanceof Uint8Array) || bytes.byteLength > MAX_IMPORT_BYTES) {
       throw new Error('File is missing or larger than 512 MB');
     }
@@ -101,7 +102,7 @@ export function registerFiles(
 
   // Open an attachment with the default app. Attachments come from pages others can edit, so
   // a program or script doesn't open (it can be shown in its folder instead).
-  ipcMain.handle(IPC.fileOpen, async (event, id: unknown) => {
+  ipcHandle(IPC.fileOpen, async (event, id: unknown) => {
     let path = isFileId(id) ? files.resolve(id) : null;
     if (!path && isFileId(id) && (await sync.fetchMissing(id))) path = files.resolve(id);
     if (!path) return false;
@@ -125,7 +126,7 @@ export function registerFiles(
     return (await shell.openPath(path)) === '';
   });
 
-  ipcMain.handle(IPC.linkPreview, async (_event, raw: unknown) => {
+  ipcHandle(IPC.linkPreview, async (_event, raw: unknown) => {
     let url: URL;
     try {
       url = new URL(String(raw));

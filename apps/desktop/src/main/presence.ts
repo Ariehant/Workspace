@@ -5,7 +5,8 @@
  * the others at once (rather than after the 30-second timeout).
  */
 import { MAX_AWARENESS_BYTES, decodeAwareness, encodeAwareness } from '@workspace/sync';
-import { BrowserWindow, ipcMain, webContents } from 'electron';
+import { BrowserWindow, webContents } from 'electron';
+import { ipcHandle, ipcOn } from './ipc-guard';
 import { IPC } from '../shared/ipc';
 import type { SyncService } from './sync/service';
 
@@ -61,7 +62,7 @@ export function registerPresence(sync: SyncService) {
     });
   };
 
-  ipcMain.on(IPC.presenceJoin, (event, docId: unknown) => {
+  ipcOn(IPC.presenceJoin, (event, docId: unknown) => {
     if (!isDocId(docId)) return;
     track(event.sender);
     let room = rooms.get(docId);
@@ -72,11 +73,11 @@ export function registerPresence(sync: SyncService) {
     if (!room.has(event.sender.id)) room.set(event.sender.id, new Map());
   });
 
-  ipcMain.on(IPC.presenceLeave, (event, docId: unknown) => {
+  ipcOn(IPC.presenceLeave, (event, docId: unknown) => {
     if (isDocId(docId)) leave(docId, event.sender.id);
   });
 
-  ipcMain.on(IPC.presenceSend, (event, docId: unknown, update: unknown) => {
+  ipcOn(IPC.presenceSend, (event, docId: unknown, update: unknown) => {
     if (!isDocId(docId) || !(update instanceof Uint8Array)) return;
     if (update.byteLength > MAX_AWARENESS_BYTES) return;
     const clients = rooms.get(docId)?.get(event.sender.id);
@@ -98,7 +99,7 @@ export function registerPresence(sync: SyncService) {
   // Everyone else, from the server.
   sync.presence.onAwareness = (docId, update) => toOthers(docId, update, null);
   // The online check: asked from a window, answered by others' devices; anyone asking is shown.
-  ipcMain.handle(IPC.presencePing, (_event, docId: unknown, manual: unknown) =>
+  ipcHandle(IPC.presencePing, (_event, docId: unknown, manual: unknown) =>
     typeof docId === 'string' && docId.length <= 128
       ? sync.ping(docId, manual === true)
       : { error: 'offline' },

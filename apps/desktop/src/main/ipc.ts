@@ -1,7 +1,8 @@
 import type { DocManager, SqliteStore } from '@workspace/storage-local';
 import { randomUUID } from 'node:crypto';
 import { userInfo } from 'node:os';
-import { BrowserWindow, app, ipcMain, nativeTheme, type WebContents } from 'electron';
+import { BrowserWindow, app, nativeTheme, type WebContents } from 'electron';
+import { ipcHandle, ipcOn } from './ipc-guard';
 import { cleanSearchOptions } from '@workspace/core';
 import { IPC, type ThemeSource } from '../shared/ipc';
 import { LINKED_FOLDERS_SETTING } from './linked-files';
@@ -73,18 +74,18 @@ export function registerIpc(
     return true;
   };
 
-  ipcMain.handle(IPC.docOpen, (event, docId: unknown) => {
+  ipcHandle(IPC.docOpen, (event, docId: unknown) => {
     if (!isDocId(docId)) throw new Error('Invalid document id');
     track(event.sender, docId);
     return manager.openUpdates(docId);
   });
 
-  ipcMain.on(IPC.docPush, (event, docId: unknown, update: unknown) => {
+  ipcOn(IPC.docPush, (event, docId: unknown, update: unknown) => {
     if (!isDocId(docId) || !(update instanceof Uint8Array)) return;
     manager.applyUpdate(docId, update, event.sender.id);
   });
 
-  ipcMain.on(IPC.docClose, (event, docId: unknown) => {
+  ipcOn(IPC.docClose, (event, docId: unknown) => {
     if (isDocId(docId) && untrack(event.sender, docId)) manager.release(docId);
   });
 
@@ -98,43 +99,39 @@ export function registerIpc(
     }
   });
 
-  ipcMain.handle(IPC.settingsGet, (_event, key: unknown) => {
+  ipcHandle(IPC.settingsGet, (_event, key: unknown) => {
     if (!isSettingKey(key)) throw new Error('Invalid setting key');
     return store.getSetting(key);
   });
 
-  ipcMain.on(IPC.settingsSet, (_event, key: unknown, value: unknown) => {
+  ipcOn(IPC.settingsSet, (_event, key: unknown, value: unknown) => {
     if (isSettingKey(key)) store.setSetting(key, value ?? null);
   });
 
-  ipcMain.handle(IPC.search, (_event, query: unknown, options: unknown) =>
+  ipcHandle(IPC.search, (_event, query: unknown, options: unknown) =>
     typeof query === 'string' ? store.search(query.slice(0, 200), cleanSearchOptions(options)) : [],
   );
 
-  ipcMain.handle(IPC.pageLocate, (_event, id: unknown) =>
-    isDocId(id) ? store.locatePage(id) : null,
-  );
+  ipcHandle(IPC.pageLocate, (_event, id: unknown) => (isDocId(id) ? store.locatePage(id) : null));
 
   // Backlinks: what the index knows (pages are indexed shortly after each edit).
-  ipcMain.handle(IPC.backlinks, (_event, id: unknown) =>
+  ipcHandle(IPC.backlinks, (_event, id: unknown) =>
     isDocId(id) ? store.backlinks(id, ['mention', 'link', 'pageLink', 'relation']) : [],
   );
   // Home's Upcoming: the next reminders, in pages and on date properties.
-  ipcMain.handle(IPC.remindersUpcoming, () => store.upcomingReminders(Date.now(), 20));
+  ipcHandle(IPC.remindersUpcoming, () => store.upcomingReminders(Date.now(), 20));
   // Meetings' upcoming events: database rows dated in a range (wall-clock times).
-  ipcMain.handle(IPC.eventsUpcoming, (_event, from: unknown, to: unknown) => {
+  ipcHandle(IPC.eventsUpcoming, (_event, from: unknown, to: unknown) => {
     const wall = (v: unknown): v is string =>
       typeof v === 'string' && /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/.test(v);
     if (!wall(from) || !wall(to)) return [];
     manager.indexRowDatesOnce();
     return store.upcomingEvents(from, to, 200);
   });
-  ipcMain.handle(IPC.syncedPlaces, (_event, id: unknown) =>
-    isDocId(id) ? store.syncedPlaces(id) : 0,
-  );
+  ipcHandle(IPC.syncedPlaces, (_event, id: unknown) => (isDocId(id) ? store.syncedPlaces(id) : 0));
 
   // The server's versions have negative ids here (this device's are positive).
-  ipcMain.handle(IPC.historyList, async (_event, docId: unknown) => {
+  ipcHandle(IPC.historyList, async (_event, docId: unknown) => {
     if (!isDocId(docId)) return [];
     const local = manager.versions(docId);
     const remote = server ? await server.versions(docId).catch(() => []) : [];
@@ -149,12 +146,12 @@ export function registerIpc(
       })),
     ].sort((a, b) => b.createdAt - a.createdAt);
   });
-  ipcMain.handle(IPC.historyGet, async (_event, id: unknown) => {
+  ipcHandle(IPC.historyGet, async (_event, id: unknown) => {
     if (typeof id !== 'number' || !Number.isInteger(id)) return null;
     if (id < 0) return server ? await server.version(-id).catch(() => null) : null;
     return manager.versionState(id);
   });
-  ipcMain.handle(IPC.historySnapshot, (_event, docId: unknown, reason: unknown) =>
+  ipcHandle(IPC.historySnapshot, (_event, docId: unknown, reason: unknown) =>
     isDocId(docId) && typeof reason === 'string' && /^[a-z-]{1,32}$/.test(reason)
       ? manager.snapshot(docId, reason)
       : null,
@@ -162,20 +159,20 @@ export function registerIpc(
 
   // While syncing, the account; otherwise the local user: an id kept for this install,
   // named after the OS account.
-  ipcMain.handle(IPC.user, () => {
+  ipcHandle(IPC.user, () => {
     const account = syncedUser();
     if (account) return account;
     return { id: localUserId(store), name: osUserName() };
   });
 
-  ipcMain.on(IPC.themeSet, (_event, theme: unknown) => {
+  ipcOn(IPC.themeSet, (_event, theme: unknown) => {
     if (THEMES.includes(theme as ThemeSource)) nativeTheme.themeSource = theme as ThemeSource;
   });
 
-  ipcMain.on(IPC.ready, () => onReady());
-  ipcMain.handle(IPC.appVersion, () => app.getVersion());
+  ipcOn(IPC.ready, () => onReady());
+  ipcHandle(IPC.appVersion, () => app.getVersion());
 
-  ipcMain.on(IPC.windowOpen, (_event, pageId: unknown) => {
+  ipcOn(IPC.windowOpen, (_event, pageId: unknown) => {
     if (isDocId(pageId)) openWindow(pageId);
   });
 }

@@ -8,7 +8,8 @@ import {
   type InstallKind,
 } from '@workspace/hub/update-signature';
 import type { SqliteStore } from '@workspace/storage-local';
-import { BrowserWindow, app, ipcMain } from 'electron';
+import { BrowserWindow, app } from 'electron';
+import { ipcHandle, ipcOn } from './ipc-guard';
 import electronUpdater from 'electron-updater';
 import { IPC, type UpdateState } from '../shared/ipc';
 import { UPDATE_FEED, updateChannel } from './update-channel';
@@ -92,14 +93,14 @@ export function registerUpdates(store: SqliteStore): void {
       );
   };
 
-  ipcMain.handle(IPC.updateGet, () => state);
-  ipcMain.on(IPC.updateCheck, () => check());
-  ipcMain.on(IPC.updateInstall, () => {
+  ipcHandle(IPC.updateGet, () => state);
+  ipcOn(IPC.updateCheck, () => check());
+  ipcOn(IPC.updateInstall, () => {
     if (state.status !== 'ready') return;
     set({ error: null });
     updater?.quitAndInstall();
   });
-  ipcMain.on(IPC.updateSetAuto, (_event, on: unknown) => {
+  ipcOn(IPC.updateSetAuto, (_event, on: unknown) => {
     if (typeof on !== 'boolean') return;
     store.setSetting(AUTO_SETTING, on);
     set({ auto: on });

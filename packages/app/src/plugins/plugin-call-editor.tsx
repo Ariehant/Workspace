@@ -7,7 +7,7 @@ import type { PluginArg, PluginCall, PluginOutput } from '@workspace/core';
 import type { Property } from '@workspace/database';
 import { useEffect, useState } from 'react';
 import { useApp } from '../context';
-import type { PluginInfo } from '../team';
+import type { PluginInfo, PluginToolInfo } from '../team';
 
 const field =
   'h-8 min-w-0 rounded border border-line bg-transparent px-2 text-sm text-fg outline-none focus:border-accent';
@@ -28,6 +28,27 @@ export function usePlugins(): PluginInfo[] | null {
     };
   }, [team]);
   return plugins;
+}
+
+/**
+ * An integration's tools with their arguments' schemas (the default list leaves schemas
+ * out; only step editors and the developer tools ask for them). Null while loading.
+ */
+export function usePluginTools(pluginId: string | null | undefined): PluginToolInfo[] | null {
+  const { team } = useApp();
+  const [tools, setTools] = useState<{ id: string; tools: PluginToolInfo[] } | null>(null);
+  useEffect(() => {
+    if (!team || !pluginId) return;
+    let live = true;
+    team
+      .pluginTools(pluginId)
+      .then((r) => live && setTools({ id: pluginId, tools: r.tools }))
+      .catch(() => live && setTools({ id: pluginId, tools: [] }));
+    return () => {
+      live = false;
+    };
+  }, [team, pluginId]);
+  return pluginId && tools?.id === pluginId ? tools.tools : null;
 }
 
 export const newPluginCall = (): PluginCall => ({
@@ -105,7 +126,8 @@ export function PluginCallEditor({
     (t) => !plugin?.disabledTools.includes(t.name) || t.name === call.tool,
   );
   const tool = tools.find((t) => t.name === call.tool);
-  const args = argumentsOf(tool?.inputSchema);
+  const schemas = usePluginTools(call.pluginId || null);
+  const args = argumentsOf(schemas?.find((t) => t.name === call.tool)?.inputSchema);
   const setArg = (name: string, arg: PluginArg | null) => {
     const next = { ...call.arguments };
     if (arg) next[name] = arg;

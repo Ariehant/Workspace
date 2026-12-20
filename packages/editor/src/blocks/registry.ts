@@ -37,7 +37,8 @@ import {
   Workflow,
   type LucideIcon,
 } from 'lucide-react';
-import type { LinkCard } from '../services';
+import type { AppItem } from '../services';
+import { appChip } from '../nodes/mention';
 import type { LinkedFileRef } from '@workspace/core';
 import { replaceWithLinkedFiles } from '../nodes/linked-file';
 import { insertBlockEquation, insertInlineEquation } from '../nodes/math';
@@ -620,40 +621,44 @@ export function slashBlocks(editor: Editor, query = ''): BlockDefinition[] {
 }
 
 /**
- * An app's answer (Phase 9): a tool that reads, from one of the person's connected apps
- * (GitHub issues, a Linear project, a Notion page…), inserted as blocks.
+ * Something from one of the person's connected apps (a GitHub issue, a Google Doc, a Notion
+ * page, an email), found with the apps picker and inserted as a chip: the app's logo and the
+ * thing's title (a hover card says more). Shift+Enter in the picker pins it to the page's AI
+ * context instead.
  */
 const FROM_INTEGRATION: BlockDefinition = {
   id: 'fromIntegration',
-  title: 'From an integration',
-  description: 'Insert from GitHub, Linear, Notion… your connected apps.',
+  title: 'From your apps',
+  description: 'Find something in GitHub, Drive, Notion, mail… and insert it.',
   keywords: [
     'integration',
     'app',
+    'apps',
     'mcp',
     'connector',
     'github',
+    'drive',
+    'google',
     'linear',
     'notion',
     'jira',
-    'slack',
+    'mail',
+    'gmail',
+    'outlook',
+    'context',
+    'ai',
   ],
   icon: Blocks,
   group: 'media',
   prepare: async (editor) => {
-    const chosen = await editor.storage.uiBridge.ref.current.services?.integrations?.insert();
-    return chosen ? { ...chosen } : null;
+    const chosen = await editor.storage.uiBridge.ref.current.pickApp?.(cursorRect(editor), {
+      context: true,
+    });
+    // Pinned to the AI context by the picker: nothing goes in the page.
+    return chosen?.as === 'chip' ? { item: chosen.item } : null;
   },
-  // Links as cards that keep up to date; a tool's answer as blocks.
-  apply: (chain, { markdown, links }) =>
-    links
-      ? chain.insertContent(
-          (links as LinkCard[]).map(({ url, title, description }) => ({
-            type: 'bookmark',
-            attrs: { url, title: title ?? null, description: description ?? null },
-          })),
-        )
-      : chain.insertContent(markdown as string, { contentType: 'markdown' }),
+  apply: (chain, { item }) =>
+    chain.insertContent([appChip(item as AppItem), { type: 'text', text: ' ' }]),
   ...insertOnly,
 };
 

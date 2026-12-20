@@ -2,8 +2,10 @@
  * Integrations, in the browser: Ada turns on "Another Workspace" from the directory (here the
  * server's own `/mcp`, which signs in with OAuth as Linear or Notion would), connects her
  * own account from the tab it opens, sees its tools and turns one off; one-click apps turn on
- * and off; then a button on a page calls a tool and adds its answer to the page, `/` From an
- * integration inserts a search's answer, and Quick find shows what the app finds.
+ * and off; then a button on a page calls a tool and adds its answer to the page, `/` From your
+ * apps puts a chip of what it finds in the text (or a pill of AI context), a pasted link of
+ * the app becomes a chip, Quick find shows what the app finds, and Settings shows the
+ * Activity and the app's Developer tools.
  */
 import { expect, test } from '@playwright/test';
 import { startServer, type TestServer } from './server';
@@ -123,32 +125,39 @@ test('an integration is turned on, connected, and called from a button', async (
   await ada.getByTestId('button-block').getByRole('button', { name: 'Find pages' }).click();
   await expect(editor).toContainText('"title":"Getting started"', { timeout: 15_000 });
 
-  // `/` From an integration: search one's apps and pick a page; it comes in as a card that
-  // reads what it is from its app.
-  const slashInsert = async () => {
+  // `/` From your apps: a small popover, results grouped by app (icon, title, one line);
+  // Enter puts a chip in the text (no tool forms, no raw answers).
+  const openPicker = async () => {
     await editor.click();
     await ada.keyboard.press('Control+End');
     await ada.keyboard.press('Enter');
-    await ada.keyboard.type('/integration');
+    await ada.keyboard.type('/your apps');
     await ada
       .getByTestId('slash-menu')
-      .getByRole('option', { name: /From an integration/ })
+      .getByRole('option', { name: /From your apps/ })
       .click();
-    return ada.getByTestId('integration-insert');
+    return ada.getByTestId('smart-picker');
   };
-  let insert = await slashInsert();
-  await insert.getByLabel('Search your apps').fill('Getting');
-  const hit = insert.getByTestId('integration-hit').filter({ hasText: 'Getting started' });
-  await expect(hit.first()).toContainText('Another Workspace', { timeout: 15_000 });
-  await hit.first().click();
-  await expect(insert).toHaveCount(0);
-  const cards = editor.getByTestId('bookmark');
-  await expect(cards).toHaveCount(1);
-  await expect(cards.first()).toContainText('Getting started', { timeout: 15_000 });
-  const link = (await cards.first().getAttribute('href'))!;
+  let picker = await openPicker();
+  await expect(picker.getByTestId('smart-picker-pill').first()).toHaveText('All');
+  await expect(picker.getByText(/run one of an app/i)).toHaveCount(0);
+  await picker.getByLabel('Search your apps').fill('Getting');
+  const found = picker.getByTestId('smart-picker-item').filter({ hasText: 'Getting started' });
+  await expect(found.first()).toBeVisible({ timeout: 15_000 });
+  await expect(picker.getByRole('group', { name: 'Another Workspace' })).toBeVisible();
+  await ada.keyboard.press('Enter');
+  await expect(picker).toHaveCount(0);
+  const chips = editor.getByTestId('app-chip');
+  await expect(chips).toHaveCount(1);
+  await expect(chips.first()).toContainText('Getting started');
+  const link = (await chips.first().getAttribute('href'))!;
   expect(link).toMatch(/#page=/);
+  // Hovering shows what it is, read with Ada's own connection.
+  await chips.first().hover();
+  await expect(ada.getByTestId('app-card')).toContainText('Getting started', { timeout: 15_000 });
+  await ada.mouse.move(0, 0);
 
-  // A link of a connected app, pasted on a line of its own: its card straight away.
+  // A link of a connected app, pasted: a chip straight away.
   const paste = (text: string) =>
     ada.evaluate((t) => {
       const data = new DataTransfer();
@@ -160,51 +169,39 @@ test('an integration is turned on, connected, and called from a button', async (
   await editor.click();
   await ada.keyboard.press('Control+End');
   await ada.keyboard.press('Enter');
-  await paste(link);
-  await expect(cards).toHaveCount(2);
-  await expect(cards.nth(1)).toContainText('Getting started', { timeout: 15_000 });
-  await expect(ada.getByTestId('paste-url-menu')).toHaveCount(0);
-  // Undo: the plain link; Redo: the card again.
-  await ada.keyboard.press('Control+z');
-  await expect(cards).toHaveCount(1);
-  await expect(editor.getByRole('link', { name: link, exact: true }).last()).toBeVisible();
-  await ada.keyboard.press('Control+Shift+z');
-  await expect(cards).toHaveCount(2);
-  // Inside text: a mention of it.
-  await ada.keyboard.press('Control+End');
-  await ada.keyboard.press('Enter');
   await ada.keyboard.type('See ');
   await paste(link);
-  await expect(editor.getByTestId('mention').last()).toContainText('Getting started', {
-    timeout: 15_000,
-  });
+  await expect(chips).toHaveCount(2);
+  await expect(chips.nth(1)).toContainText('Getting started', { timeout: 15_000 });
+  await expect(ada.getByTestId('paste-url-menu')).toHaveCount(0);
+  // Undo: the plain link; Redo: the chip again.
+  await ada.keyboard.press('Control+z');
+  await expect(chips).toHaveCount(1);
+  await expect(editor.getByRole('link', { name: link, exact: true }).last()).toBeVisible();
+  await ada.keyboard.press('Control+Shift+z');
+  await expect(chips).toHaveCount(2);
   // Any other link still asks how to paste it.
+  await ada.keyboard.press('Control+End');
   await ada.keyboard.press('Enter');
   await paste('https://example.com/robots');
   await expect(ada.getByTestId('paste-url-menu')).toBeVisible();
   await ada.keyboard.press('Escape');
 
-  // Or a link pasted in the dialog; and, under Advanced, one of the app's tools by hand.
-  insert = await slashInsert();
-  await insert.getByLabel('Paste a link').fill(link);
-  await expect(insert.getByTestId('integration-link-owner')).toHaveText(
-    'Another Workspace will show what it is.',
-  );
-  await insert.getByText('Advanced: run one of an app’s tools').click();
-  await expect(insert.getByLabel('App', { exact: true })).toHaveValue(/.+/);
-  await insert.getByLabel('Tool').selectOption('search');
-  // Tools that change things aren't offered here.
-  await expect(
-    insert.getByLabel('Tool').locator('option', { hasText: 'Add to a page' }),
-  ).toHaveCount(0);
-  await insert.getByLabel('query', { exact: true }).fill('Getting');
-  await insert.getByRole('button', { name: 'Run' }).click();
-  await expect(insert.getByTestId('integration-answer')).toContainText('[Getting started](', {
-    timeout: 15_000,
-  });
-  await insert.getByRole('button', { name: 'Insert the answer' }).click();
-  await expect(insert).toHaveCount(0);
-  await expect(editor.getByRole('link', { name: 'Getting started' }).last()).toBeVisible();
+  // Shift+Enter: AI context instead, a removable pill above the page (only what it is is kept;
+  // an AI app reads its contents with `get_ai_context`, as whoever asks).
+  picker = await openPicker();
+  await picker.getByLabel('Search your apps').fill('Getting');
+  await expect(found.first()).toBeVisible({ timeout: 15_000 });
+  await ada.keyboard.press('Shift+Enter');
+  await expect(picker).toHaveCount(0);
+  const pills = ada.getByTestId('ai-context').getByTestId('context-pill');
+  await expect(pills).toHaveCount(1);
+  await expect(pills.first()).toContainText('Getting started');
+  await pills
+    .first()
+    .getByRole('button', { name: /Remove Getting started/ })
+    .click();
+  await expect(ada.getByTestId('ai-context')).toHaveCount(0);
 
   // Quick find: pages, then what the connected apps find.
   await ada.keyboard.press('Control+k');
@@ -214,4 +211,23 @@ test('an integration is turned on, connected, and called from a button', async (
   await expect(appHit).toContainText('Another Workspace');
   await expect(appHit).toHaveAttribute('href', /^https?:\/\//);
   await ada.keyboard.press('Escape');
+
+  // Settings → Integrations: what was read and when (Activity), and the raw tool runner only
+  // under the app's Developer tools.
+  await ada.keyboard.press('Control+,');
+  await ada.getByRole('tab', { name: 'Integrations' }).click();
+  const activity = ada.getByTestId('integrations-activity');
+  await expect(
+    activity.getByTestId('activity-event').filter({ hasText: 'Searched' }).first(),
+  ).toBeVisible({
+    timeout: 15_000,
+  });
+  await expect(
+    activity.getByTestId('activity-event').filter({ hasText: 'Connected' }).first(),
+  ).toBeVisible();
+  const app = ada.getByTestId('integration').filter({ hasText: 'Another Workspace' });
+  await app.getByRole('button', { name: 'Settings for Another Workspace' }).click();
+  const dev = app.getByTestId('developer-tools');
+  await dev.getByText('Developer tools').click();
+  await expect(dev.getByLabel('Tool of Another Workspace to run')).toBeVisible({ timeout: 15_000 });
 });

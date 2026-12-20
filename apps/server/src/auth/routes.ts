@@ -427,8 +427,13 @@ export function authRoutes(app: FastifyInstance, ctx: ServerContext) {
         );
       }
       const desktop = pending.client === 'desktop';
+      // Back to the desktop's loopback listener, with its own challenge as `state`: the
+      // listener takes only the answer to the sign-in it started (as with OAuth's state).
       const loopback = (params: Record<string, string>) =>
-        `http://127.0.0.1:${pending.desktopPort}/callback?${new URLSearchParams(params)}`;
+        `http://127.0.0.1:${pending.desktopPort}/callback?${new URLSearchParams({
+          ...params,
+          state: pending.desktopChallenge ?? '',
+        })}`;
       const refuse = (message: string) =>
         desktop
           ? reply.redirect(loopback({ error: message }))

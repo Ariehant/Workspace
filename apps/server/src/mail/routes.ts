@@ -24,9 +24,11 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { authenticate, fail, requireUser } from '../auth/context';
 import type { ServerContext } from '../context';
+import { audit, REVOKE_WORDS } from '../connected/audit';
 import { mayUse } from '../plugins/run';
 import { MAIL_CALLBACK_PATH, MAIL_START_PATH, MailProblem, mailProvider } from './service';
 
+/** What the activity log says revoking managed. */
 const uuid = { type: 'string', format: 'uuid' } as const;
 const threadId = { type: 'string', minLength: 1, maxLength: 512 } as const;
 const STATE_COOKIE = 'ws_mail_signin';
@@ -81,9 +83,15 @@ export function mailRoutes(app: FastifyInstance, ctx: ServerContext) {
 
   const problem = (reply: FastifyReply, error: unknown) => {
     if (!(error instanceof MailProblem)) throw error;
-    const status = { not_found: 404, forbidden: 403, needs_auth: 409, invalid: 400, failing: 502 }[
-      error.code
-    ];
+    const status = {
+      not_found: 404,
+      forbidden: 403,
+      needs_auth: 409,
+      invalid: 400,
+      failing: 502,
+      needs_loopback: 409,
+      refused: 403,
+    }[error.code];
     return fail(reply, status, error.code, error.message);
   };
 
@@ -108,6 +116,7 @@ export function mailRoutes(app: FastifyInstance, ctx: ServerContext) {
         status: a.status,
         lastError: a.lastError,
         connectedAt: a.createdAt,
+        emailVerified: a.emailVerified,
       })),
       // The mail apps one may add accounts to (in Settings → Integrations).
       apps: [...usable.values()].map((p) => ({
@@ -139,10 +148,22 @@ export function mailRoutes(app: FastifyInstance, ctx: ServerContext) {
       const { id, accountId } = request.params;
       const userId = request.auth!.user.id;
       if (!(await member(id, userId, reply))) return reply;
-      if (!(await store.mailAccounts.delete(id, userId, accountId))) {
-        return fail(reply, 404, 'not_found', 'No such mail account.');
+      const found = await store.mailAccounts.get(id, userId, accountId);
+      if (!found) return fail(reply, 404, 'not_found', 'No such mail account.');
+      // Disconnect & revoke: the provider forgets the sign-in where it can, then it's gone here.
+      const revoked = await ctx.mail.revoke(id, userId, accountId);
+      await store.mailAccounts.delete(id, userId, accountId);
+      const plugin = await store.plugins.get(id, found.account.pluginId);
+      if (plugin) {
+        await audit(ctx, {
+          plugin,
+          userId,
+          account: found.account.email,
+          action: revoked === 'revoked' ? 'revoked' : 'disconnected',
+          detail: REVOKE_WORDS[revoked],
+        });
       }
-      return { ok: true };
+      return { ok: true, revoked };
     },
   );
 

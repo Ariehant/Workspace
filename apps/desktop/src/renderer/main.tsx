@@ -162,6 +162,14 @@ const platform: Platform = {
       if ('error' in result) throw new Error(result.error);
       return result.ok as T;
     },
+    // The built-in sign-in: the browser comes back to a one-off listener on 127.0.0.1 here.
+    signInWithBrowser: async (pluginId: string) => {
+      const { workspace } = await api.sync.status();
+      if (!workspace) throw new Error('Sync this workspace with a server first.');
+      const result = await api.connected.signIn(workspace.id, pluginId);
+      if ('error' in result) throw new Error(result.error);
+      return { app: result.ok.app ?? '', account: result.ok.account };
+    },
   },
 };
 

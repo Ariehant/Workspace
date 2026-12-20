@@ -421,7 +421,9 @@ function AppHit({ hit }: { hit: IntegrationHit }) {
           <span className="truncate font-medium">{hit.title}</span>
           <span className="shrink-0 text-xs text-faint">— {hit.app}</span>
         </span>
-        {hit.snippet && <span className="truncate text-xs text-muted">{hit.snippet}</span>}
+        {(hit.subtitle || hit.snippet) && (
+          <span className="truncate text-xs text-muted">{hit.subtitle || hit.snippet}</span>
+        )}
       </span>
     </>
   );

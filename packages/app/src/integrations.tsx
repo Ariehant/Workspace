@@ -3,12 +3,14 @@
  * connectors work.
  *
  * - **Your apps**: the apps the workspace turned on (GitHub, Slack, Linear, Notion…), each
- *   connected with one's own account: their sign-in, or a token of one's own. Owners and
+ *   connected with one's own account: "Sign in with browser" (the app's sign-in, with no
+ *   developer credentials), or (folded away, Advanced) one's own OAuth app or token. Owners and
  *   admins turn apps on from the directory (or any MCP server by its address), and choose who
  *   may use each and which of its tools. Connected apps' tools work in buttons and
  *   automations, as the person who connected.
  * - **Mail apps** (Gmail, Outlook) are connected here too, as many accounts as one likes; their
  *   mail shows in the Inbox, which sends people here to add or remove an account.
+ * - **Activity**: sign-ins, disconnects and revokes, and when apps' data was read.
  * - **Use Workspace in AI apps**: the address to give ChatGPT, Claude…, and the connected
  *   apps (`AiAppsPanel`).
  * - **For developers**: API integrations, tokens and webhooks for one's own scripts.
@@ -16,7 +18,9 @@
 import { INTEGRATION_CATALOG, catalogApp, formatDateTime, type CatalogApp } from '@workspace/core';
 import { Button } from '@workspace/ui';
 import {
+  BadgeCheck,
   ExternalLink,
+  Globe,
   Loader2,
   Mail,
   Plus,
@@ -30,7 +34,9 @@ import { connectedApps } from './connected-apps';
 import { AiAppsPanel } from './ai-apps-settings';
 import { IntegrationsPanel as ApiIntegrationsPanel } from './integrations-settings';
 import { IntegrationTile } from './integration-tile';
-import type { OauthClientInput, PluginInfo, TeamApi } from './team';
+import { ActivityPanel } from './integrations-activity';
+import { DeveloperTools } from './integrations-dev-tools';
+import type { OauthClientInput, PluginInfo, RevokeOutcome, TeamApi } from './team';
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -56,6 +62,9 @@ export function IntegrationsSettings({ team }: { team: TeamApi }) {
     <div className="flex flex-col" data-testid="integrations-settings">
       <Section title="Your apps">
         <YourApps team={team} />
+      </Section>
+      <Section title="Activity">
+        <ActivityPanel team={team} />
       </Section>
       <Section title="Use Workspace in AI apps">
         <AiAppsPanel team={team} />
@@ -112,6 +121,11 @@ function YourApps({ team }: { team: TeamApi }) {
   // A sign-in under way: the app, and (mail) how many accounts it had.
   const [waiting, setWaiting] = useState<{ id: string; accounts: number } | null>(null);
   const [adding, setAdding] = useState<CatalogApp | 'custom' | null>(null);
+  const [builtinProviders, setBuiltinProviders] = useState<string[]>([]);
+  const [notice, setNotice] = useState<string | null>(null);
+  /** Does the server have the built-in sign-in for this directory app? */
+  const builtinFor = (a: CatalogApp) =>
+    !!a.builtin && builtinProviders.includes(a.builtin.provider);
 
   const load = useCallback(
     () =>
@@ -122,6 +136,7 @@ function YourApps({ team }: { team: TeamApi }) {
           setCanManage(r.canManage);
           setRedirectUrl(r.redirectUrl);
           setMailRedirectUrl(r.mailRedirectUrl ?? r.redirectUrl);
+          setBuiltinProviders(r.builtinProviders ?? []);
           setError(null);
         },
         (e: unknown) => setError(errorText(e)),
@@ -153,10 +168,33 @@ function YourApps({ team }: { team: TeamApi }) {
   };
 
   const signIn = (p: PluginInfo) => {
+    // The desktop app: the system browser, back to a listener on this computer.
+    if (team.signInWithBrowser && p.builtin) {
+      setNotice(null);
+      void act(p.id, async () => {
+        const done = await team.signInWithBrowser!(p.id);
+        setNotice(`Connected ${done.app}${done.account ? ` as ${done.account}` : ''}.`);
+      });
+      return;
+    }
     if (!p.signInUrl) return;
     setWaiting({ id: p.id, accounts: p.accounts?.length ?? 0 });
     openSignIn(p.signInUrl);
   };
+
+  const revokeWords = (name: string, revoked: RevokeOutcome | undefined) =>
+    revoked === 'revoked'
+      ? `Disconnected ${name} and revoked its access.`
+      : revoked === 'unsupported'
+        ? `Disconnected ${name}. It has no way to revoke access from here: remove Workspace in ${name}’s own settings too.`
+        : revoked === 'failed'
+          ? `Disconnected ${name}, but it didn’t confirm revoking access: check ${name}’s own settings.`
+          : `Disconnected ${name}.`;
+  const disconnect = (p: PluginInfo, work: () => Promise<{ revoked?: RevokeOutcome }>) =>
+    void act(p.id, async () => {
+      const r = await work();
+      setNotice(revokeWords(p.name, r.revoked));
+    });
 
   const turnOn = (body: Parameters<TeamApi['createPlugin']>[0]) =>
     act('add', async () => {
@@ -195,13 +233,15 @@ function YourApps({ team }: { team: TeamApi }) {
               waiting?.id === p.id &&
               (p.mail ? (p.accounts?.length ?? 0) <= waiting.accounts : !p.connected)
             }
+            team={team}
+            desktopSignIn={!!team.signInWithBrowser}
             onSignIn={() => signIn(p)}
             onDisconnectAccount={(accountId) =>
-              void act(p.id, () => team.disconnectMailAccount(accountId))
+              disconnect(p, () => team.disconnectMailAccount(accountId))
             }
             onToken={(token) => act(p.id, () => team.connectPlugin(p.id, token))}
             onRefresh={() => void act(p.id, () => team.connectPlugin(p.id))}
-            onDisconnect={() => void act(p.id, () => team.disconnectPlugin(p.id))}
+            onDisconnect={() => disconnect(p, () => team.disconnectPlugin(p.id))}
             onChange={(changes) => {
               // Shown at once; the list is read again once it's saved.
               setPlugins(
@@ -245,7 +285,8 @@ function YourApps({ team }: { team: TeamApi }) {
                   disabled={busy === 'add'}
                   onClick={() => {
                     // One click when there's nothing to ask; else a short form.
-                    if (a.url && a.signIn !== 'oauth-client') void turnOn({ catalogKey: a.key });
+                    if (a.url && (a.signIn !== 'oauth-client' || builtinFor(a)))
+                      void turnOn({ catalogKey: a.key });
                     else setAdding(a);
                   }}
                 >
@@ -263,6 +304,7 @@ function YourApps({ team }: { team: TeamApi }) {
             <TurnOn
               app={adding === 'custom' ? null : adding}
               redirectUrl={adding !== 'custom' && adding.mail ? mailRedirectUrl : redirectUrl}
+              builtin={adding !== 'custom' && builtinFor(adding)}
               busy={busy === 'add'}
               onCancel={() => setAdding(null)}
               onTurnOn={(body) => void turnOn(body)}
@@ -274,6 +316,11 @@ function YourApps({ team }: { team: TeamApi }) {
         <p className="text-xs text-faint">
           Want another app? Owners and admins turn more on here (GitHub, Slack, Google Drive, Gmail,
           Outlook, Linear, Notion, Jira, Asana, Sentry, or any app with an MCP server).
+        </p>
+      )}
+      {notice && !error && (
+        <p role="status" className="text-sm text-muted" data-testid="integrations-notice">
+          {notice}
         </p>
       )}
       {error && (
@@ -293,6 +340,8 @@ function AppItem({
   redirectUrl,
   busy,
   waiting,
+  team,
+  desktopSignIn,
   onSignIn,
   onDisconnectAccount,
   onToken,
@@ -306,6 +355,9 @@ function AppItem({
   redirectUrl: string;
   busy: boolean;
   waiting: boolean;
+  team: TeamApi;
+  /** The desktop app signs in through the system browser (any server). */
+  desktopSignIn: boolean;
   onSignIn(): void;
   /** A mail app: disconnect one of one's accounts. */
   onDisconnectAccount(accountId: string): void;
@@ -321,6 +373,9 @@ function AppItem({
   const status = STATUS[p.status];
   const tools = p.tools.filter((t) => !p.disabledTools.includes(t.name)).length;
   const signsIn = p.auth !== 'none';
+  // "Sign in with browser": the built-in sign-in (here, or from the desktop app).
+  const browser = !!p.builtin && (desktopSignIn || (!p.needsLoopback && !!p.signInUrl));
+  const browserLabel = p.builtinName ? `Sign in with ${p.builtinName}` : 'Sign in with browser';
 
   const accounts = p.accounts ?? [];
 
@@ -333,11 +388,11 @@ function AppItem({
       <Button
         variant={p.connected ? undefined : 'primary'}
         onClick={onSignIn}
-        disabled={busy || !p.signInUrl}
+        disabled={busy || (!p.signInUrl && !browser)}
         aria-label={p.connected ? `Add another ${p.name} account` : `Connect ${p.name}`}
       >
-        {p.connected ? <Plus size={14} /> : <ExternalLink size={14} />}
-        {p.connected ? 'Add account' : 'Connect'}
+        {p.connected ? <Plus size={14} /> : <Globe size={14} />}
+        {p.connected ? 'Add account' : browser ? browserLabel : 'Connect'}
       </Button>
     );
   } else if (!signsIn) {
@@ -349,16 +404,22 @@ function AppItem({
   } else if (p.connected) {
     action = (
       <Button onClick={onDisconnect} disabled={busy} aria-label={`Disconnect ${p.name}`}>
-        <Unplug size={14} /> Disconnect
+        <Unplug size={14} /> Disconnect & revoke
       </Button>
     );
-  } else if (p.auth === 'oauth') {
+  } else if (browser) {
+    action = (
+      <Button variant="primary" onClick={onSignIn} disabled={busy} aria-label={`Connect ${p.name}`}>
+        <Globe size={14} /> {browserLabel}
+      </Button>
+    );
+  } else if (p.auth === 'oauth' && !(p.builtin && p.needsLoopback)) {
     action = (
       <Button variant="primary" onClick={onSignIn} disabled={busy} aria-label={`Connect ${p.name}`}>
         <ExternalLink size={14} /> Connect
       </Button>
     );
-  } else if (token === null) {
+  } else if (token === null && !p.builtin) {
     action = (
       <Button
         variant="primary"
@@ -398,6 +459,17 @@ function AppItem({
             {app && ` · ${app.description}`}
             {p.lastUsedAt && ` · used ${formatDateTime(p.lastUsedAt)}`}
           </div>
+          {p.connected && p.account?.email && (
+            <div
+              className="flex items-center gap-1 truncate text-xs text-muted"
+              data-testid="integration-account"
+            >
+              Signed in as {p.account.email}
+              {p.account.emailVerified && (
+                <BadgeCheck size={12} className="text-success" aria-label="verified" />
+              )}
+            </div>
+          )}
         </div>
         {action}
         {canManage && (
@@ -421,6 +493,13 @@ function AppItem({
               <Mail size={14} className="shrink-0 text-muted" />
               <span className="min-w-0 flex-1 truncate">
                 {a.email}
+                {a.emailVerified && (
+                  <BadgeCheck
+                    size={12}
+                    className="ml-1 inline align-[-2px] text-success"
+                    aria-label="verified"
+                  />
+                )}
                 {a.status !== 'connected' && (
                   <span className={`ml-2 text-xs ${STATUS[a.status].className}`}>
                     {STATUS[a.status].text}
@@ -441,12 +520,31 @@ function AppItem({
                 disabled={busy}
                 aria-label={`Disconnect ${a.email}`}
               >
-                <Unplug size={14} /> Disconnect
+                <Unplug size={14} /> Disconnect & revoke
               </Button>
             </li>
           ))}
         </ul>
       )}
+      {p.canUse && !p.connected && p.builtin && p.needsLoopback && !desktopSignIn && (
+        <p className="mt-1 text-xs text-muted" data-testid="needs-desktop">
+          Sign in to {p.name} from the Workspace desktop app (this server isn’t on your computer),
+          or have an admin bring your own OAuth app (Advanced, in its settings).
+        </p>
+      )}
+      {p.canUse &&
+        !p.connected &&
+        !p.mail &&
+        p.auth === 'header' &&
+        p.builtin &&
+        token === null && (
+          <details className="mt-1 text-xs">
+            <summary className="cursor-pointer text-muted">Use a token instead (Advanced)</summary>
+            <Button className="mt-1" onClick={() => setToken('')} disabled={busy}>
+              Paste a token
+            </Button>
+          </details>
+        )}
       {waiting && (
         <p className="mt-1 text-xs text-muted">
           Finish signing in in the tab that opened; this updates when you come back.
@@ -491,6 +589,7 @@ function AppItem({
         <AppSettings
           plugin={p}
           app={app}
+          team={team}
           redirectUrl={redirectUrl}
           busy={busy}
           onChange={onChange}
@@ -504,6 +603,7 @@ function AppItem({
 function AppSettings({
   plugin: p,
   app,
+  team,
   redirectUrl,
   busy,
   onChange,
@@ -511,6 +611,7 @@ function AppSettings({
 }: {
   plugin: PluginInfo;
   app: CatalogApp | null;
+  team: TeamApi;
   redirectUrl: string;
   busy: boolean;
   onChange(changes: Changes): Promise<boolean>;
@@ -562,62 +663,69 @@ function AppSettings({
           )}
         </form>
       )}
-      {p.auth === 'oauth' && (
-        <form
-          className="flex flex-col gap-1.5 rounded-md bg-hover/40 p-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!client.clientId.trim()) return;
-            void onChange({
-              oauthClient: {
-                clientId: client.clientId.trim(),
-                ...(client.clientSecret && { clientSecret: client.clientSecret }),
-              },
-            });
-          }}
-        >
-          <span className="text-xs text-muted">
-            {supplied
-              ? `Signs in as the client you registered (${p.oauthClient!.clientId}).`
-              : p.oauthClient
-                ? 'Workspace registered itself with the app. To use your own client instead, register it with the redirect address below.'
-                : (app?.clientHelp ??
-                  'Workspace registers itself with the app when someone first connects. Apps that don’t allow that need a client you register, with the redirect address below.')}
-          </span>
-          <code className="select-all text-xs" data-testid="redirect-url">
-            {redirectUrl}
-          </code>
-          <div className="flex flex-wrap gap-2">
-            <input
-              aria-label={`Client ID for ${p.name}`}
-              placeholder="Client ID"
-              value={client.clientId}
-              onChange={(e) => setClient({ ...client, clientId: e.target.value })}
-              className={`${field} flex-1`}
-            />
-            <input
-              aria-label={`Client secret for ${p.name}`}
-              placeholder={supplied ? 'Client secret (unchanged)' : 'Client secret'}
-              type="password"
-              autoComplete="off"
-              value={client.clientSecret}
-              onChange={(e) => setClient({ ...client, clientSecret: e.target.value })}
-              className={`${field} flex-1`}
-            />
-            <Button type="submit" disabled={busy || !client.clientId.trim()}>
-              Save client
-            </Button>
-            {supplied && (
-              <Button
-                type="button"
-                disabled={busy}
-                onClick={() => void onChange({ oauthClient: null })}
-              >
-                Remove client
+      {(p.auth === 'oauth' || p.mail) && (
+        <details className="rounded-md bg-hover/40 p-2" open={supplied || undefined}>
+          <summary className="cursor-pointer text-xs text-muted">
+            Bring your own OAuth app (Advanced / self-hosted)
+          </summary>
+          <form
+            className="mt-2 flex flex-col gap-1.5"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!client.clientId.trim()) return;
+              void onChange({
+                oauthClient: {
+                  clientId: client.clientId.trim(),
+                  ...(client.clientSecret && { clientSecret: client.clientSecret }),
+                },
+              });
+            }}
+          >
+            <span className="text-xs text-muted">
+              {supplied
+                ? `Signs in as the client you registered (${p.oauthClient!.clientId}).`
+                : p.builtin
+                  ? `People sign in with Workspace’s own ${p.builtinName ?? ''} app; nothing to set up. To use an OAuth app you registered instead (self-hosted, or your organization’s), add it here with the redirect address below.`
+                  : p.oauthClient
+                    ? 'Workspace registered itself with the app. To use your own client instead, register it with the redirect address below.'
+                    : (app?.clientHelp ??
+                      'Workspace registers itself with the app when someone first connects. Apps that don’t allow that need a client you register, with the redirect address below.')}
+            </span>
+            <code className="select-all text-xs" data-testid="redirect-url">
+              {redirectUrl}
+            </code>
+            <div className="flex flex-wrap gap-2">
+              <input
+                aria-label={`Client ID for ${p.name}`}
+                placeholder="Client ID"
+                value={client.clientId}
+                onChange={(e) => setClient({ ...client, clientId: e.target.value })}
+                className={`${field} flex-1`}
+              />
+              <input
+                aria-label={`Client secret for ${p.name}`}
+                placeholder={supplied ? 'Client secret (unchanged)' : 'Client secret'}
+                type="password"
+                autoComplete="off"
+                value={client.clientSecret}
+                onChange={(e) => setClient({ ...client, clientSecret: e.target.value })}
+                className={`${field} flex-1`}
+              />
+              <Button type="submit" disabled={busy || !client.clientId.trim()}>
+                Save client
               </Button>
-            )}
-          </div>
-        </form>
+              {supplied && (
+                <Button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void onChange({ oauthClient: null })}
+                >
+                  Remove client
+                </Button>
+              )}
+            </div>
+          </form>
+        </details>
       )}
       <span className="text-xs text-muted">Tools</span>
       {p.tools.length === 0 && (
@@ -658,6 +766,7 @@ function AppSettings({
           );
         })}
       </ul>
+      {!p.mail && <DeveloperTools plugin={p} team={team} />}
       <div className="flex items-center justify-between gap-2">
         {app && (
           <a
@@ -692,12 +801,15 @@ interface Draft {
 function TurnOn({
   app,
   redirectUrl,
+  builtin,
   busy,
   onCancel,
   onTurnOn,
 }: {
   app: CatalogApp | null;
   redirectUrl: string;
+  /** The server has the built-in sign-in for it: a client of one's own is optional. */
+  builtin?: boolean;
   busy: boolean;
   onCancel(): void;
   onTurnOn(body: Parameters<TeamApi['createPlugin']>[0]): void;
@@ -712,7 +824,7 @@ function TurnOn({
     usableBy: 'members',
   });
   const set = (changes: Partial<Draft>) => setD({ ...d, ...changes });
-  const needsClient = app?.signIn === 'oauth-client';
+  const needsClient = app?.signIn === 'oauth-client' && !builtin;
   const custom = app === null;
   const ready =
     d.url.trim() &&
@@ -794,6 +906,12 @@ function TurnOn({
             className={`${field} w-40`}
           />
         </label>
+      )}
+      {builtin && (
+        <p className="text-xs text-muted">
+          People sign in with their browser; nothing to set up. Bring your own OAuth app under its
+          settings later if you need to (self-hosted, or your organization’s).
+        </p>
       )}
       {(needsClient || (custom && d.auth === 'oauth')) && (
         <div className="flex flex-col gap-1.5">

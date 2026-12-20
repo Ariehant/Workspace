@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { PageRef } from '../services';
-import { dateCandidates, mentionItemLabel, mentionItems } from './mention';
+import {
+  appChip,
+  dateCandidates,
+  mentionItemLabel,
+  mentionItems,
+  mentionItemsWithApps,
+} from './mention';
 
 const now = new Date(2026, 9, 1, 10); // Thu 1 Oct 2026
 const page = (id: string, title: string, inTrash = false): PageRef => ({
@@ -61,5 +67,65 @@ describe('mention suggestions', () => {
     expect(labels('remind me fri')).toEqual(['Remind me tomorrow']);
     expect(labels('remind next mon')).toEqual(['Remind me on Monday']);
     expect(labels('remind xyz')).toEqual([]);
+  });
+});
+
+describe('things from your apps under @', () => {
+  const item = {
+    id: 'opaque-1',
+    pluginId: 'p1',
+    app: 'GitHub',
+    catalogKey: 'github',
+    type: 'issue',
+    title: 'Gripper slips',
+    subtitle: 'Issue #12 · lab/arm · open',
+    url: 'https://github.com/lab/arm/issues/12',
+  };
+  const withApps = (search: () => Promise<unknown>) =>
+    ({
+      ...services,
+      integrations: { apps: () => [], search, preview: async () => null },
+    }) as unknown as Parameters<typeof mentionItemsWithApps>[1];
+
+  it('adds what the apps find after people, pages and dates, once 2 characters are typed', async () => {
+    let asked = 0;
+    const s = withApps(async () => {
+      asked++;
+      return {
+        groups: [{ pluginId: 'p1', app: 'GitHub', catalogKey: 'github', items: [item] }],
+        failed: [],
+      };
+    });
+    expect((await mentionItemsWithApps('g', s, now)).some((i) => i.kind === 'app')).toBe(false);
+    const found = await mentionItemsWithApps('gripper', s, now);
+    expect(found.at(-1)).toEqual({ kind: 'app', item });
+    expect(mentionItemLabel(found.at(-1)!, now)).toBe('Gripper slips');
+    // The same query again: answered from what was found.
+    await mentionItemsWithApps('gripper', s, now);
+    expect(asked).toBe(1);
+  });
+
+  it('leaves the apps out when they fail', async () => {
+    const s = withApps(async () => {
+      throw new Error('offline');
+    });
+    const found = await mentionItemsWithApps('gear box', s, now);
+    expect(found.every((i) => i.kind !== 'app')).toBe(true);
+  });
+
+  it('makes a chip with only what the app said it is', () => {
+    expect(appChip(item)).toEqual({
+      type: 'mention',
+      attrs: {
+        kind: 'app',
+        url: item.url,
+        title: 'Gripper slips',
+        app: 'GitHub',
+        catalogKey: 'github',
+        itemType: 'issue',
+        itemId: 'opaque-1',
+        subtitle: 'Issue #12 · lab/arm · open',
+      },
+    });
   });
 });

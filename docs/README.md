@@ -11,6 +11,7 @@
 | [The API](api.md)                          | Integrations, tokens, endpoints, webhooks, and differences from Notion       |
 | [AI agents](agents.md)                     | ChatGPT, Claude, Gemini, Grok and others over MCP; apps on this computer     |
 | [Integrations](integrations.md)            | Connect GitHub, Slack, Linear, Notion… per person; previews, `/`, Quick find |
+| [OAuth apps](oauth-apps.md)                | Workspace's own sign-in apps for GitHub, Google, Microsoft, and your own     |
 | [Security](security.md)                    | How access is checked, the limits that keep the server up, and known gaps    |
 
 ## How it's built

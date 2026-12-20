@@ -58,6 +58,7 @@ import { credentialUrlProblem, hubRequest } from '@workspace/hub/client';
 import type { AgentClient } from '@workspace/hub';
 import { connectHub, hubEnabled, syncAuto, type HubLink } from './hub';
 import { signInWithBrowser } from './oidc';
+import { connectedSignIn, type ConnectedSignIn } from './connected-signin';
 import { SecretSlot, secretPolicy, type StoredSecret } from '../secrets';
 import ssh2 from 'ssh2';
 import { SERVERS, SavedServers, type ServerWorkspace } from './servers';
@@ -340,6 +341,32 @@ export class SyncService {
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     const result = await this.team({ method: 'PATCH', path: 'me', body: { timeZone } });
     if ('error' in result) this.zoneSent = false;
+  }
+
+  /**
+   * Connect this person's account to one of the workspace's apps with the browser (the
+   * server's built-in client, back through a loopback listener here): who signed in.
+   */
+  async connectedSignIn(workspaceId: string, pluginId: string): Promise<Result<ConnectedSignIn>> {
+    const config = this.config;
+    const account = this.account;
+    const token = this.token;
+    if (!config || !account || !token) return { error: 'Sync this workspace with a server first.' };
+    if (workspaceId !== config.workspaceId) return { error: 'That workspace isn’t open here.' };
+    const api = new ServerApi(account.server, token);
+    try {
+      const ok = await connectedSignIn(
+        {
+          call: (method, path, body) =>
+            api.call<unknown>(method, `/api/workspaces/${config.workspaceId}/${path}`, body),
+          openExternal: this.deps.openExternal,
+        },
+        pluginId,
+      );
+      return { ok };
+    } catch (error) {
+      return { error: message(error) };
+    }
   }
 
   /**

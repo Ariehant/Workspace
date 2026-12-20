@@ -130,25 +130,27 @@ curl https://<DOMAIN>/api/ready      # {"ok":true,"checks":{"database":"ok","fil
 Set these in `infra/.env` ([`.env.example`](../infra/.env.example) has them all, with
 comments):
 
-| Variable                                         | What it does                                                                                       |
-| ------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
-| `DOMAIN`                                         | The address people reach the server at                                                             |
-| `POSTGRES_PASSWORD`                              | The database password (use a long random value)                                                    |
-| `SERVER_IMAGE`                                   | The server image (default `ghcr.io/ariehant/workspace-server:latest`; a version such as `:1.0.0`)  |
-| `SIGNUP`                                         | Who can create accounts: `open`, `invite` (default) or `disabled`                                  |
-| `FORMATS_REGION`                                 | Dates and numbers on published pages and forms, e.g. `GB` (default `US`)                           |
-| `OIDC_*`                                         | Single sign-on providers (see [below](#single-sign-on))                                            |
-| `SMTP_URL`, `SMTP_FROM`                          | Email for invites and notification digests (see [below](#email))                                   |
-| `S3_*`                                           | Attachments in S3 (see [below](#attachments-in-s3))                                                |
-| `WEBHOOK_ALLOW_PRIVATE`, `WEBHOOK_ALLOW_HTTP`    | Let webhooks reach private addresses or plain HTTP (see [below](#webhooks))                        |
-| `PLUGIN_ALLOW_PRIVATE`, `PLUGIN_ALLOW_HTTP`      | Let integrations reach MCP servers on private addresses or plain HTTP (see [below](#integrations)) |
-| `SECRETS_KEY`                                    | Seals integrations' tokens and sign-ins (at least 32 characters; see [below](#integrations))       |
-| `SOURCE_URL`                                     | Where your server's source is, if you changed it (About links there; AGPL)                         |
-| `UNSPLASH_ACCESS_KEY`                            | An Unsplash tab in the cover picker (searches go through the server)                               |
-| `TRUST_PROXY`                                    | The reverse proxies trusted to say the client's address (see [below](#behind-a-reverse-proxy))     |
-| `MAX_FILE_MB`                                    | The largest attachment (default 512)                                                               |
-| `LOG_LEVEL`                                      | `info` (default), or `trace`, `debug`, `warn`, `error`, `fatal`, `silent`                          |
-| `SSH_PORT`, `SSH_PUBLIC_HOST`, `SSH_PUBLIC_PORT` | The SSH gateway for teammates, and the address they use (see [below](#teammates-over-ssh))         |
+| Variable                                         | What it does                                                                                        |
+| ------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
+| `DOMAIN`                                         | The address people reach the server at                                                              |
+| `POSTGRES_PASSWORD`                              | The database password (use a long random value)                                                     |
+| `SERVER_IMAGE`                                   | The server image (default `ghcr.io/ariehant/workspace-server:latest`; a version such as `:1.0.0`)   |
+| `SIGNUP`                                         | Who can create accounts: `open`, `invite` (default) or `disabled`                                   |
+| `FORMATS_REGION`                                 | Dates and numbers on published pages and forms, e.g. `GB` (default `US`)                            |
+| `OIDC_*`                                         | Single sign-on providers (see [below](#single-sign-on))                                             |
+| `SMTP_URL`, `SMTP_FROM`                          | Email for invites and notification digests (see [below](#email))                                    |
+| `S3_*`                                           | Attachments in S3 (see [below](#attachments-in-s3))                                                 |
+| `WEBHOOK_ALLOW_PRIVATE`, `WEBHOOK_ALLOW_HTTP`    | Let webhooks reach private addresses or plain HTTP (see [below](#webhooks))                         |
+| `PLUGIN_ALLOW_PRIVATE`, `PLUGIN_ALLOW_HTTP`      | Let integrations reach MCP servers on private addresses or plain HTTP (see [below](#integrations))  |
+| `SECRETS_KEY`                                    | Seals integrations' tokens and sign-ins (at least 32 characters; see [below](#integrations))        |
+| `BUILTIN_OAUTH_*`, `BUILTIN_OAUTH`               | Your own built-in sign-in apps for GitHub, Google, Microsoft, or `off` (see [below](#integrations)) |
+| `HOST`                                           | The address the server listens on (default `127.0.0.1`; the image sets `0.0.0.0` in its container)  |
+| `SOURCE_URL`                                     | Where your server's source is, if you changed it (About links there; AGPL)                          |
+| `UNSPLASH_ACCESS_KEY`                            | An Unsplash tab in the cover picker (searches go through the server)                                |
+| `TRUST_PROXY`                                    | The reverse proxies trusted to say the client's address (see [below](#behind-a-reverse-proxy))      |
+| `MAX_FILE_MB`                                    | The largest attachment (default 512)                                                                |
+| `LOG_LEVEL`                                      | `info` (default), or `trace`, `debug`, `warn`, `error`, `fatal`, `silent`                           |
+| `SSH_PORT`, `SSH_PUBLIC_HOST`, `SSH_PUBLIC_PORT` | The SSH gateway for teammates, and the address they use (see [below](#teammates-over-ssh))          |
 
 ## Behind a reverse proxy
 
@@ -331,7 +333,8 @@ SMTP_FROM=Workspace <notes@example.com>
 ## Attachments in S3
 
 By default attachments are on a Docker volume. To keep them in S3 (AWS, MinIO, SeaweedFS…), add
-the S3 file to the stack and set the bucket and keys:
+the S3 file to the stack and set the bucket and keys, and `SECRETS_KEY` (see
+[Integrations](#integrations)):
 
 ```sh
 docker compose -f docker-compose.yml -f docker-compose.s3.yml up -d
@@ -361,17 +364,29 @@ network, set `PLUGIN_ALLOW_PRIVATE=true`, and `PLUGIN_ALLOW_HTTP=true` for plain
 (Gmail and Outlook in the Inbox) needs `oauth2.googleapis.com`, `gmail.googleapis.com`,
 `login.microsoftonline.com` and `graph.microsoft.com`.
 
-Set `SECRETS_KEY` to seal the tokens and OAuth clients integrations sign in with:
+The tokens and OAuth clients integrations sign in with are always sealed. Set `SECRETS_KEY` to
+choose the key:
 
 ```sh
 echo "SECRETS_KEY=$(openssl rand -base64 32)" >> infra/.env
 ```
 
-Keep it with your backups. Without it (or with a different one) people must connect again;
-without any key, they're stored as given, like webhook secrets.
+Without it, the server makes a random key on first start, in `.secrets-key` in its files folder
+(mode 0600). With attachments in S3 there's no files folder, so `SECRETS_KEY` is required
+(the server won't start without it). Keep whichever key with your backups: without it (or with a different one) people
+must connect again. Sign-ins stored in plain text by an older server are sealed when it starts.
 
-OAuth sign-ins come back to `https://<DOMAIN>/api/plugins/oauth/callback`, so `DOMAIN` must be
-the address people use. Slack and Google Drive need that address registered with them once:
+**Sign in with browser.** GitHub, Google Drive, Gmail and Outlook sign in with Workspace's own
+OAuth apps, built into the release image: nothing to register. They come back to
+`http://127.0.0.1:<port>/callback`, so they work from the desktop app with any server, and from
+the web app when the server is on the same computer. To use your own desktop-type apps instead,
+set `BUILTIN_OAUTH_GITHUB_CLIENT_ID` and `BUILTIN_OAUTH_GITHUB_CLIENT_SECRET` (and the same for
+`GOOGLE` and `MICROSOFT`); `BUILTIN_OAUTH=off` turns the built-in sign-in off. How to register
+them: [OAuth apps](oauth-apps.md).
+
+Your own OAuth clients (Settings → Integrations → an app's settings → **Bring your own OAuth
+app**) come back to `https://<DOMAIN>/api/plugins/oauth/callback`, so `DOMAIN` must be the
+address people use. Slack always needs one, and Google if you'd rather use your own:
 
 - **Slack:** at api.slack.com/apps, create an app, add the address under _OAuth & Permissions_ →
   _Redirect URLs_, and paste its client ID and secret in Settings → Integrations → Slack's
@@ -381,6 +396,10 @@ the address people use. Slack and Google Drive need that address registered with
   secret the same way.
 
 Other apps in the directory register themselves when someone first connects.
+
+The server listens on `127.0.0.1` by default. Inside the Docker image it listens on `0.0.0.0`
+(only the container's own network), and the compose files publish it on `127.0.0.1` for Caddy.
+Run it with another `HOST` outside a container only behind a firewall: it logs a warning.
 
 ## The admin CLI
 

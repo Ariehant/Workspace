@@ -9,7 +9,7 @@ import { formatBytes } from './media';
  * A Google Drive file (Phase 8 N9): a link to a file in Drive, with what Drive said about it
  * when it was linked (name, kind, size, date), so it shows offline and everywhere. It opens in
  * Drive. Drive itself is reached through the server's Google Drive integration (link previews,
- * `/` From an integration); the desktop no longer signs in to Google on its own.
+ * `/` From your apps); the desktop no longer signs in to Google on its own.
  */
 export const DRIVE_FILE = 'driveFile';
 

@@ -54,8 +54,23 @@ export interface FakeMail {
   refreshes: number;
   /** Refuse refresh tokens (the person revoked access). */
   revoked: boolean;
+  /** Addresses Google says aren't verified (in its ID token). */
+  unverified: Set<string>;
+  /** Tokens Google was asked to revoke, and GitHub grants removed (their access tokens). */
+  revokedTokens: string[];
+  /** The GitHub account that signs in next (`/github/…`). */
+  github: { id: number; login: string; email: string; verified: boolean };
   close(): Promise<void>;
 }
+
+/** An unsigned JWT (the fake's ID token: the server reads it straight from the token call). */
+const jwt = (claims: Record<string, unknown>) =>
+  ['{"alg":"none"}', JSON.stringify(claims)]
+    .map((part) => Buffer.from(part).toString('base64url'))
+    .join('.') + '.';
+
+/** A stable id for an address (the account's id at the provider). */
+const subOf = (email: string) => createHash('sha256').update(email).digest('hex').slice(0, 16);
 
 const json = (res: ServerResponse, status: number, body: unknown) => {
   res.writeHead(status, { 'content-type': 'application/json' });
@@ -89,6 +104,9 @@ export async function startFakeMail(): Promise<FakeMail> {
     expiresIn: 3600,
     refreshes: 0,
     revoked: false,
+    unverified: new Set(),
+    revokedTokens: [],
+    github: { id: 4242, login: 'ada', email: 'ada@github.example', verified: true },
     addAccount(a) {
       const account = { ...a, email: a.email.toLowerCase(), sent: [] };
       accounts.set(account.email, account);
@@ -147,12 +165,28 @@ export async function startFakeMail(): Promise<FakeMail> {
       ) {
         return json(res, 400, { error: 'invalid_grant' });
       }
+      if (c.email.startsWith('github:')) {
+        // GitHub: a token that doesn't expire, no refresh token, no ID token.
+        return json(res, 200, {
+          access_token: issue(c.email),
+          scope: 'repo,read:user',
+          token_type: 'bearer',
+        });
+      }
       const r = `rt-${randomBytes(8).toString('hex')}`;
       refresh.set(r, c.email);
       return json(res, 200, {
         access_token: issue(c.email),
         refresh_token: r,
         expires_in: fake.expiresIn,
+        id_token: jwt({
+          iss: 'fake',
+          aud: c.clientId,
+          sub: subOf(c.email),
+          oid: subOf(c.email),
+          email: c.email,
+          email_verified: !fake.unverified.has(c.email),
+        }),
       });
     }
     if (form.get('grant_type') === 'refresh_token') {
@@ -309,6 +343,7 @@ export async function startFakeMail(): Promise<FakeMail> {
     const find = (messageId: string) => all.find((x) => x.m.id === decodeURIComponent(messageId));
     if (method === 'GET' && path === '/me') {
       return json(res, 200, {
+        id: subOf(account.email),
         displayName: account.name,
         mail: account.email,
         userPrincipalName: account.email,
@@ -420,8 +455,50 @@ export async function startFakeMail(): Promise<FakeMail> {
     const handle = async () => {
       if (p === '/google/auth') return authorize('gmail', url, res);
       if (p === '/microsoft/auth') return authorize('outlook', url, res);
-      if ((p === '/google/token' || p === '/microsoft/token') && req.method === 'POST')
+      if (
+        (p === '/google/token' || p === '/microsoft/token' || p === '/github/token') &&
+        req.method === 'POST'
+      )
         return token(req, res);
+      if (p === '/github/auth') {
+        // GitHub's consent: the configured account, its code bound to the PKCE challenge.
+        const redirect = url.searchParams.get('redirect_uri') ?? '';
+        const code = randomBytes(12).toString('hex');
+        codes.set(code, {
+          email: `github:${fake.github.login}`,
+          challenge: url.searchParams.get('code_challenge') ?? '',
+          redirect,
+          clientId: url.searchParams.get('client_id') ?? '',
+        });
+        const back = new URL(redirect);
+        back.searchParams.set('code', code);
+        back.searchParams.set('state', url.searchParams.get('state') ?? '');
+        res.writeHead(302, { location: back.toString() });
+        return res.end();
+      }
+      if (p === '/google/revoke' && req.method === 'POST') {
+        const form = new URLSearchParams(await readBody(req));
+        fake.revokedTokens.push(form.get('token') ?? '');
+        return json(res, 200, {});
+      }
+      if (p.startsWith('/github/api/')) {
+        const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1];
+        const rest = p.slice('/github/api'.length);
+        if (req.method === 'DELETE' && /^\/applications\/[^/]+\/grant$/.test(rest)) {
+          const body = JSON.parse((await readBody(req)) || '{}') as { access_token?: string };
+          fake.revokedTokens.push(body.access_token ?? '');
+          res.writeHead(204);
+          return res.end();
+        }
+        const t = token ? access.get(token) : undefined;
+        if (!t?.email.startsWith('github:')) return json(res, 401, { message: 'Bad credentials' });
+        if (rest === '/user')
+          return json(res, 200, { id: fake.github.id, login: fake.github.login, name: 'Ada' });
+        if (rest === '/user/emails')
+          return json(res, 200, [
+            { email: fake.github.email, primary: true, verified: fake.github.verified },
+          ]);
+      }
       if (p.startsWith('/gmail/v1/users/me'))
         return gmail(req, res, p.slice('/gmail/v1/users/me'.length), url);
       if (p.startsWith('/graph/v1.0')) return graph(req, res, p.slice('/graph/v1.0'.length), url);
@@ -438,6 +515,10 @@ export async function startFakeMail(): Promise<FakeMail> {
     MAIL_MICROSOFT_AUTH_URL: `${base}/microsoft/auth`,
     MAIL_MICROSOFT_TOKEN_URL: `${base}/microsoft/token`,
     MAIL_GRAPH_API_URL: `${base}/graph/v1.0`,
+    OAUTH_GOOGLE_REVOKE_URL: `${base}/google/revoke`,
+    OAUTH_GITHUB_AUTH_URL: `${base}/github/auth`,
+    OAUTH_GITHUB_TOKEN_URL: `${base}/github/token`,
+    OAUTH_GITHUB_API_URL: `${base}/github/api`,
   };
   return fake;
 }

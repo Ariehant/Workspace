@@ -21,7 +21,6 @@ import { observePeople, readPeople } from './people';
 import { editButton } from './buttons/button-dialog';
 import { runButton } from './buttons/run-button';
 import { openSettings } from './settings/open';
-import { insertFromIntegration } from './integrations-insert';
 import { connectedApps } from './connected-apps';
 
 /** Loaded when a preview is first opened (it brings the document readers). */
@@ -109,9 +108,34 @@ export function useEditorServices(
       linkPreview: async (url) =>
         (team ? (await team.integrationPreview(url).catch(() => null))?.preview : null) ??
         platform.linkPreview(url),
+      // Connected apps, one way for every app: search them at once, hover cards, paste → chip.
       integrations: team
         ? {
-            insert: insertFromIntegration,
+            apps: () => connectedApps(team).filters(),
+            search: async (q, filter) => {
+              const found = await team.connectedSearch(q, filter);
+              return {
+                groups: found.groups.map((g) => ({
+                  ...g,
+                  items: g.items.map((i) => ({
+                    ...i,
+                    pluginId: g.pluginId,
+                    app: g.app,
+                    catalogKey: g.catalogKey,
+                  })),
+                })),
+                failed: found.failed,
+              };
+            },
+            preview: async (ref) => {
+              const p = (await team.connectedPreview(ref)).preview;
+              return p
+                ? {
+                    item: { ...p.item, pluginId: p.pluginId, app: p.app, catalogKey: p.catalogKey },
+                    snippet: p.snippet,
+                  }
+                : null;
+            },
             owns: (url: string) => connectedApps(team).owns(url),
           }
         : undefined,

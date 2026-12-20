@@ -12,10 +12,14 @@ import { MathEditor, type MathTarget } from './math-editor';
 import { setMathMacros } from './nodes/math';
 import { TableMenu } from './nodes/table';
 import { PagePicker } from './page-picker';
+import { SmartPicker } from './smart-picker';
+import { AiContextRow } from './ai-context-row';
+import { addAiContext } from '@workspace/core';
 import { PasteUrlMenu, type PastedUrl } from './paste-url-menu';
 import {
   EditorServicesContext,
   UiBridgeHandle,
+  type AppChoice,
   type EditorServices,
   type PageRef,
 } from './services';
@@ -35,6 +39,13 @@ export interface PageEditorProps {
   selfId?: string | null;
   /** The page's comments and suggestions (stable for the editor's life). */
   comments?: EditorComments | null;
+}
+
+interface AppPickRequest {
+  anchor: DOMRect;
+  query?: string;
+  context?: boolean;
+  resolve(choice: AppChoice | null): void;
 }
 
 interface PickRequest {
@@ -87,6 +98,7 @@ export function PageEditor({
 }: PageEditorProps) {
   const [bridge] = useState(() => new UiBridgeHandle());
   const [pick, setPick] = useState<PickRequest | null>(null);
+  const [appPick, setAppPick] = useState<AppPickRequest | null>(null);
   const [math, setMath] = useState<MathTarget | null>(null);
   const [pasted, setPasted] = useState<PastedUrl | null>(null);
   const [findOpen, setFindOpen] = useState(false);
@@ -101,6 +113,10 @@ export function PageEditor({
         ),
       editMath: (node, pos) => setMath({ node, pos }),
       openFind: () => setFindOpen(true),
+      pickApp: (anchor, options) =>
+        new Promise((resolve) =>
+          setAppPick({ anchor, query: options?.query, context: options?.context, resolve }),
+        ),
     });
   }, [bridge, services]);
 
@@ -176,6 +192,7 @@ export function PageEditor({
 
   return (
     <EditorServicesContext.Provider value={services}>
+      {!nested && <AiContextRow doc={doc} editable={editable} />}
       <EditorContent editor={editor} />
       {editor && !nested && <BlockHandle editor={editor} pageId={doc.guid} />}
       {editor && <SelectionToolbar editor={editor} comments={comments} />}
@@ -185,6 +202,20 @@ export function PageEditor({
         <PasteUrlMenu editor={editor} pasted={pasted} onClose={closePasteMenu} />
       )}
       {editor && findOpen && <FindBar editor={editor} onClose={() => setFindOpen(false)} />}
+      {appPick && (
+        <SmartPicker
+          services={services}
+          anchor={appPick.anchor}
+          initialQuery={appPick.query}
+          context={appPick.context && !nested}
+          onPick={(choice) => {
+            // AI context belongs to the page (its doc), whoever asked for the picker.
+            if (choice?.as === 'context') addAiContext(doc, choice.item);
+            appPick.resolve(choice);
+            setAppPick(null);
+          }}
+        />
+      )}
       {pick && (
         <PagePicker
           services={services}

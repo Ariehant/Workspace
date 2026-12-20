@@ -80,7 +80,6 @@ import { PageView } from './page-view';
 import { can, type AppCommand, type Platform } from './platform';
 import { QuickFind } from './quick-find';
 import { ButtonEditorHost } from './buttons/button-dialog';
-import { IntegrationInsertHost } from './integrations-insert';
 import { SIDEBAR_WIDTH, Sidebar } from './sidebar';
 import { SidebarFrame } from './sidebar-frame';
 import { MoveDialog, type OtherWorkspaces } from './move-dialog';
@@ -1305,7 +1304,6 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
           />
         )}
         <ButtonEditorHost />
-        <IntegrationInsertHost />
         <ExportProgress />
         <ImportProgress onOpen={navigate} />
         {importing && (

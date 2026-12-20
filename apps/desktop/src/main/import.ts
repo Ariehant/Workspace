@@ -5,7 +5,8 @@ import { NotionClient, previewNotion } from '@workspace/importers/notion-api';
 import { importFilters } from '@workspace/importers/sources';
 import { IMPORT_LIMITS, IMPORT_TOO_LONG } from '@workspace/importers/zip';
 import type { DocManager } from '@workspace/storage-local';
-import { BrowserWindow, dialog, ipcMain, type WebContents } from 'electron';
+import { BrowserWindow, dialog, type WebContents } from 'electron';
+import { ipcHandle, ipcOn } from './ipc-guard';
 import { IPC, type ImportStatus, type NotionCheck } from '../shared/ipc';
 import type { ImportJob, ImportWorkerMessage } from './import-worker';
 import createImportWorker from './import-worker?nodeWorker';
@@ -107,7 +108,7 @@ export function registerImport(deps: {
   };
 
   // `source`: the app the files come from (the picker's filter; any file it reads is fine).
-  ipcMain.handle(IPC.importStart, async (event, tree: unknown, source: unknown) => {
+  ipcHandle(IPC.importStart, async (event, tree: unknown, source: unknown) => {
     if (running) throw new Error('An import is already running');
     const window = BrowserWindow.fromWebContents(event.sender);
     const options = {
@@ -131,7 +132,7 @@ export function registerImport(deps: {
   });
 
   // Notion, connected: what the token can see, then the import. The token stays in memory.
-  ipcMain.handle(IPC.importNotionCheck, async (_event, token: unknown): Promise<NotionCheck> => {
+  ipcHandle(IPC.importNotionCheck, async (_event, token: unknown): Promise<NotionCheck> => {
     if (!validToken(token)) return { ok: false, error: BAD_TOKEN };
     try {
       return { ok: true, ...(await previewNotion(notionClient(token))) };
@@ -139,7 +140,7 @@ export function registerImport(deps: {
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
   });
-  ipcMain.handle(IPC.importNotionStart, (event, token: unknown, tree: unknown) => {
+  ipcHandle(IPC.importNotionStart, (event, token: unknown, tree: unknown) => {
     if (running) throw new Error('An import is already running');
     if (!validToken(token)) throw new Error(BAD_TOKEN);
     run(
@@ -157,7 +158,7 @@ export function registerImport(deps: {
     return true;
   });
 
-  ipcMain.on(IPC.importCancel, () => {
+  ipcOn(IPC.importCancel, () => {
     if (!running) return;
     running = null;
     stopRunning?.();

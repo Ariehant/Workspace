@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url';
-import { BrowserWindow, ipcMain } from 'electron';
+import { BrowserWindow } from 'electron';
+import { ipcHandle, ipcOn } from '../ipc-guard';
 import {
   IPC,
   type LocalAgentChange,
@@ -48,6 +49,7 @@ export const isRemoteSetup = (v: unknown): v is RemoteSetup => {
 const isAction = (v: unknown) => v === 'start' || v === 'stop' || v === 'restart';
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+const UUID_ONLY = new RegExp(`^${UUID}$`);
 /**
  * The team routes the renderer may call (under the synced workspace), by method. The
  * main process holds the token, so a renderer can't reach anything else with it.
@@ -115,6 +117,12 @@ const TEAM_ROUTES: [RegExp, TeamRequest['method'][]][] = [
   [new RegExp(`^plugins/${UUID}/run$`), ['POST']],
   [/^plugins\/search\?q=[^&#]{1,180}$/, ['GET']],
   [/^plugins\/preview$/, ['POST']],
+  // An app's tools with their arguments (the developer tools, button and automation steps).
+  [new RegExp(`^plugins/${UUID}/tools$`), ['GET']],
+  // Connected apps, one way for every app: grouped search, hover cards, AI context, activity.
+  [/^connected\/search\?q=[^&#]{1,600}(&(app|plugin)=[\w-]{1,64})*$/, ['GET']],
+  [/^connected\/(preview|context)$/, ['POST']],
+  [/^connected\/activity(\?[\w=&-]{0,120})?$/, ['GET']],
   // Mail in the Inbox: one's Gmail and Outlook accounts (connected in Integrations).
   [/^mail\/accounts$/, ['GET']],
   [new RegExp(`^mail/accounts/${UUID}$`), ['DELETE']],
@@ -155,11 +163,11 @@ export function broadcastSync(info: SyncInfo) {
 
 /** Settings → Sync, over IPC (inputs checked: they come from the renderer). */
 export function registerSyncIpc(sync: SyncService) {
-  ipcMain.handle(IPC.syncStatus, () => sync.info());
-  ipcMain.handle(IPC.syncServerInfo, (_e, url: unknown) =>
+  ipcHandle(IPC.syncStatus, () => sync.info());
+  ipcHandle(IPC.syncServerInfo, (_e, url: unknown) =>
     isString(url, 500) ? sync.serverInfo(url) : { error: 'Invalid address' },
   );
-  ipcMain.handle(IPC.syncSignIn, (_e, request: unknown) => {
+  ipcHandle(IPC.syncSignIn, (_e, request: unknown) => {
     const r = request as SyncSignIn | null;
     const ok =
       r &&
@@ -176,8 +184,8 @@ export function registerSyncIpc(sync: SyncService) {
             (r.invite === undefined || isString(r.invite, 200)));
     return ok ? sync.signIn(r) : { error: 'Invalid request' };
   });
-  ipcMain.handle(IPC.syncWorkspaces, () => sync.workspaces());
-  ipcMain.handle(IPC.syncEnable, (_e, request: unknown) => {
+  ipcHandle(IPC.syncWorkspaces, () => sync.workspaces());
+  ipcHandle(IPC.syncEnable, (_e, request: unknown) => {
     const r = request as SyncEnable | null;
     const ok =
       r &&
@@ -185,39 +193,39 @@ export function registerSyncIpc(sync: SyncService) {
         ((r.mode === 'merge' || r.mode === 'replace') && isString(r.workspaceId, 64)));
     return ok ? sync.enable(r) : { error: 'Invalid request' };
   });
-  ipcMain.handle(IPC.syncDisable, () => sync.disable());
-  ipcMain.on(IPC.syncRetry, () => sync.retryNow());
-  ipcMain.handle(IPC.syncNow, () => sync.syncNow());
-  ipcMain.handle(IPC.syncPause, () => sync.pause());
-  ipcMain.handle(IPC.syncResume, () => sync.resume());
+  ipcHandle(IPC.syncDisable, () => sync.disable());
+  ipcOn(IPC.syncRetry, () => sync.retryNow());
+  ipcHandle(IPC.syncNow, () => sync.syncNow());
+  ipcHandle(IPC.syncPause, () => sync.pause());
+  ipcHandle(IPC.syncResume, () => sync.resume());
   // Saved servers, and their machines over SSH.
   const machines = new ServerMachines(sync.servers, () => sync.refresh());
   const invalid = { error: 'Invalid request' };
-  ipcMain.handle(IPC.syncServerSwitch, (_e, id: unknown) =>
+  ipcHandle(IPC.syncServerSwitch, (_e, id: unknown) =>
     id === null || isString(id, 64) ? sync.switchServer(id) : invalid,
   );
-  ipcMain.handle(IPC.syncServerRemove, (_e, id: unknown) =>
+  ipcHandle(IPC.syncServerRemove, (_e, id: unknown) =>
     isString(id, 64) ? sync.removeServer(id, (found) => machines.forget(found)) : invalid,
   );
-  ipcMain.handle(IPC.syncJoin, (_e, request: unknown) => {
+  ipcHandle(IPC.syncJoin, (_e, request: unknown) => {
     const r = request as Record<string, unknown> | null;
     return r && isString(r.code, 4096) && isString(r.name, 200) && isString(r.password, 1000)
       ? sync.join({ code: r.code, name: r.name, password: r.password })
       : invalid;
   });
-  ipcMain.handle(IPC.remoteProbe, (_e, host: unknown, port: unknown) =>
+  ipcHandle(IPC.remoteProbe, (_e, host: unknown, port: unknown) =>
     isHost(host) && isPort(port) ? machines.probe(host, port) : invalid,
   );
-  ipcMain.handle(IPC.remoteSetup, (_e, id: unknown, setup: unknown) =>
+  ipcHandle(IPC.remoteSetup, (_e, id: unknown, setup: unknown) =>
     isString(id, 64) && isRemoteSetup(setup) ? machines.setup(id, setup) : invalid,
   );
-  ipcMain.handle(IPC.remoteCheck, (_e, id: unknown) =>
+  ipcHandle(IPC.remoteCheck, (_e, id: unknown) =>
     isString(id, 64) ? machines.check(id) : invalid,
   );
-  ipcMain.handle(IPC.remoteControl, (_e, id: unknown, action: unknown) =>
+  ipcHandle(IPC.remoteControl, (_e, id: unknown, action: unknown) =>
     isString(id, 64) && isAction(action) ? machines.control(id, action) : invalid,
   );
-  ipcMain.handle(IPC.remoteForget, (_e, id: unknown) =>
+  ipcHandle(IPC.remoteForget, (_e, id: unknown) =>
     isString(id, 64) ? machines.forget(id) : invalid,
   );
   // AI apps on this computer: the hub's switch, and how they start the bridge.
@@ -234,14 +242,19 @@ export function registerSyncIpc(sync: SyncService) {
         }
       : null;
   };
-  ipcMain.handle(IPC.agentsStatus, () => agents());
-  ipcMain.handle(IPC.agentsSet, (_e, enabled: unknown) =>
+  ipcHandle(IPC.agentsStatus, () => agents());
+  ipcHandle(IPC.agentsSet, (_e, enabled: unknown) =>
     typeof enabled === 'boolean' ? agents(enabled) : null,
   );
-  ipcMain.handle(IPC.agentsChange, (_e, change: unknown) =>
+  ipcHandle(IPC.agentsChange, (_e, change: unknown) =>
     isAgentChange(change) ? agents(change) : null,
   );
-  ipcMain.handle(IPC.syncTeam, (_e, request: unknown) =>
+  ipcHandle(IPC.syncTeam, (_e, request: unknown) =>
     isTeamRequest(request) ? sync.team(request) : { error: 'Invalid request' },
+  );
+  ipcHandle(IPC.connectedSignIn, (_e, workspaceId: unknown, pluginId: unknown) =>
+    isString(workspaceId, 128) && typeof pluginId === 'string' && UUID_ONLY.test(pluginId)
+      ? sync.connectedSignIn(workspaceId, pluginId)
+      : { error: 'Invalid request' },
   );
 }
