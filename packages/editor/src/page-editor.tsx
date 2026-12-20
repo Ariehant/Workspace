@@ -45,6 +45,8 @@ interface AppPickRequest {
   anchor: DOMRect;
   query?: string;
   context?: boolean;
+  /** Open on one app's pill, at its first level (`@github ›`). */
+  pill?: string;
   resolve(choice: AppChoice | null): void;
 }
 
@@ -115,7 +117,13 @@ export function PageEditor({
       openFind: () => setFindOpen(true),
       pickApp: (anchor, options) =>
         new Promise((resolve) =>
-          setAppPick({ anchor, query: options?.query, context: options?.context, resolve }),
+          setAppPick({
+            anchor,
+            query: options?.query,
+            context: options?.context,
+            pill: options?.pill,
+            resolve,
+          }),
         ),
     });
   }, [bridge, services]);
@@ -207,10 +215,12 @@ export function PageEditor({
           services={services}
           anchor={appPick.anchor}
           initialQuery={appPick.query}
+          initialPill={appPick.pill}
           context={appPick.context && !nested}
           onPick={(choice) => {
             // AI context belongs to the page (its doc), whoever asked for the picker.
-            if (choice?.as === 'context') addAiContext(doc, choice.item);
+            if (choice?.as === 'context')
+              addAiContext(doc, { ...choice.item, parent: choice.item.parent ?? undefined });
             appPick.resolve(choice);
             setAppPick(null);
           }}

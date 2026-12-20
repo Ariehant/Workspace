@@ -6,8 +6,13 @@
  * apps puts a chip of what it finds in the text (or a pill of AI context), a pasted link of
  * the app becomes a chip, Quick find shows what the app finds, and Settings shows the
  * Activity and the app's Developer tools.
+ *
+ * Then drill-down (Google Chat–style): `@github` opens GitHub in the picker, → opens a
+ * repository, Enter opens its Branches, and `main` is tagged as a chip that says where it is;
+ * a folder further down goes in as AI context.
  */
 import { expect, test } from '@playwright/test';
+import { githubStandIn, turnOnGitHubStandIn } from './github-standin';
 import { startServer, type TestServer } from './server';
 
 let server: TestServer;
@@ -230,4 +235,125 @@ test('an integration is turned on, connected, and called from a button', async (
   const dev = app.getByTestId('developer-tools');
   await dev.getByText('Developer tools').click();
   await expect(dev.getByLabel('Tool of Another Workspace to run')).toBeVisible({ timeout: 15_000 });
+});
+
+test('drill down into GitHub from `@`: repository → branches → a branch, tagged at any level', async ({
+  page: bea,
+}) => {
+  test.setTimeout(120_000);
+  const github = await githubStandIn();
+  try {
+    await bea.goto(server.base);
+    const signUp = bea.getByRole('button', { name: 'Create an account' });
+    const name = bea.getByLabel('Name');
+    await expect(signUp.or(name)).toBeVisible();
+    if (await signUp.isVisible()) await signUp.click();
+    await name.fill('Bea');
+    await bea.getByLabel('Email').fill('bea@lab.io');
+    await bea.getByLabel('Password').fill('correct horse battery');
+    await bea.getByRole('button', { name: 'Create account' }).click();
+    await bea.getByPlaceholder('New workspace name').fill('Drone lab');
+    await bea.getByRole('button', { name: 'Create' }).click();
+    await expect(bea.getByTestId('sidebar-page-title')).toHaveText(['Getting started']);
+
+    // GitHub (here a stand-in at its own address), connected with Bea's token.
+    await turnOnGitHubStandIn(bea, 'Drone lab', github.url);
+    await bea.keyboard.press('Control+,');
+    await bea.getByRole('tab', { name: 'Integrations' }).click();
+    const gh = bea.getByTestId('integration').filter({ hasText: 'GitHub' });
+    await gh.getByRole('button', { name: 'Connect GitHub' }).click();
+    await gh.getByLabel('Your GitHub token').fill(github.token);
+    await gh.getByRole('button', { name: 'Save' }).click();
+    await expect(gh.getByTestId('integration-status')).toHaveText('Connected', {
+      timeout: 15_000,
+    });
+    await bea.keyboard.press('Escape');
+
+    await bea.getByTestId('sidebar-page-title').filter({ hasText: 'Getting started' }).click();
+    const editor = bea.getByTestId('page-editor').first();
+    await editor.click();
+    await bea.keyboard.press('Control+End');
+    await bea.keyboard.press('Enter');
+    await bea.keyboard.type('Flight code: @git');
+    // `@git` → GitHub ›: the picker opens on GitHub's first level (Bea's repositories).
+    await bea
+      .getByTestId('mention-menu')
+      .getByRole('option', { name: /GitHub/ })
+      .click();
+    const picker = bea.getByTestId('smart-picker');
+    const trail = picker.getByTestId('smart-picker-trail');
+    const items = picker.getByTestId('smart-picker-item');
+    await expect(trail).toHaveText('GitHub');
+    await expect(items).toHaveText([/AReX-Drone/, /soft-gripper/], { timeout: 15_000 });
+    // → opens the repository: its categories.
+    await bea.keyboard.press('ArrowRight');
+    await expect(trail).toContainText('AReX-Drone');
+    await expect(items).toHaveText([/Branches/, /Issues/, /Pull requests/, /Commits/, /Files/], {
+      timeout: 15_000,
+    });
+    // Enter on a category opens it; typing narrows the level.
+    await bea.keyboard.press('Enter');
+    await expect(items).toHaveText([/main/, /pid-tuning/, /gps-failsafe/], { timeout: 15_000 });
+    await expect(trail).toHaveText(/GitHub.*AReX-Drone.*Branches/);
+    await bea.keyboard.type('pid');
+    await expect(items).toHaveText([/pid-tuning/]);
+    await bea.keyboard.press('Backspace');
+    await bea.keyboard.press('Backspace');
+    await bea.keyboard.press('Backspace');
+    await expect(items).toHaveCount(3);
+    // Enter on a branch tags it: a chip that says what it's in, and where it is on hover.
+    await bea.keyboard.press('Enter');
+    await expect(picker).toHaveCount(0);
+    const chip = editor.getByTestId('app-chip').last();
+    await expect(chip).toHaveText('AReX-Drone › main');
+    await expect(chip).toHaveAttribute('href', 'https://github.com/ada-lab/AReX-Drone/tree/main');
+    await chip.hover();
+    await expect(bea.getByTestId('app-card-path')).toHaveText(
+      'GitHub › AReX-Drone › Branches › main',
+      { timeout: 15_000 },
+    );
+    await bea.mouse.move(0, 0);
+
+    // From `/`: the GitHub pill, the repository's › button, Files, back up with Backspace (and
+    // the breadcrumb), then a folder pinned as AI context with Shift+Enter.
+    await editor.click();
+    await bea.keyboard.press('Control+End');
+    await bea.keyboard.press('Enter');
+    await bea.keyboard.type('/your apps');
+    await bea
+      .getByTestId('slash-menu')
+      .getByRole('option', { name: /From your apps/ })
+      .click();
+    await picker.getByRole('tab', { name: 'GitHub' }).click();
+    await items.filter({ hasText: 'AReX-Drone' }).getByTestId('smart-picker-open').click();
+    await items.filter({ hasText: 'Files' }).getByTestId('smart-picker-open').click();
+    // Folders first, by name.
+    await expect(items).toHaveText([/docs/, /firmware/, /README\.md/], { timeout: 15_000 });
+    await bea.keyboard.press('Backspace');
+    await expect(items.first()).toHaveText(/Branches/, { timeout: 15_000 });
+    await bea.keyboard.press('Tab');
+    await expect(trail).toHaveText(/Branches/);
+    await trail.getByTestId('smart-picker-crumb').filter({ hasText: 'AReX-Drone' }).click();
+    await items.filter({ hasText: 'Files' }).getByTestId('smart-picker-open').click();
+    await expect(items.nth(1)).toHaveText(/firmware/, { timeout: 15_000 });
+    await bea.keyboard.press('ArrowDown');
+    await bea.keyboard.press('Shift+Enter');
+    await expect(picker).toHaveCount(0);
+    const pill = bea.getByTestId('ai-context').getByTestId('context-pill');
+    await expect(pill).toHaveText('AReX-Drone › firmware');
+    await expect(pill).toHaveAttribute('title', 'GitHub › AReX-Drone › Files › firmware');
+
+    // Browsing is in Bea's Activity like everything else read from her apps.
+    await bea.keyboard.press('Control+,');
+    await bea.getByRole('tab', { name: 'Integrations' }).click();
+    await expect(
+      bea
+        .getByTestId('integrations-activity')
+        .getByTestId('activity-event')
+        .filter({ hasText: 'Browsed' })
+        .first(),
+    ).toBeVisible({ timeout: 15_000 });
+  } finally {
+    await github.close();
+  }
 });

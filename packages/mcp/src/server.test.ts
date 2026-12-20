@@ -279,6 +279,8 @@ describe('Workspace over MCP', () => {
       title: 'Gripper overheats',
       subtitle: 'GitHub issue · lab/arm #12',
       url: 'https://github.com/lab/arm/issues/12',
+      path: ['GitHub', 'arm', 'Issues', 'Gripper overheats'],
+      parent: 'arm',
     });
     addAiContext(content, {
       id: 'ref-2',
@@ -305,8 +307,11 @@ describe('Workspace over MCP', () => {
     expect(read.items[0]).toMatchObject({
       app: 'GitHub',
       title: 'Gripper overheats',
+      // Where it is in its app (drilled to).
+      path: 'GitHub › arm › Issues › Gripper overheats',
       text: 'Fix the gripper torque limit.',
     });
+    expect(read.items[1].path).toBeUndefined();
     expect(read.items[1]).toMatchObject({ title: 'Torque specs', text: null });
     expect(read.items[1].note).toMatch(/Not readable/);
     expect(JSON.stringify(read)).not.toContain('ref-');
