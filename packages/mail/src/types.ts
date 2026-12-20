@@ -47,6 +47,14 @@ export interface MailPage {
   next: string | null;
 }
 
+/** A Gmail label or an Outlook mail folder. */
+export interface MailLabel {
+  id: string;
+  name: string;
+  /** The provider's own (Inbox, Sent…) or one the person made. */
+  kind: 'system' | 'user';
+}
+
 export interface Outgoing {
   to: MailAddress[];
   cc?: MailAddress[];
@@ -57,8 +65,16 @@ export interface Outgoing {
 export interface MailApi {
   /** The signed-in account. */
   profile(): Promise<MailAddress>;
-  /** The inbox, newest first. `query` uses the provider's own search. */
-  threads(options?: { cursor?: string | null; query?: string; limit?: number }): Promise<MailPage>;
+  /** The inbox (or `label`), newest first. `query` uses the provider's own search. */
+  threads(options?: {
+    cursor?: string | null;
+    query?: string;
+    limit?: number;
+    /** A label / folder id from `labels()`; the inbox when left out. */
+    label?: string;
+  }): Promise<MailPage>;
+  /** Labels (Gmail) or mail folders (Outlook) worth browsing, system ones first. */
+  labels(): Promise<MailLabel[]>;
   thread(id: string): Promise<MailThread>;
   send(message: Outgoing): Promise<void>;
   /** Reply to a thread's latest message: its sender, or (`all`) everyone on it. */

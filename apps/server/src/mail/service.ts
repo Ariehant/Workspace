@@ -376,6 +376,7 @@ export class MailService {
       profile: wrap(raw.profile),
       threads: wrap(raw.threads),
       thread: wrap(raw.thread),
+      labels: wrap(raw.labels),
       send: wrap(raw.send),
       reply: wrap(raw.reply),
       archive: wrap(raw.archive),

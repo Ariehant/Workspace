@@ -98,14 +98,29 @@ async function fakeGithubMcp() {
           inputSchema: { type: 'object' },
           annotations: reads,
         },
+        ...['list_branches', 'list_issues', 'list_pull_requests', 'get_file_contents'].map(
+          (name) => ({
+            name,
+            description: name,
+            inputSchema: { type: 'object', properties: { owner: { type: 'string' } } },
+            annotations: reads,
+          }),
+        ),
+        // Listed without saying it only reads: never used to browse.
+        {
+          name: 'list_commits',
+          description: 'Commits',
+          inputSchema: { type: 'object', properties: { owner: { type: 'string' } } },
+        },
       ],
     }));
     server.setRequestHandler(CallToolRequestSchema, async (request) => {
       const args = (request.params.arguments ?? {}) as Json;
       calls.push({ tool: request.params.name, args, auth });
+      // Lists come back as text (structured content must be an object), as GitHub's do.
       const out = (value: unknown) => ({
         content: [{ type: 'text', text: JSON.stringify(value) }],
-        structuredContent: value as Record<string, unknown>,
+        ...(!Array.isArray(value) && { structuredContent: value as Record<string, unknown> }),
       });
       switch (request.params.name) {
         case 'search_issues':
@@ -140,6 +155,60 @@ async function fakeGithubMcp() {
           });
         case 'get_me':
           return out({ login: 'ada', id: 4242 });
+        case 'list_branches':
+          return out([
+            { name: 'main', commit: { sha: 'aaaaaaa1111' }, protected: true },
+            { name: 'wet-grip', commit: { sha: 'bbbbbbb2222' } },
+          ]);
+        case 'list_issues':
+          return out({
+            issues: [
+              {
+                number: 12,
+                title: 'Gripper slips on wet parts',
+                state: 'OPEN',
+                html_url: 'https://github.com/lab/arm/issues/12',
+              },
+            ],
+          });
+        case 'list_pull_requests':
+          return out([
+            {
+              number: 14,
+              title: 'Rubber pad for the gripper',
+              html_url: 'https://github.com/lab/arm/pull/14',
+              head: { ref: 'wet-grip' },
+            },
+          ]);
+        case 'get_file_contents': {
+          const path = String(args.path ?? '/');
+          if (path === '/' || path === '')
+            return {
+              content: [
+                {
+                  type: 'text',
+                  text: JSON.stringify([
+                    { type: 'file', name: 'README.md', path: 'README.md' },
+                    { type: 'dir', name: 'firmware', path: 'firmware' },
+                  ]),
+                },
+              ],
+            };
+          if (path === 'firmware')
+            return out([{ type: 'file', name: 'grip.c', path: 'firmware/grip.c' }]);
+          return {
+            content: [
+              { type: 'text', text: 'successfully downloaded text file (SHA: 1234)' },
+              {
+                type: 'resource',
+                resource: {
+                  uri: `repo://lab/arm/${path}`,
+                  text: 'int grip_force = 12; // newtons',
+                },
+              },
+            ],
+          };
+        }
         default:
           return { isError: true, content: [{ type: 'text', text: 'No such tool' }] };
       }
@@ -475,6 +544,146 @@ describe('connected apps', () => {
     expect(bobLog.body.events.some((e: Json) => e.action === 'context')).toBe(false);
     const all = await w.call('GET', w.api('/connected/activity?everyone=true'), w.ada.token);
     expect(all.body.events.some((e: Json) => e.user === 'ada')).toBe(true);
+  });
+
+  it('drills into an app level by level (repo → branches → a branch), tags any level, reads it for AI', async () => {
+    const w = await world();
+    const { id, mcp } = await addGithub(w);
+    expect((await desktopSignIn(w, id, w.ada)).status).toBe(200);
+    const gmail = await addGmail(w, w.fake);
+    expect((await desktopSignIn(w, gmail, w.ada)).status).toBe(200);
+    const browse = (query: string, who = w.ada) =>
+      w.call('GET', w.api(`/connected/browse?${query}`), who.token);
+    const titles = (body: Json) => body.groups[0].items.map((i: Json) => i.title);
+
+    // The first level of each app with a drill-down: your repositories, your labels.
+    const top = await browse('');
+    expect(top.status).toBe(200);
+    expect(top.body.failed).toEqual([]);
+    const byApp = Object.fromEntries(top.body.groups.map((g: Json) => [g.app, g]));
+    const repo = byApp.GitHub.items[0];
+    expect(repo).toMatchObject({
+      title: 'arm',
+      type: 'repository',
+      path: ['GitHub', 'arm'],
+      drillable: true,
+      taggable: true,
+      parent: null,
+      url: 'https://github.com/lab/arm',
+    });
+    expect(mcp.calls.find((c) => c.tool === 'search_repositories')!.args.query).toBe(
+      'user:ada sort:updated',
+    );
+    expect(byApp.Gmail.items.map((i: Json) => i.title)).toEqual([
+      'Inbox',
+      'Starred',
+      'Important',
+      'Sent',
+    ]);
+
+    // Its categories: only tools that read, are listed and are on (no Commits: not read-only).
+    const inside = await browse(`parent=${repo.id}`);
+    expect(titles(inside.body)).toEqual(['Branches', 'Issues', 'Pull requests', 'Files']);
+    const branches = inside.body.groups[0].items[0];
+    expect(branches).toMatchObject({
+      taggable: false,
+      drillable: true,
+      path: ['GitHub', 'arm', 'Branches'],
+    });
+
+    const list = await browse(`parent=${branches.id}`);
+    const main = list.body.groups[0].items[0];
+    expect(main).toMatchObject({
+      title: 'main',
+      type: 'branch',
+      subtitle: 'Branch · aaaaaaa · protected',
+      url: 'https://github.com/lab/arm/tree/main',
+      path: ['GitHub', 'arm', 'Branches', 'main'],
+      // The thing it is in, for a short chip label: the repository, not "Branches".
+      parent: 'arm',
+      taggable: true,
+    });
+    // Typed at a level narrows it.
+    expect(titles((await browse(`parent=${branches.id}&q=wet`)).body)).toEqual(['wet-grip']);
+
+    // A branch has its own files; folders open; a file is read for AI.
+    const atMain = await browse(`parent=${main.id}`);
+    expect(titles(atMain.body)).toEqual(['Files']);
+    const files = await browse(`parent=${atMain.body.groups[0].items[0].id}`);
+    expect(titles(files.body)).toEqual(['firmware', 'README.md']);
+    expect(mcp.calls.findLast((c) => c.tool === 'get_file_contents')!.args.ref).toBe(
+      'refs/heads/main',
+    );
+    const firmware = await browse(`parent=${files.body.groups[0].items[0].id}`);
+    const grip = firmware.body.groups[0].items[0];
+    expect(grip).toMatchObject({
+      title: 'grip.c',
+      drillable: false,
+      url: 'https://github.com/lab/arm/blob/main/firmware/grip.c',
+      path: ['GitHub', 'arm', 'Branches', 'main', 'Files', 'firmware', 'grip.c'],
+      parent: 'firmware',
+    });
+    // A leaf has nothing under it.
+    expect((await browse(`parent=${grip.id}`)).body.groups).toEqual([]);
+
+    const issues = await browse(`parent=${inside.body.groups[0].items[1].id}`);
+    const issue = issues.body.groups[0].items[0];
+    expect(issue).toMatchObject({
+      title: 'Gripper slips on wet parts',
+      subtitle: 'Issue #12 · open',
+    });
+
+    // Hover card and AI context for any level: a file, an issue, a branch (what is under it).
+    const card = await w.call('POST', w.api('/connected/preview'), w.ada.token, { id: main.id });
+    expect(card.body.preview.item).toMatchObject({ title: 'main', parent: 'arm', path: main.path });
+    const context = await w.call('POST', w.api('/connected/context'), w.ada.token, {
+      items: [grip.id, issue.id, main.id],
+    });
+    const [file, read, branch] = context.body.entries;
+    expect(file.text).toContain('grip_force = 12');
+    expect(file.text).not.toContain('successfully downloaded');
+    expect(file.path).toEqual(grip.path);
+    expect(read.text).toContain('rubber pad');
+    expect(branch.text).toContain('GitHub › arm › Branches › main');
+    expect(branch.text).toContain('Files');
+
+    // Mail: a label's threads, then a thread's messages.
+    const inbox = byApp.Gmail.items[0];
+    const threads = await browse(`parent=${inbox.id}`);
+    expect(threads.body.groups[0].items[0]).toMatchObject({
+      title: 'Robot arm quote',
+      type: 'email',
+      path: ['Gmail', 'Inbox', 'Robot arm quote'],
+      parent: 'Inbox',
+    });
+    const mailContext = await w.call('POST', w.api('/connected/context'), w.ada.token, {
+      items: [threads.body.groups[0].items[0].id],
+    });
+    expect(mailContext.body.entries[0].text).toContain('2 kg payload');
+
+    // A tool turned off hides its category.
+    await w.call('PATCH', w.api(`/plugins/${id}`), w.ada.token, { disabledTools: ['list_issues'] });
+    expect(titles((await browse(`parent=${repo.id}`)).body)).not.toContain('Issues');
+
+    // Only one app's first level (the pills).
+    const onlyMail = await browse('app=mail');
+    expect(onlyMail.body.groups.map((g: Json) => g.app)).toEqual(['Gmail']);
+
+    // Not Bob's: nothing listed, nothing opened, nothing read.
+    expect((await browse('', w.bob)).body.groups).toEqual([]);
+    expect((await browse(`parent=${repo.id}`, w.bob)).body.groups).toEqual([]);
+    const bobReads = await w.call('POST', w.api('/connected/context'), w.bob.token, {
+      items: [grip.id],
+    });
+    expect(bobReads.body.entries[0].text).toBeNull();
+    // A forged id is nothing.
+    const forged = Buffer.from(JSON.stringify({ k: 'node', p: id, n: 'repo', d: 5 })).toString(
+      'base64url',
+    );
+    expect((await browse(`parent=${forged}`)).body.groups).toEqual([]);
+
+    const log = (await w.call('GET', w.api('/connected/activity'), w.ada.token)).body.events;
+    expect(log.some((e: Json) => e.action === 'browse' && e.app === 'GitHub')).toBe(true);
   });
 
   it('Disconnect & revoke tells Google and GitHub to forget the sign-in', async () => {

@@ -60,6 +60,14 @@ export interface AppItem {
   /** One line about it ("Pull request #12 · owner/repo · open"). */
   subtitle: string;
   url: string | null;
+  /** Drill-down: where it is, from the app down (`GitHub › AReX-Drone › Branches › main`). */
+  path?: string[];
+  /** Drill-down: the thing it is in, for a short label (`AReX-Drone › main`). */
+  parent?: string | null;
+  /** Drill-down: it has things under it (→ opens it). */
+  drillable?: boolean;
+  /** Drill-down: it can be tagged; false for a category such as "Branches" (only opened). */
+  taggable?: boolean;
 }
 
 /** Found things from one app. */
@@ -157,6 +165,15 @@ export interface EditorServices {
     search(
       query: string,
       filter?: AppFilter['filter'],
+    ): Promise<{ groups: AppGroup[]; failed: { app: string; message: string }[] }>;
+    /**
+     * Drill-down, one level at a time: each app's first level (`parent` null; `filter` names
+     * the app), or what is under a thing (its id). `query` narrows the level.
+     */
+    browse?(
+      parent: string | null,
+      filter?: AppFilter['filter'],
+      query?: string,
     ): Promise<{ groups: AppGroup[]; failed: { app: string; message: string }[] }>;
     /** A found thing (`id`), or a pasted link an app owns (`url`), as a hover card. */
     preview(ref: { id?: string; url?: string }): Promise<AppPreview | null>;
@@ -272,7 +289,7 @@ export interface UiBridge {
   pickApp:
     | ((
         anchor: DOMRect,
-        options?: { query?: string; context?: boolean },
+        options?: { query?: string; context?: boolean; pill?: string },
       ) => Promise<AppChoice | null>)
     | null;
 }

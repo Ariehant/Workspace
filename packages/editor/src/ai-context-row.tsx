@@ -43,7 +43,7 @@ export function AiContextRow({ doc, editable }: { doc: Y.Doc; editable: boolean 
         <span
           key={e.id}
           data-testid="context-pill"
-          title={e.subtitle || e.title}
+          title={e.path?.length ? e.path.join(' › ') : e.subtitle || e.title}
           className="flex h-6 max-w-64 items-center gap-1 rounded-full border border-line bg-surface pl-2 pr-1"
         >
           <AppIcon catalogKey={e.catalogKey} name={e.app} size={12} />
@@ -54,10 +54,10 @@ export function AiContextRow({ doc, editable }: { doc: Y.Doc; editable: boolean 
               rel="noopener noreferrer"
               className="truncate hover:underline"
             >
-              {e.title}
+              {pillLabel(e)}
             </a>
           ) : (
-            <span className="truncate">{e.title}</span>
+            <span className="truncate">{pillLabel(e)}</span>
           )}
           {editable && (
             <button
@@ -74,3 +74,7 @@ export function AiContextRow({ doc, editable }: { doc: Y.Doc; editable: boolean 
     </div>
   );
 }
+
+/** A drilled-to thing shows what it is in (`AReX-Drone › main`); the rest, their title. */
+const pillLabel = (e: AiContextEntry) =>
+  e.parent && e.parent.length <= 24 ? `${e.parent} › ${e.title}` : e.title;

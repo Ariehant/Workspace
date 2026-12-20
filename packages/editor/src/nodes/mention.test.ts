@@ -1,4 +1,7 @@
+import { PAGE_CONTENT_FIELD } from '@workspace/core';
 import { describe, expect, it } from 'vitest';
+import * as Y from 'yjs';
+import { appendContent } from '../content';
 import type { PageRef } from '../services';
 import {
   appChip,
@@ -125,7 +128,73 @@ describe('things from your apps under @', () => {
         itemType: 'issue',
         itemId: 'opaque-1',
         subtitle: 'Issue #12 · lab/arm · open',
+        path: null,
+        parent: null,
       },
     });
+  });
+
+  const branch = {
+    ...item,
+    id: 'opaque-branch',
+    type: 'branch',
+    title: 'main',
+    subtitle: 'Branch · aaaaaaa',
+    url: 'https://github.com/lab/arm/tree/main',
+    path: ['GitHub', 'arm', 'Branches', 'main'],
+    parent: 'arm',
+    drillable: true,
+    taggable: true,
+  };
+
+  it('a drilled-to chip keeps where it is, and it stays in the page', () => {
+    const chip = appChip(branch);
+    expect(chip.attrs).toMatchObject({
+      title: 'main',
+      path: 'GitHub › arm › Branches › main',
+      parent: 'arm',
+    });
+    const doc = new Y.Doc();
+    appendContent(doc, [{ type: 'paragraph', content: [chip] }]);
+    const kept = new Y.Doc();
+    Y.applyUpdate(kept, Y.encodeStateAsUpdate(doc));
+    const xml = kept.getXmlFragment(PAGE_CONTENT_FIELD).toString();
+    expect(xml).toContain('path="GitHub › arm › Branches › main"');
+    expect(xml).toContain('parent="arm"');
+  });
+
+  it('offers to browse a connected app by its name (`@git` → GitHub ›), where apps can be browsed', async () => {
+    const github = {
+      key: 'github',
+      label: 'GitHub',
+      catalogKey: 'github',
+      filter: { app: 'github' },
+    };
+    const drive = {
+      key: 'google-drive',
+      label: 'Google Drive',
+      catalogKey: 'google-drive',
+      filter: { app: 'google-drive' },
+    };
+    const base = {
+      ...services,
+      integrations: {
+        apps: () => [github, drive],
+        search: async () => ({ groups: [], failed: [] }),
+        preview: async () => null,
+      },
+    };
+    const browsable = {
+      ...base,
+      integrations: { ...base.integrations, browse: async () => ({ groups: [], failed: [] }) },
+    } as unknown as Parameters<typeof mentionItemsWithApps>[1];
+    const found = await mentionItemsWithApps('git', browsable, now);
+    expect(found.filter((i) => i.kind === 'browse')).toEqual([{ kind: 'browse', filter: github }]);
+    expect(mentionItemLabel({ kind: 'browse', filter: github }, now)).toBe('GitHub');
+    // No browsing (an older server): no such entries.
+    const older = base as unknown as Parameters<typeof mentionItemsWithApps>[1];
+    expect((await mentionItemsWithApps('git', older, now)).some((i) => i.kind === 'browse')).toBe(
+      false,
+    );
   });
 });

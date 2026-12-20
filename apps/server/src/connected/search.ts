@@ -17,10 +17,11 @@ import {
   searchArgs,
   searchToolsFor,
 } from '@workspace/core';
-import type { MailThread } from '@workspace/mail';
 import type { MailAccount, Plugin } from '@workspace/storage-remote';
 import type { ServerContext } from '../context';
 import { audit } from './audit';
+import { nodeItem, nodeSnippet, nodeText } from './browse';
+import { day, messageText, threadText } from './text';
 import { mailProvider } from '../mail/service';
 import { PluginError } from '../plugins/client';
 import { mayUse } from '../plugins/run';
@@ -35,6 +36,14 @@ export interface ConnectedItem {
   /** One line about it ("Pull request #12 · owner/repo · open"). */
   subtitle: string;
   url: string | null;
+  /** Drill-down only: where it is, from the app down (`GitHub › AReX-Drone › Branches › main`). */
+  path?: string[];
+  /** Drill-down only: the thing it is in, for a short label (`AReX-Drone`), when there is one. */
+  parent?: string | null;
+  /** Drill-down only: it has things under it. */
+  drillable?: boolean;
+  /** Drill-down only: it can be tagged (false for a category such as "Branches"). */
+  taggable?: boolean;
 }
 
 export interface ConnectedGroup {
@@ -50,10 +59,28 @@ export interface ConnectedFailure {
   message: string;
 }
 
+/** A drilled-to thing: the adapter's kind and data, how it shows, and where it is. */
+export interface NodeItemRef {
+  k: 'node';
+  p: string;
+  n: string;
+  d: Record<string, string>;
+  t: string;
+  y: string;
+  s: string;
+  u: string | null;
+  path: string[];
+  /** The label of the thing it is in (null at an app's first level). */
+  pl: string | null;
+  dr: 0 | 1;
+  tg: 0 | 1;
+}
+
 /** What an item's id holds: which app, and how to read it again. */
 type ItemRef =
   | { k: 'mcp'; p: string; u: string | null; t: string; y: string; s: string }
-  | { k: 'mail'; p: string; a: string; h: string; t: string; s: string; u: string | null };
+  | { k: 'mail'; p: string; a: string; h: string; t: string; s: string; u: string | null }
+  | NodeItemRef;
 
 export const SEARCH_TIMEOUT_MS = 4000;
 const PREVIEW_TIMEOUT_MS = 5000;
@@ -62,19 +89,30 @@ const PER_APP = 8;
 const CONTEXT_ITEM_CHARS = 8000;
 const CONTEXT_TOTAL_CHARS = 30_000;
 
-const encodeRef = (ref: ItemRef) => Buffer.from(JSON.stringify(ref)).toString('base64url');
+export const encodeRef = (ref: ItemRef) => Buffer.from(JSON.stringify(ref)).toString('base64url');
 
 export function decodeRef(id: string): ItemRef | null {
   try {
     const ref = JSON.parse(Buffer.from(id, 'base64url').toString('utf8')) as ItemRef;
-    if (ref && (ref.k === 'mcp' || ref.k === 'mail') && typeof ref.p === 'string') return ref;
+    if (!ref || typeof ref.p !== 'string') return null;
+    if (ref.k === 'mcp' || ref.k === 'mail') return ref;
+    if (
+      ref.k === 'node' &&
+      typeof ref.n === 'string' &&
+      ref.d &&
+      typeof ref.d === 'object' &&
+      Object.values(ref.d).every((v) => typeof v === 'string') &&
+      Array.isArray(ref.path) &&
+      ref.path.every((v) => typeof v === 'string')
+    )
+      return ref;
   } catch {
     // not one of ours
   }
   return null;
 }
 
-function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+export function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
   return Promise.race([
     work,
     new Promise<never>((_, reject) =>
@@ -83,11 +121,11 @@ function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
   ]);
 }
 
-const reason = (error: unknown) =>
+export const reason = (error: unknown) =>
   error instanceof Error ? error.message.slice(0, 200) : 'It failed';
 
 /** Is this plugin connected for this person (or open to everyone)? */
-async function connectedPlugins(
+export async function connectedPlugins(
   ctx: Pick<ServerContext, 'store'>,
   workspaceId: string,
   userId: string,
@@ -110,8 +148,6 @@ async function connectedPlugins(
   }
   return out;
 }
-
-const day = (iso: string) => (iso.length >= 10 ? iso.slice(0, 10) : iso);
 
 /** A Gmail thread's address in Gmail on the web (Outlook's needs a message id it doesn't list). */
 const mailUrl = (plugin: Plugin, account: MailAccount, threadId: string) =>
@@ -296,31 +332,6 @@ export interface ConnectedPreview {
   snippet: string | null;
 }
 
-/** Read a thread's text (plain, newest message last), capped. */
-function threadText(thread: MailThread, cap: number) {
-  const parts = [`# ${thread.subject || '(no subject)'}`];
-  for (const m of thread.messages) {
-    const body = (m.text ?? (m.html ? htmlToText(m.html) : '')).trim();
-    parts.push(`From ${m.from.name || m.from.email} · ${day(m.date)}\n\n${body}`);
-  }
-  return parts.join('\n\n---\n\n').slice(0, cap);
-}
-
-function htmlToText(html: string): string {
-  return html
-    .replace(/<(script|style)[\s\S]*?<\/\1>/gi, '')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div|li|h\d)>/gi, '\n')
-    .replace(/<[^>]+>/g, '')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/\n{3,}/g, '\n\n');
-}
-
 /** The plugin an item belongs to, if this person may still read it. */
 async function pluginFor(ctx: ServerContext, workspaceId: string, userId: string, id: string) {
   const plugin = await ctx.store.plugins.get(workspaceId, id);
@@ -329,7 +340,7 @@ async function pluginFor(ctx: ServerContext, workspaceId: string, userId: string
 }
 
 /** Read a link with the connected app it belongs to (a tool that only reads). */
-async function readLink(
+export async function readLink(
   ctx: ServerContext,
   workspaceId: string,
   userId: string,
@@ -363,14 +374,17 @@ export async function previewItem(
   const plugin = await pluginFor(ctx, workspaceId, userId, ref.p);
   if (!plugin) return null;
   const base = { pluginId: plugin.id, app: plugin.name, catalogKey: plugin.catalogKey };
+  if (ref.k === 'node') {
+    const snippet = await nodeSnippet(ctx, workspaceId, userId, ref);
+    return { ...base, item: nodeItem(id, ref), snippet };
+  }
   if (ref.k === 'mail') {
     const item = { id, type: 'email', title: ref.t, subtitle: ref.s, url: ref.u };
     try {
       const { api } = await ctx.mail.open(workspaceId, userId, ref.a);
       const thread = await withTimeout(api.thread(ref.h), PREVIEW_TIMEOUT_MS);
       const last = thread.messages.at(-1);
-      const text = last ? (last.text ?? (last.html ? htmlToText(last.html) : '')) : '';
-      return { ...base, item, snippet: text.trim().slice(0, 280) || null };
+      return { ...base, item, snippet: (last ? messageText(last) : '').slice(0, 280) || null };
     } catch {
       // The card still shows what was found; only its snippet is missing.
       return { ...base, item, snippet: null };
@@ -433,6 +447,8 @@ export interface ContextEntry {
   app: string;
   title: string;
   url: string | null;
+  /** Drilled-to things: where it is, from the app down. */
+  path?: string[];
   /** Its contents as text (Markdown), capped; null when it couldn't be read. */
   text: string | null;
   error?: string;
@@ -460,12 +476,15 @@ export async function contextOf(
       app: plugin.name,
       title: ref.t,
       url: ref.u,
+      ...(ref.k === 'node' && { path: ref.path }),
       text: null,
     };
     const cap = Math.min(CONTEXT_ITEM_CHARS, left);
     try {
       if (cap <= 0) {
         entry.error = 'Left out: the context is full';
+      } else if (ref.k === 'node') {
+        entry.text = await nodeText(ctx, workspaceId, userId, ref, cap);
       } else if (ref.k === 'mail') {
         const { api } = await ctx.mail.open(workspaceId, userId, ref.a);
         entry.text = threadText(await withTimeout(api.thread(ref.h), PREVIEW_TIMEOUT_MS), cap);
