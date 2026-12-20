@@ -259,6 +259,70 @@ export function createMcpServer(ctx: McpContext, info: McpInfo): McpServer {
     }),
   );
 
+  server.registerTool(
+    'list_pages',
+    {
+      title: 'List pages',
+      description:
+        'Browse the workspace: with no page_id, its top-level pages and databases; with a page’s id, its sub-pages and databases; with a database’s id, its rows. Read one with `fetch`.',
+      inputSchema: {
+        page_id: id.optional().describe('A page or database to list inside; none for the top'),
+      },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    run(async ({ page_id }: { page_id?: string }) => {
+      const kindOf = (o: Json) =>
+        o.object === 'database' || o.object === 'data_source'
+          ? 'database'
+          : (o.parent as Json | undefined)?.type === 'database_id'
+            ? 'row'
+            : 'page';
+      const entry = (o: Json, kind: string, title: string) => ({
+        id: o.id as string,
+        title: title || 'Untitled',
+        kind,
+        url: (o.url as string) ?? '',
+      });
+      if (!page_id) {
+        const found = await call<{ results: Json[] }>('POST', '/search', {
+          query: '',
+          page_size: 100,
+        });
+        return {
+          pages: found.results
+            .filter((r) => (r.parent as Json | undefined)?.type === 'workspace')
+            .map((r) => entry(r, kindOf(r), titleOf(r))),
+        };
+      }
+      const block = await call<Json>('GET', `/blocks/${encodeURIComponent(page_id)}`);
+      if (block.type === 'child_database') {
+        const rows = await call<{ results: Json[] }>(
+          'POST',
+          `/databases/${encodeURIComponent(page_id)}/query`,
+          { page_size: 100 },
+        );
+        return { pages: rows.results.map((r) => entry(r, 'row', titleOf(r))) };
+      }
+      const children = await call<{ results: Json[] }>(
+        'GET',
+        `/blocks/${encodeURIComponent(page_id)}/children`,
+        undefined,
+        { page_size: '100' },
+      );
+      return {
+        pages: children.results
+          .filter((b) => b.type === 'child_page' || b.type === 'child_database')
+          .map((b) =>
+            entry(
+              b,
+              b.type === 'child_database' ? 'database' : 'page',
+              ((b[b.type as string] as Json | undefined)?.title as string) ?? '',
+            ),
+          ),
+      };
+    }),
+  );
+
   async function fetchDatabase(id: string): Promise<Json> {
     const database = await call<Json>('GET', `/databases/${encodeURIComponent(id)}`);
     const rows = await call<{ results: Json[]; has_more: boolean }>(

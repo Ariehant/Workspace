@@ -89,6 +89,73 @@ export interface CatalogApp {
    * the app lists that tool and it only reads. The first that applies is used.
    */
   previews?: PreviewRecipe[];
+  /**
+   * Drill-down, for an app the server has no code of its own for: its levels, or hints for
+   * the generic drill-down (which works from any app's tools and their arguments).
+   */
+  browse?: BrowseRecipe;
+  /** The family it's listed under in the directory. */
+  suite?: IntegrationSuite;
+  /**
+   * An app the server talks to with the vendor's own API (as its tools, in the server
+   * itself) instead of an MCP server: Microsoft 365's apps, over Microsoft Graph.
+   */
+  native?: NativeApp;
+}
+
+export type IntegrationSuite = 'google-workspace' | 'microsoft-365';
+
+export const SUITE_NAMES: Record<IntegrationSuite, string> = {
+  'google-workspace': 'Google Workspace',
+  'microsoft-365': 'Microsoft 365',
+};
+
+export type NativeApp =
+  'onedrive' | 'sharepoint' | 'teams' | 'outlook-calendar' | 'todo' | 'onenote';
+
+/**
+ * One level of an app's drill-down: the tool that lists it and what it lists. Arguments
+ * are templates: `$<kind>.<field>` is a field of a thing opened above (`$site.id`, a
+ * project's `$project.key`), `$q` the words typed (left out when none), `$now` the time now.
+ * A level whose tool the app doesn't list (or that's off), or whose arguments can't be
+ * filled, isn't shown.
+ */
+export interface BrowseLevel {
+  /** What it lists, as a category ("Issues"). */
+  label: string;
+  /** The tool, or several to try in order (the first the app lists that only reads). */
+  tools: readonly string[];
+  args?: Record<string, unknown>;
+  /** What one listed thing is ("team"): names its fields for the levels under it. */
+  kind: string;
+  /** The key the list is under in the answer, when it has several. */
+  list?: readonly string[];
+  /** Field names (dotted for nested ones) for a thing's title, line and link. */
+  title?: readonly string[];
+  subtitle?: readonly string[];
+  url?: readonly string[];
+  /** A thing's link when the answer has none (a template). */
+  link?: string;
+  /** Only things whose field has this value can be opened (`{ field: '.tag', is: 'folder' }`). */
+  openWhen?: { field: string; is: string };
+  /** What is under each thing (several are shown as categories, one directly). */
+  children?: readonly BrowseLevel[];
+  /**
+   * Things of the same kind inside each thing (pages inside pages), listed by this tool and
+   * shown like this level, as deep as they go.
+   */
+  recurse?: { label: string; tools: readonly string[]; args: Record<string, unknown> };
+  /** How to read one thing (for AI context and previews). */
+  read?: { tools: readonly string[]; args: Record<string, unknown> };
+}
+
+export interface BrowseRecipe {
+  /** The app's levels, from its first. */
+  levels?: readonly BrowseLevel[];
+  /** For the generic drill-down: the tools whose lists are its first level, in order. */
+  roots?: readonly string[];
+  /** For the generic drill-down: a tool's list called something better than its name. */
+  labels?: Readonly<Record<string, string>>;
 }
 
 export interface SearchRecipe {
@@ -122,6 +189,26 @@ const CONFLUENCE_PAGE =
   /^https:\/\/([\w-]+\.atlassian\.net)\/wiki\/spaces\/[^/]+\/pages\/(\d+)(?:[/?#]|$)/;
 
 const quoted = (words: string) => `'${words.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+
+/** Confluence pages, and the pages under them as deep as they go. */
+const confluencePages = (
+  label: string,
+  tool: string,
+  args: Record<string, unknown>,
+): BrowseLevel => ({
+  label,
+  tools: [tool],
+  args,
+  kind: 'page',
+  list: ['results', 'pages', 'values'],
+  link: '$site.url/wiki/pages/viewpage.action?pageId=$page.id',
+  read: { tools: ['getConfluencePage'], args: { cloudId: '$site.id', pageId: '$page.id' } },
+  recurse: {
+    label: 'Pages inside',
+    tools: ['getConfluencePageDescendants'],
+    args: { cloudId: '$site.id', pageId: '$page.id' },
+  },
+});
 
 const APPS: readonly CatalogApp[] = [
   {
@@ -188,6 +275,39 @@ const APPS: readonly CatalogApp[] = [
       'Create a Slack app (api.slack.com/apps), add the redirect address below under OAuth & Permissions, and paste its client ID and secret.',
     docs: 'https://docs.slack.dev/ai/slack-mcp-server/',
     hosts: ['*.slack.com'],
+    browse: {
+      levels: [
+        {
+          label: 'Channels',
+          tools: ['slack_search_channels'],
+          args: { query: '$q' },
+          kind: 'channel',
+          list: ['channels', 'results'],
+          children: [
+            {
+              label: 'Messages',
+              tools: ['slack_read_channel'],
+              args: { channel_id: '$channel.id' },
+              kind: 'message',
+              list: ['messages'],
+              title: ['text'],
+              subtitle: ['user_name', 'user'],
+              children: [
+                {
+                  label: 'Thread',
+                  tools: ['slack_read_thread'],
+                  args: { channel_id: '$channel.id', message_ts: '$message.ts' },
+                  kind: 'reply',
+                  list: ['messages', 'replies'],
+                  title: ['text'],
+                  subtitle: ['user_name', 'user'],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
   },
   {
     key: 'google-drive',
@@ -273,6 +393,8 @@ const APPS: readonly CatalogApp[] = [
     hosts: ['linear.app'],
     search: { tool: 'list_issues', queryArg: 'query', kind: 'issue' },
     identity: [{ tool: 'get_user', args: { query: 'me' } }],
+    // Teams → their projects, cycles and issues; generic, from the tools' own arguments.
+    browse: { roots: ['list_teams', 'list_projects'] },
     previews: [
       {
         pattern: /^https:\/\/linear\.app\/[\w-]+\/issue\/([A-Za-z0-9]+-\d+)(?:[/?#]|$)/,
@@ -321,6 +443,58 @@ const APPS: readonly CatalogApp[] = [
     docs: 'https://support.atlassian.com/rovo/docs/getting-started-with-the-atlassian-remote-mcp-server/',
     hosts: ['*.atlassian.net'],
     identity: [{ tool: 'atlassianUserInfo', args: {} }],
+    browse: {
+      levels: [
+        {
+          label: 'Sites',
+          tools: ['getAccessibleAtlassianResources'],
+          kind: 'site',
+          children: [
+            {
+              label: 'Jira projects',
+              tools: ['getVisibleJiraProjects'],
+              args: { cloudId: '$site.id', maxResults: 50 },
+              kind: 'project',
+              list: ['values', 'projects'],
+              link: '$site.url/browse/$project.key',
+              children: [
+                {
+                  label: 'Issues',
+                  tools: ['searchJiraIssuesUsingJql'],
+                  args: {
+                    cloudId: '$site.id',
+                    jql: 'project = "$project.key" ORDER BY updated DESC',
+                    maxResults: 50,
+                  },
+                  kind: 'issue',
+                  list: ['issues'],
+                  title: ['fields.summary'],
+                  subtitle: ['key', 'fields.status.name'],
+                  link: '$site.url/browse/$issue.key',
+                  read: {
+                    tools: ['getJiraIssue'],
+                    args: { cloudId: '$site.id', issueIdOrKey: '$issue.key' },
+                  },
+                },
+              ],
+            },
+            {
+              label: 'Confluence spaces',
+              tools: ['getConfluenceSpaces'],
+              args: { cloudId: '$site.id' },
+              kind: 'space',
+              list: ['results', 'spaces', 'values'],
+              children: [
+                confluencePages('Pages', 'getPagesInConfluenceSpace', {
+                  cloudId: '$site.id',
+                  spaceId: '$space.id',
+                }),
+              ],
+            },
+          ],
+        },
+      ],
+    },
     previews: [
       {
         pattern: /^https:\/\/([\w-]+\.atlassian\.net)\/browse\/([A-Z][A-Z0-9]+-\d+)(?:[/?#]|$)/,
@@ -345,6 +519,8 @@ const APPS: readonly CatalogApp[] = [
     docs: 'https://developers.asana.com/docs/using-asanas-mcp-server',
     hosts: ['app.asana.com'],
     kind: 'task',
+    // Workspaces → projects → sections and tasks, found from the tools' own parameters.
+    browse: { roots: ['asana_list_workspaces', 'list_workspaces', 'get_workspaces'] },
     previews: [
       {
         pattern: ASANA_TASK,
@@ -365,6 +541,8 @@ const APPS: readonly CatalogApp[] = [
     docs: 'https://docs.sentry.io/product/sentry-mcp/',
     hosts: ['*.sentry.io'],
     kind: 'issue',
+    // Organizations → projects → issues, found from the tools' own parameters.
+    browse: { roots: ['find_organizations'] },
     identity: [{ tool: 'whoami', args: {} }],
     previews: [
       {
@@ -386,6 +564,19 @@ const APPS: readonly CatalogApp[] = [
     // Its server's own address, which each workspace gives.
     hosts: [],
     kind: 'page',
+    browse: {
+      levels: [
+        {
+          label: 'Pages',
+          tools: ['list_pages'],
+          kind: 'page',
+          list: ['pages'],
+          subtitle: ['kind'],
+          read: { tools: ['fetch'], args: { id: '$page.id' } },
+          recurse: { label: 'Inside', tools: ['list_pages'], args: { page_id: '$page.id' } },
+        },
+      ],
+    },
   },
 ];
 

@@ -14,6 +14,7 @@ import {
   describeFound,
   identityFrom,
   tokenHeaderValue,
+  type BrowseLevel,
 } from './integrations';
 
 const tool = (name: string, readOnly = true, query = true) => ({
@@ -32,6 +33,28 @@ describe('integrations', () => {
       if (app.signIn === 'oauth-client') expect(app.clientHelp).toBeTruthy();
     }
     expect(catalogApp('nope')).toBe(null);
+  });
+
+  it('has drill-down recipes whose templates name only what is opened above them', () => {
+    const kindsIn = (value: unknown): string[] =>
+      [...JSON.stringify(value ?? '').matchAll(/\$([a-z][\w-]*)\./g)].map((m) => m[1]!);
+    const check = (level: BrowseLevel, above: string[], where: string) => {
+      expect(level.label, where).toBeTruthy();
+      expect(level.tools.length, where).toBeGreaterThan(0);
+      expect(level.kind, where).toMatch(/^[a-z][\w-]*$/);
+      for (const k of kindsIn(level.args)) expect(above, `${where} args`).toContain(k);
+      const mine = [...above, level.kind];
+      for (const k of kindsIn([level.link, level.read, level.recurse])) {
+        expect(mine, `${where} link/read`).toContain(k);
+      }
+      level.children?.forEach((c, i) => check(c, mine, `${where}.${i}`));
+    };
+    let withRecipes = 0;
+    for (const app of INTEGRATION_CATALOG) {
+      app.browse?.levels?.forEach((l, i) => check(l, [], `${app.key}.${i}`));
+      if (app.browse) withRecipes++;
+    }
+    expect(withRecipes).toBeGreaterThanOrEqual(6);
   });
 
   it('has logos where Simple Icons has one, and the letter otherwise', () => {

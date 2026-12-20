@@ -8,15 +8,17 @@
  * holds what the app's adapter (`browse/*.ts`) needs to open or read it again; the plugin it
  * names is checked against the person's own connections on every call.
  */
-import { answerMarkdown, previewFrom } from '@workspace/core';
+import { answerMarkdown, catalogApp, previewFrom } from '@workspace/core';
 import type { MailAccount, Plugin } from '@workspace/storage-remote';
 import type { ServerContext } from '../context';
 import { mailProvider } from '../mail/service';
 import { PluginError } from '../plugins/client';
 import { drive } from './browse/drive';
+import { genericAdapter } from './browse/generic';
 import { github } from './browse/github';
 import { mail } from './browse/mail';
 import { notion } from './browse/notion';
+import { recipeAdapter } from './browse/recipe';
 import { jsonFromText, type BrowseAdapter, type BrowseEnv, type BrowseNode } from './browse/types';
 import {
   connectedPlugins,
@@ -41,9 +43,47 @@ const ADAPTERS: Record<string, BrowseAdapter> = {
   notion,
 };
 
-/** The app's drill-down, if it has one (search still works for every app). */
-export const adapterFor = (plugin: Plugin): BrowseAdapter | null =>
-  mailProvider(plugin) ? mail : (ADAPTERS[plugin.catalogKey ?? ''] ?? null);
+/**
+ * An app's recipe, falling back to the generic drill-down when the recipe has nothing to
+ * show (the app named its tools differently): each node says which made it.
+ */
+function withFallback(primary: BrowseAdapter, fallback: BrowseAdapter): BrowseAdapter {
+  const generic = (node: { d: Record<string, string> }) => node.d.g === '1';
+  return {
+    async roots(env, q) {
+      const first = await primary.roots(env, q).catch(() => []);
+      return first.length ? first : fallback.roots(env, q);
+    },
+    children: (env, node, q) =>
+      generic(node) ? fallback.children(env, node, q) : primary.children(env, node, q),
+    read: (env, node, cap) =>
+      (generic(node) ? fallback.read : primary.read)?.(env, node, cap) ?? Promise.resolve(null),
+  };
+}
+
+const made = new Map<string, BrowseAdapter>();
+
+/**
+ * The app's drill-down: its own code (GitHub, Drive, Notion, mail), else its recipe in the
+ * directory, else the generic one from its tools, so every app (a custom MCP server too) can
+ * be opened level by level.
+ */
+export function adapterFor(plugin: Plugin): BrowseAdapter {
+  if (mailProvider(plugin)) return mail;
+  const key = plugin.catalogKey ?? '';
+  if (ADAPTERS[key]) return ADAPTERS[key];
+  const cached = made.get(key);
+  if (cached) return cached;
+  const recipe = catalogApp(key)?.browse;
+  const generic = genericAdapter(recipe);
+  const adapter = recipe?.levels?.length
+    ? withFallback(recipeAdapter(recipe.levels), generic)
+    : generic;
+  made.set(key, adapter);
+  return adapter;
+}
+
+type Connected = { plugin: Plugin; accounts: MailAccount[] };
 
 function envFor(
   ctx: ServerContext,
@@ -51,16 +91,21 @@ function envFor(
   userId: string,
   plugin: Plugin,
   accounts: MailAccount[],
+  others: readonly Connected[] = [],
 ): BrowseEnv {
-  const on = new Set(
-    plugin.tools
-      .filter((t) => t.readOnly && !plugin.disabledTools.includes(t.name))
-      .map((t) => t.name),
-  );
+  const tools = plugin.tools.filter((t) => t.readOnly && !plugin.disabledTools.includes(t.name));
+  const on = new Set(tools.map((t) => t.name));
   return {
     plugin,
     accounts,
+    tools,
     has: (tool) => on.has(tool),
+    sibling(catalogKey) {
+      const other = others.find(
+        (c) => c.plugin.catalogKey === catalogKey && c.plugin.id !== plugin.id,
+      );
+      return other ? envFor(ctx, workspaceId, userId, other.plugin, other.accounts) : null;
+    },
     async call(tool, args) {
       // Only tools that read, that the app lists and that are on: never anything that writes.
       if (!on.has(tool)) throw new PluginError(`${plugin.name} can’t list this`, 'refused');
@@ -153,7 +198,7 @@ export async function browseConnected(
     const adapter = found && adapterFor(found.plugin);
     if (!ref || !found || !adapter || ref.dr !== 1) return { groups: [], failed: [], browsed: [] };
     const { plugin, accounts } = found;
-    const env = envFor(ctx, workspaceId, userId, plugin, accounts);
+    const env = envFor(ctx, workspaceId, userId, plugin, accounts, connected);
     try {
       const nodes = await withTimeout(
         adapter.children(env, { n: ref.n, d: ref.d, title: ref.t, url: ref.u }, q),
@@ -198,7 +243,7 @@ export async function browseConnected(
   const settled = await Promise.allSettled(
     runs.map(({ plugin, accounts, adapter }) =>
       withTimeout(
-        adapter.roots(envFor(ctx, workspaceId, userId, plugin, accounts), q),
+        adapter.roots(envFor(ctx, workspaceId, userId, plugin, accounts, connected), q),
         BROWSE_TIMEOUT_MS,
       ),
     ),
@@ -224,12 +269,13 @@ export async function browseConnected(
 }
 
 async function withEnv(ctx: ServerContext, workspaceId: string, userId: string, ref: NodeItemRef) {
-  const found = (await connectedPlugins(ctx, workspaceId, userId)).find(
-    (c) => c.plugin.id === ref.p,
-  );
-  const adapter = found && adapterFor(found.plugin);
-  if (!found || !adapter) return null;
-  return { adapter, env: envFor(ctx, workspaceId, userId, found.plugin, found.accounts) };
+  const connected = await connectedPlugins(ctx, workspaceId, userId);
+  const found = connected.find((c) => c.plugin.id === ref.p);
+  if (!found) return null;
+  return {
+    adapter: adapterFor(found.plugin),
+    env: envFor(ctx, workspaceId, userId, found.plugin, found.accounts, connected),
+  };
 }
 
 /**
