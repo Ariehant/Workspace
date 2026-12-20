@@ -13,6 +13,9 @@ pnpm install
 pnpm dev               # the desktop app with hot reload
 ```
 
+The build tool, Turborepo, sends anonymous usage data to Vercel unless told not to. CI turns it
+off; on your computer, run `pnpm exec turbo telemetry disable` once (or set `DO_NOT_TRACK=1`).
+
 The server's tests start a throwaway Postgres on their own; nothing else needs installing. For
 the end-to-end tests on a machine without a display, use `xvfb-run`.
 
