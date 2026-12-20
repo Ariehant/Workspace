@@ -38,6 +38,7 @@ describe('integrations', () => {
   it('lists Microsoft 365’s apps under one heading, each served here with its own scopes', () => {
     const suite = INTEGRATION_CATALOG.filter((a) => a.suite === 'microsoft-365');
     expect(suite.map((a) => a.name)).toEqual([
+      'Outlook',
       'OneDrive',
       'SharePoint',
       'Microsoft Teams',
@@ -49,7 +50,7 @@ describe('integrations', () => {
       expect(app.builtin?.provider, app.key).toBeTruthy();
       expect(app.native, app.key).toBeTruthy();
     }
-    for (const app of suite) {
+    for (const app of suite.filter((a) => !a.mail)) {
       expect(app.signIn).toBe('builtin');
       const scopes = app.builtin!.scopes;
       expect(scopes).toEqual(expect.arrayContaining(['offline_access', 'openid', 'User.Read']));
@@ -80,11 +81,32 @@ describe('integrations', () => {
     expect(withRecipes).toBeGreaterThanOrEqual(6);
   });
 
+  it('lists Google Workspace’s apps under one heading, each with its own read-only scope', () => {
+    const suite = INTEGRATION_CATALOG.filter((a) => a.suite === 'google-workspace');
+    expect(suite.map((a) => a.key)).toEqual([
+      'google-drive',
+      'gmail',
+      'google-docs',
+      'google-sheets',
+      'google-slides',
+      'google-calendar',
+      'google-chat',
+      'google-tasks',
+    ]);
+    for (const app of suite.filter((a) => !a.mail)) {
+      expect(app.builtin?.provider).toBe('google');
+      expect(app.url).toMatch(/^https:\/\/\w+mcp\.googleapis\.com\/mcp\/v1$/);
+      for (const scope of app.builtin!.scopes.filter((x) => x.startsWith('https://'))) {
+        expect(scope).toMatch(/readonly$/);
+      }
+    }
+  });
+
   it('has logos where Simple Icons has one, and the letter otherwise', () => {
     for (const app of INTEGRATION_CATALOG) {
       if (!app.icon) continue;
       expect(app.icon.hex).toMatch(/^#[0-9A-F]{6}$/i);
-      expect(app.icon.path).toMatch(/^M[\d.\s,-]/);
+      expect(app.icon.path).toMatch(/^[Mm][\d.\s,-]/);
     }
     expect(catalogApp('github')?.icon).toBeTruthy();
     expect(catalogApp('slack')?.icon).toBeUndefined();

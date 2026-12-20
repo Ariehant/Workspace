@@ -7,6 +7,7 @@ import { startFakeMail } from '@workspace/mail/testing';
 import { catalogApp } from '@workspace/core';
 import { drive } from './connected/browse/drive';
 import { genericAdapter } from './connected/browse/generic';
+import { googleDocs, googleSheets, googleSlides } from './connected/browse/google';
 import { recipeAdapter } from './connected/browse/recipe';
 import { mail } from './connected/browse/mail';
 import { notion } from './connected/browse/notion';
@@ -424,5 +425,211 @@ describe('recipes', () => {
   it('a level whose tool isn’t there isn’t shown', async () => {
     const adapter = recipeAdapter(catalogApp('slack')!.browse!.levels!);
     expect(await adapter.roots(envWith({}), '')).toEqual([]);
+  });
+});
+
+describe('Google Docs, Sheets and Slides', () => {
+  const DOC = 'doc-aaaaaaaaaa';
+  const SHEET = 'sht-bbbbbbbbbb';
+  const DECK = 'dck-cccccccccc';
+  const driveEnv = () =>
+    envWith({
+      search_files: (a) => {
+        const q = String(a.query);
+        if (q.includes('document'))
+          return { files: [{ id: DOC, title: 'Arm spec', modifiedTime: '2026-12-01T00:00:00Z' }] };
+        if (q.includes('spreadsheet')) return { files: [{ id: SHEET, title: 'Pins' }] };
+        if (q.includes('presentation')) return { files: [{ id: DECK, title: 'Review' }] };
+        return { files: [] };
+      },
+    });
+
+  it('lists each kind with Google Drive, and reads a document', async () => {
+    const drive = driveEnv();
+    const env = envWith(
+      { read_doc: (a) => ({ content: `Arm spec for ${a.documentId}: 2 kg` }) },
+      {},
+      { siblings: { 'google-drive': drive } },
+    );
+    const docs = await googleDocs.roots(env, 'arm');
+    expect(docs.map((d) => [d.title, d.type, d.drillable, d.url])).toEqual([
+      ['Arm spec', 'Google Doc', false, `https://docs.google.com/document/d/${DOC}/edit`],
+    ]);
+    expect(drive.calls[0]!.args.query).toBe(
+      "mimeType = 'application/vnd.google-apps.document' and trashed = false and title contains 'arm'",
+    );
+    expect(await googleDocs.read!(env, docs[0]!, 200)).toBe(
+      `# Arm spec\n\nArm spec for ${DOC}: 2 kg`,
+    );
+    // Without Google Drive connected, nothing to list.
+    expect(await googleDocs.roots(envWith({ read_doc: () => '' }), '')).toEqual([]);
+  });
+
+  it('a spreadsheet → its sheets → their values', async () => {
+    const env = envWith(
+      {
+        get_spreadsheet: () => ({
+          content: {
+            sheets: [
+              { properties: { sheetId: 0, title: 'Pins' } },
+              { properties: { sheetId: 7, title: "Q1 '26" } },
+            ],
+          },
+        }),
+        get_values: (a) => ({
+          range: a.range,
+          values: [
+            ['Pin', 'Use'],
+            ['5', 'Servo'],
+          ],
+        }),
+      },
+      {},
+      { siblings: { 'google-drive': driveEnv() } },
+    );
+    const [file] = await googleSheets.roots(env, '');
+    expect(file!.drillable).toBe(true);
+    const sheets = await googleSheets.children(env, file!, '');
+    expect(sheets.map((t) => [t.title, t.url])).toEqual([
+      ['Pins', `https://docs.google.com/spreadsheets/d/${SHEET}/edit#gid=0`],
+      ["Q1 '26", `https://docs.google.com/spreadsheets/d/${SHEET}/edit#gid=7`],
+    ]);
+    expect(await googleSheets.read!(env, sheets[1]!, 500)).toContain('| 5 | Servo |');
+    expect(env.calls.at(-1)!.args).toEqual({ spreadsheetId: SHEET, range: "'Q1 ''26'!A1:Z200" });
+    // The whole spreadsheet: its first sheets.
+    expect(await googleSheets.read!(env, file!, 500)).toMatch(/## Pins[\s\S]*## Q1 '26/);
+  });
+
+  it('a presentation → its slides, titled by their first line', async () => {
+    const text = (s: string) => ({
+      shape: { text: { textElements: [{ textRun: { content: s } }] } },
+    });
+    const env = envWith(
+      {
+        read_presentation: () => ({
+          content: {
+            slides: [
+              { objectId: 'p1', pageElements: [text('Arm review\n'), text('Q4\n')] },
+              { objectId: 'p2', pageElements: [] },
+            ],
+          },
+        }),
+        read_slide_page: () => ({ content: { pageElements: [text('Arm review\nQ4')] } }),
+      },
+      {},
+      { siblings: { 'google-drive': driveEnv() } },
+    );
+    const [deck] = await googleSlides.roots(env, '');
+    const slides = await googleSlides.children(env, deck!, '');
+    expect(slides.map((s) => [s.title, s.subtitle, s.url])).toEqual([
+      ['Arm review', 'Slide 1', `https://docs.google.com/presentation/d/${DECK}/edit#slide=id.p1`],
+      ['Slide 2', 'Slide 2', `https://docs.google.com/presentation/d/${DECK}/edit#slide=id.p2`],
+    ]);
+    expect(await googleSlides.read!(env, slides[0]!, 200)).toBe('# Arm review\n\nArm review\nQ4');
+    expect(titles(await googleSlides.children(env, deck!, 'q4'))).toEqual(['Arm review']);
+  });
+});
+
+describe('more recipes', () => {
+  it('Google Calendar: calendars → upcoming events, from now', async () => {
+    const env = envWith({
+      list_calendars: () => ({ calendars: [{ id: 'primary', summary: 'Ada' }] }),
+      list_events: () => ({
+        events: [
+          {
+            id: 'e1',
+            summary: 'Arm review',
+            htmlLink: 'https://calendar.google.com/event?eid=e1',
+            start: { dateTime: '2026-12-21T10:00:00Z' },
+          },
+        ],
+      }),
+    });
+    const adapter = recipeAdapter(catalogApp('google-calendar')!.browse!.levels!);
+    const calendars = await adapter.roots(env, '');
+    expect(titles(calendars)).toEqual(['Ada']);
+    const events = await adapter.children(env, calendars[0]!, '');
+    expect(events.map((e) => [e.title, e.url])).toEqual([
+      ['Arm review', 'https://calendar.google.com/event?eid=e1'],
+    ]);
+    const args = env.calls.at(-1)!.args;
+    expect(args).toMatchObject({ calendarId: 'primary', orderBy: 'startTime', pageSize: 50 });
+    expect(Math.abs(Date.parse(String(args.startTime)) - Date.now())).toBeLessThan(60_000);
+    expect(args).not.toHaveProperty('fullText');
+  });
+
+  it('Google Chat and Tasks: conversations → messages, lists → tasks', async () => {
+    const chat = envWith({
+      search_conversations: () => ({
+        conversations: [{ conversationId: 'spaces/AAA', displayName: 'Robots' }],
+      }),
+      list_messages: (a) => ({
+        messages:
+          a.conversationId === 'spaces/AAA'
+            ? [{ messageId: 'm1', plaintextBody: 'Arm is up', sender: { displayName: 'Grace' } }]
+            : [],
+      }),
+    });
+    const c = recipeAdapter(catalogApp('google-chat')!.browse!.levels!);
+    const spaces = await c.roots(chat, '');
+    const messages = await c.children(chat, spaces[0]!, '');
+    expect(messages.map((m) => [m.title, m.subtitle])).toEqual([['Arm is up', 'Grace']]);
+
+    const tasks = envWith({
+      list_task_lists: () => ({ taskLists: [{ id: 'L1', title: 'Lab' }] }),
+      list_tasks: (a) => ({
+        tasks:
+          (a.filter as { taskListId: string }).taskListId === 'L1'
+            ? [{ id: 't1', title: 'Order servos' }]
+            : [],
+      }),
+    });
+    const t = recipeAdapter(catalogApp('google-tasks')!.browse!.levels!);
+    const lists = await t.roots(tasks, '');
+    expect(titles(await t.children(tasks, lists[0]!, ''))).toEqual(['Order servos']);
+  });
+
+  it('Airtable: bases → tables → records; Dropbox: folders open, files don’t', async () => {
+    const air = envWith({
+      list_bases: () => ({ bases: [{ id: 'app1', name: 'Parts' }] }),
+      list_tables_for_base: (a) => ({
+        tables: a.baseId === 'app1' ? [{ id: 'tbl1', name: 'Servos' }] : [],
+      }),
+      list_records_for_table: (a) => ({
+        records:
+          a.tableId === 'tbl1' ? [{ id: 'rec1', fields: { Name: 'MG996R' }, name: 'MG996R' }] : [],
+      }),
+    });
+    const a = recipeAdapter(catalogApp('airtable')!.browse!.levels!);
+    const bases = await a.roots(air, '');
+    const tables = await a.children(air, bases[0]!, '');
+    expect(titles(await a.children(air, tables[0]!, ''))).toEqual(['MG996R']);
+
+    const box = envWith({
+      list_folder: (x) => ({
+        entries:
+          x.path === ''
+            ? [
+                { '.tag': 'folder', name: 'Robots', path_lower: '/robots', id: 'id:1' },
+                { '.tag': 'file', name: 'spec.pdf', path_lower: '/spec.pdf', id: 'id:2' },
+              ]
+            : [
+                {
+                  '.tag': 'file',
+                  name: 'wiring.png',
+                  path_lower: '/robots/wiring.png',
+                  id: 'id:3',
+                },
+              ],
+      }),
+    });
+    const d = recipeAdapter(catalogApp('dropbox')!.browse!.levels!);
+    const top = await d.roots(box, '');
+    expect(top.map((n) => [n.title, n.drillable])).toEqual([
+      ['Robots', true],
+      ['spec.pdf', false],
+    ]);
+    expect(titles(await d.children(box, top[0]!, ''))).toEqual(['wiring.png']);
+    expect(box.calls.at(-1)!.args).toEqual({ path: '/robots' });
   });
 });

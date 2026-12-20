@@ -14,6 +14,7 @@ import type { ServerContext } from '../context';
 import { mailProvider } from '../mail/service';
 import { PluginError } from '../plugins/client';
 import { drive } from './browse/drive';
+import { googleDocs, googleSheets, googleSlides } from './browse/google';
 import { genericAdapter } from './browse/generic';
 import { github } from './browse/github';
 import { mail } from './browse/mail';
@@ -40,6 +41,9 @@ const PER_LEVEL = 50;
 const ADAPTERS: Record<string, BrowseAdapter> = {
   github,
   'google-drive': drive,
+  'google-docs': googleDocs,
+  'google-sheets': googleSheets,
+  'google-slides': googleSlides,
   notion,
 };
 

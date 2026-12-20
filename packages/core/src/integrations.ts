@@ -215,6 +215,357 @@ const confluencePages = (
   },
 });
 
+/** Google Workspace: its own MCP server per app, signed in with Google, read only. */
+const google = (...scopes: string[]) => ({
+  provider: 'google' as const,
+  scopes: ['openid', 'email', ...scopes.map((s) => `https://www.googleapis.com/auth/${s}`)],
+});
+const GOOGLE_CLIENT_HELP =
+  'In Google Cloud, create an OAuth client (a web application) with the redirect address below, and paste its client ID and secret. Turn on the app’s MCP service in the same project.';
+const GOOGLE_MCP_DOCS = 'https://developers.google.com/workspace/guides/configure-mcp-servers';
+const GOOGLE_DOC = /^https:\/\/docs\.google\.com\/document\/d\/([\w-]{10,})/;
+const GOOGLE_SHEET = /^https:\/\/docs\.google\.com\/spreadsheets\/d\/([\w-]{10,})/;
+const GOOGLE_SLIDES = /^https:\/\/docs\.google\.com\/presentation\/d\/([\w-]{10,})/;
+
+const GOOGLE_APPS: readonly CatalogApp[] = [
+  {
+    key: 'google-docs',
+    name: 'Google Docs',
+    description: 'Documents, listed with Google Drive',
+    color: 'blue',
+    letter: 'D',
+    url: 'https://docsmcp.googleapis.com/mcp/v1',
+    signIn: 'oauth-client',
+    builtin: google('documents.readonly'),
+    clientHelp: GOOGLE_CLIENT_HELP,
+    suite: 'google-workspace',
+    docs: GOOGLE_MCP_DOCS,
+    hosts: ['docs.google.com'],
+    kind: 'Google Doc',
+    previews: [{ pattern: GOOGLE_DOC, tool: 'read_doc', args: (m) => ({ documentId: m[1] }) }],
+  },
+  {
+    key: 'google-sheets',
+    name: 'Google Sheets',
+    description: 'Spreadsheets, their sheets and values',
+    color: 'green',
+    letter: 'S',
+    url: 'https://sheetsmcp.googleapis.com/mcp/v1',
+    signIn: 'oauth-client',
+    builtin: google('spreadsheets.readonly'),
+    clientHelp: GOOGLE_CLIENT_HELP,
+    suite: 'google-workspace',
+    docs: GOOGLE_MCP_DOCS,
+    hosts: ['docs.google.com'],
+    kind: 'Google Sheet',
+    previews: [
+      {
+        pattern: GOOGLE_SHEET,
+        tool: 'get_spreadsheet',
+        args: (m) => ({ spreadsheetId: m[1], fields: ['properties', 'sheets.properties'] }),
+      },
+    ],
+  },
+  {
+    key: 'google-slides',
+    name: 'Google Slides',
+    description: 'Presentations and their slides',
+    color: 'yellow',
+    letter: 'S',
+    url: 'https://slidesmcp.googleapis.com/mcp/v1',
+    signIn: 'oauth-client',
+    builtin: google('presentations.readonly'),
+    clientHelp: GOOGLE_CLIENT_HELP,
+    suite: 'google-workspace',
+    docs: GOOGLE_MCP_DOCS,
+    hosts: ['docs.google.com'],
+    kind: 'Google Slides',
+    previews: [
+      {
+        pattern: GOOGLE_SLIDES,
+        tool: 'read_presentation',
+        args: (m) => ({ presentationId: m[1] }),
+      },
+    ],
+  },
+  {
+    key: 'google-calendar',
+    name: 'Google Calendar',
+    description: 'Your calendars and upcoming events',
+    color: 'blue',
+    letter: 'C',
+    url: 'https://calendarmcp.googleapis.com/mcp/v1',
+    signIn: 'oauth-client',
+    builtin: google('calendar.readonly'),
+    clientHelp: GOOGLE_CLIENT_HELP,
+    suite: 'google-workspace',
+    docs: GOOGLE_MCP_DOCS,
+    hosts: ['calendar.google.com'],
+    kind: 'event',
+    browse: {
+      levels: [
+        {
+          label: 'Calendars',
+          tools: ['list_calendars'],
+          kind: 'calendar',
+          list: ['calendars'],
+          title: ['summary'],
+          children: [
+            {
+              label: 'Upcoming',
+              tools: ['list_events'],
+              args: {
+                calendarId: '$calendar.id',
+                startTime: '$now',
+                orderBy: 'startTime',
+                pageSize: 50,
+                fullText: '$q',
+              },
+              kind: 'event',
+              list: ['events'],
+              title: ['summary'],
+              subtitle: ['start.dateTime', 'start.date', 'location'],
+              url: ['htmlLink'],
+              read: {
+                tools: ['get_event'],
+                args: { calendarId: '$calendar.id', eventId: '$event.id' },
+              },
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    key: 'google-chat',
+    name: 'Google Chat',
+    description: 'Spaces, group chats and messages',
+    color: 'green',
+    letter: 'C',
+    url: 'https://chatmcp.googleapis.com/mcp/v1',
+    signIn: 'oauth-client',
+    builtin: google('chat.spaces.readonly', 'chat.messages.readonly'),
+    clientHelp: GOOGLE_CLIENT_HELP,
+    suite: 'google-workspace',
+    docs: GOOGLE_MCP_DOCS,
+    hosts: ['chat.google.com'],
+    kind: 'message',
+    browse: {
+      levels: [
+        {
+          label: 'Conversations',
+          tools: ['search_conversations'],
+          args: { spaceNameQuery: '$q', pageSize: 50 },
+          kind: 'conversation',
+          list: ['conversations'],
+          title: ['displayName'],
+          subtitle: ['conversationType'],
+          children: [
+            {
+              label: 'Messages',
+              tools: ['list_messages'],
+              args: { conversationId: '$conversation.conversationId', pageSize: 50 },
+              kind: 'message',
+              list: ['messages'],
+              title: ['plaintextBody'],
+              subtitle: ['sender.displayName', 'createTime'],
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    key: 'google-tasks',
+    name: 'Google Tasks',
+    description: 'Your task lists and tasks',
+    color: 'blue',
+    letter: 'T',
+    url: 'https://tasksmcp.googleapis.com/mcp/v1',
+    signIn: 'oauth-client',
+    builtin: google('tasks.readonly'),
+    clientHelp: GOOGLE_CLIENT_HELP,
+    suite: 'google-workspace',
+    docs: GOOGLE_MCP_DOCS,
+    hosts: ['tasks.google.com'],
+    kind: 'task',
+    browse: {
+      levels: [
+        {
+          label: 'Lists',
+          tools: ['list_task_lists'],
+          kind: 'list',
+          list: ['taskLists'],
+          children: [
+            {
+              label: 'Tasks',
+              tools: ['list_tasks'],
+              args: { filter: { taskListId: '$list.id' }, pageSize: 50 },
+              kind: 'task',
+              list: ['tasks'],
+              subtitle: ['deadlineDate'],
+              url: ['link'],
+            },
+          ],
+        },
+      ],
+    },
+  },
+];
+
+/** More apps over their vendors' remote MCP servers; the generic drill-down covers them. */
+const MORE_APPS: readonly CatalogApp[] = [
+  {
+    key: 'gitlab',
+    name: 'GitLab',
+    description: 'Projects, issues and merge requests',
+    color: 'orange',
+    letter: 'G',
+    url: 'https://gitlab.com/api/v4/mcp',
+    signIn: 'oauth',
+    docs: 'https://docs.gitlab.com/user/model_context_protocol/mcp_server/',
+    hosts: ['gitlab.com'],
+    kind: 'issue',
+  },
+  {
+    key: 'huggingface',
+    name: 'Hugging Face',
+    description: 'Models, datasets, Spaces and papers',
+    color: 'yellow',
+    letter: 'H',
+    url: 'https://huggingface.co/mcp',
+    signIn: 'token',
+    token: {
+      header: 'Authorization',
+      prefix: 'Bearer',
+      help: 'Make a read token at huggingface.co/settings/tokens and paste it.',
+    },
+    docs: 'https://huggingface.co/docs/hub/hf-mcp-server',
+    hosts: ['huggingface.co', 'hf.co'],
+    kind: 'model',
+  },
+  {
+    key: 'dropbox',
+    name: 'Dropbox',
+    description: 'Your files and folders',
+    color: 'blue',
+    letter: 'D',
+    url: 'https://mcp.dropbox.com/mcp',
+    signIn: 'oauth',
+    docs: 'https://help.dropbox.com/integrations/connect-dropbox-mcp-server',
+    hosts: ['www.dropbox.com', 'dropbox.com'],
+    kind: 'file',
+    browse: {
+      levels: [
+        {
+          label: 'Files',
+          tools: ['list_folder'],
+          args: { path: '' },
+          kind: 'file',
+          list: ['entries'],
+          title: ['name'],
+          subtitle: ['.tag'],
+          openWhen: { field: '.tag', is: 'folder' },
+          recurse: { label: 'Inside', tools: ['list_folder'], args: { path: '$file.path_lower' } },
+        },
+      ],
+    },
+  },
+  {
+    key: 'box',
+    name: 'Box',
+    description: 'Files, folders and Box notes',
+    color: 'blue',
+    letter: 'B',
+    url: 'https://mcp.box.com',
+    signIn: 'oauth-client',
+    clientHelp:
+      'In the Box Developer Console, create an OAuth 2.0 app with the redirect address below, and paste its client ID and secret.',
+    docs: 'https://developer.box.com/guides/box-mcp/remote/',
+    hosts: ['app.box.com'],
+    kind: 'file',
+  },
+  {
+    key: 'clickup',
+    name: 'ClickUp',
+    description: 'Spaces, lists and tasks',
+    color: 'purple',
+    letter: 'C',
+    url: 'https://mcp.clickup.com/mcp',
+    signIn: 'oauth',
+    docs: 'https://help.clickup.com/hc/en-us/articles/33335772678423-What-is-ClickUp-MCP',
+    hosts: ['app.clickup.com'],
+    kind: 'task',
+  },
+  {
+    key: 'monday',
+    name: 'monday.com',
+    description: 'Boards, items and updates',
+    color: 'red',
+    letter: 'M',
+    url: 'https://mcp.monday.com/mcp',
+    signIn: 'oauth',
+    docs: 'https://developer.monday.com/api-reference/docs/mondaycom-mcp',
+    hosts: ['*.monday.com'],
+    kind: 'item',
+  },
+  {
+    key: 'airtable',
+    name: 'Airtable',
+    description: 'Bases, tables and records',
+    color: 'blue',
+    letter: 'A',
+    url: 'https://mcp.airtable.com/mcp',
+    signIn: 'oauth',
+    docs: 'https://support.airtable.com/docs/using-the-airtable-mcp-server',
+    hosts: ['airtable.com'],
+    kind: 'record',
+    search: { tool: 'search_bases', queryArg: 'query', kind: 'base' },
+    browse: {
+      levels: [
+        {
+          label: 'Bases',
+          tools: ['list_bases'],
+          kind: 'base',
+          list: ['bases'],
+          children: [
+            {
+              label: 'Tables',
+              tools: ['list_tables_for_base'],
+              args: { baseId: '$base.id' },
+              kind: 'table',
+              list: ['tables'],
+              children: [
+                {
+                  label: 'Records',
+                  tools: ['list_records_for_table'],
+                  args: { baseId: '$base.id', tableId: '$table.id' },
+                  kind: 'record',
+                  list: ['records'],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    key: 'hubspot',
+    name: 'HubSpot',
+    description: 'Contacts, companies and deals',
+    color: 'orange',
+    letter: 'H',
+    url: 'https://mcp.hubspot.com',
+    signIn: 'oauth-client',
+    clientHelp:
+      'In HubSpot (Development → MCP Auth Apps), create an MCP auth app with the redirect address below, and paste its client ID and secret.',
+    docs: 'https://developers.hubspot.com/docs/build-with-ai/remote-mcp-server',
+    hosts: ['app.hubspot.com'],
+    kind: 'record',
+  },
+];
+
 /** Microsoft 365: each app asks only for what it reads, and who you are. */
 const microsoft = (...scopes: string[]) => ({
   provider: 'microsoft' as const,
@@ -597,6 +948,7 @@ const APPS: readonly CatalogApp[] = [
     },
     clientHelp:
       'In Google Cloud, create an OAuth client (a web application) with the redirect address below, and paste its client ID and secret.',
+    suite: 'google-workspace',
     docs: 'https://developers.google.com/workspace/drive/api/guides/configure-mcp-server',
     hosts: ['docs.google.com', 'drive.google.com'],
     search: {
@@ -633,6 +985,7 @@ const APPS: readonly CatalogApp[] = [
     kind: 'email',
     clientHelp:
       'In Google Cloud, turn on the Gmail API, create an OAuth client (a web application) with the redirect address below, and paste its client ID and secret.',
+    suite: 'google-workspace',
     docs: 'https://developers.google.com/workspace/gmail/api/guides',
     hosts: [],
   },
@@ -652,6 +1005,7 @@ const APPS: readonly CatalogApp[] = [
     kind: 'email',
     clientHelp:
       'In Microsoft Entra (App registrations), register an app for any organization’s accounts and personal Microsoft accounts, add the redirect address below as a Web redirect, make a client secret, and paste the application (client) ID and the secret.',
+    suite: 'microsoft-365',
     docs: 'https://learn.microsoft.com/graph/outlook-mail-concept-overview',
     hosts: [],
   },
@@ -854,9 +1208,12 @@ const APPS: readonly CatalogApp[] = [
   },
 ];
 
-export const INTEGRATION_CATALOG: readonly CatalogApp[] = [...APPS, ...MICROSOFT_APPS].map((app) =>
-  INTEGRATION_ICONS[app.key] ? { ...app, icon: INTEGRATION_ICONS[app.key] } : app,
-);
+export const INTEGRATION_CATALOG: readonly CatalogApp[] = [
+  ...APPS,
+  ...GOOGLE_APPS,
+  ...MICROSOFT_APPS,
+  ...MORE_APPS,
+].map((app) => (INTEGRATION_ICONS[app.key] ? { ...app, icon: INTEGRATION_ICONS[app.key] } : app));
 
 export const catalogApp = (key: string | null | undefined): CatalogApp | null =>
   INTEGRATION_CATALOG.find((a) => a.key === key) ?? null;
