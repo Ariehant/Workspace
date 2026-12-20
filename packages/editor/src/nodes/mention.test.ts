@@ -164,7 +164,12 @@ describe('things from your apps under @', () => {
   });
 
   it('offers to browse a connected app by its name (`@git` → GitHub ›), where apps can be browsed', async () => {
-    const github = { key: 'github', label: 'GitHub', catalogKey: 'github', filter: { app: 'github' } };
+    const github = {
+      key: 'github',
+      label: 'GitHub',
+      catalogKey: 'github',
+      filter: { app: 'github' },
+    };
     const drive = {
       key: 'google-drive',
       label: 'Google Drive',
