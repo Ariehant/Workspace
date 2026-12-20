@@ -230,19 +230,32 @@ export interface PluginInfo {
   }[];
 }
 
-/** A thing found in a connected app, grouped by app (`connected/search`). */
+/** A thing in a connected app; drill-down levels also say where it is and what it allows. */
+export interface ConnectedItemInfo {
+  id: string;
+  type: string;
+  title: string;
+  subtitle: string;
+  url: string | null;
+  path?: string[];
+  parent?: string | null;
+  drillable?: boolean;
+  taggable?: boolean;
+}
+
+/** Things found in (or one level of) a connected app, grouped by app (`connected/search`). */
 export interface ConnectedGroup {
   pluginId: string;
   app: string;
   catalogKey: string | null;
-  items: { id: string; type: string; title: string; subtitle: string; url: string | null }[];
+  items: ConnectedItemInfo[];
 }
 
 export interface ConnectedPreviewInfo {
   pluginId: string;
   app: string;
   catalogKey: string | null;
-  item: { id: string; type: string; title: string; subtitle: string; url: string | null };
+  item: ConnectedItemInfo;
   snippet: string | null;
 }
 
@@ -260,6 +273,7 @@ export interface ConnectedEventInfo {
     | 'needs_auth'
     | 'search'
     | 'preview'
+    | 'browse'
     | 'context';
   detail: string | null;
   /** Reads in the same minute count as one line. */
@@ -583,6 +597,22 @@ export function teamApi(team: TeamPlatform) {
         groups: ConnectedGroup[];
         failed: { pluginId: string; app: string; message: string }[];
       }>('GET', `connected/search?${params}`);
+    },
+    /** Drill-down: each app's first level (no `parent`), or what is under a thing. */
+    connectedBrowse: (
+      parent: string | null,
+      filter: { app?: string; plugin?: string } = {},
+      q = '',
+    ) => {
+      const params = new URLSearchParams();
+      if (parent) params.set('parent', parent);
+      if (q.trim()) params.set('q', q.trim());
+      if (filter.app) params.set('app', filter.app);
+      if (filter.plugin) params.set('plugin', filter.plugin);
+      return r<{
+        groups: ConnectedGroup[];
+        failed: { pluginId: string; app: string; message: string }[];
+      }>('GET', `connected/browse${params.size ? `?${params}` : ''}`);
     },
     /** A found thing (`id`) or a pasted link an app owns (`url`), as a hover card. */
     connectedPreview: (ref: { id?: string; url?: string }) =>

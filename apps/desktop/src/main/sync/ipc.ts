@@ -121,6 +121,10 @@ const TEAM_ROUTES: [RegExp, TeamRequest['method'][]][] = [
   [new RegExp(`^plugins/${UUID}/tools$`), ['GET']],
   // Connected apps, one way for every app: grouped search, hover cards, AI context, activity.
   [/^connected\/search\?q=[^&#]{1,600}(&(app|plugin)=[\w-]{1,64})*$/, ['GET']],
+  [
+    /^connected\/browse(\?(parent|q|app|plugin)=[^&#]{0,4200}(&(parent|q|app|plugin)=[^&#]{0,4200}){0,3})?$/,
+    ['GET'],
+  ],
   [/^connected\/(preview|context)$/, ['POST']],
   [/^connected\/activity(\?[\w=&-]{0,120})?$/, ['GET']],
   // Mail in the Inbox: one's Gmail and Outlook accounts (connected in Integrations).

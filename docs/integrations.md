@@ -217,6 +217,42 @@ is. There are no forms to fill in or tool names to know.
 Typing `@` and two letters also lists what your apps find, under **From your apps**, after
 people, pages and dates.
 
+### Drill down into an app
+
+Some apps can be opened level by level, the way Google Chat's smart chips work. Choose an app's
+pill (or type `@` and its name, such as `@github`, and pick **GitHub ›**) and the box shows its
+first level. Then:
+
+- **→** or **Tab** opens the chosen thing (or click its **›**). **Enter** on a category, such as
+  _Branches_, opens it too.
+- **←**, **Shift+Tab**, or **Backspace** in an empty box goes back up. The breadcrumb above the
+  list (`GitHub › AReX-Drone › Branches`) shows where you are, and clicking a part of it goes
+  back there.
+- Typing narrows the level you're in.
+- **Enter** tags the chosen thing at whatever level you've stopped (a repository, a branch, a
+  folder, a label), and **Shift+Enter** pins it as [AI context](#ai-context).
+
+<img src="images/integration-drilldown.png" alt="The insert box opened from @github, at GitHub › AReX-Drone › Branches: main, pid-tuning and gps-failsafe, each with a › to open it, and the keys below" width="720">
+
+| App             | Levels                                                                                                                |
+| --------------- | --------------------------------------------------------------------------------------------------------------------- |
+| GitHub          | Your repositories → Branches, Issues, Pull requests, Commits, Files → a branch's commits and files → folders → a file |
+| Google Drive    | My Drive, Shared with me → folders → files                                                                            |
+| Notion          | Pages → child pages and databases → a database's rows                                                                 |
+| Gmail / Outlook | Accounts (when you have more than one) → labels or folders → threads → messages                                       |
+| Other apps      | Search only                                                                                                           |
+
+A drilled-to chip shows what it's in (`AReX-Drone › main`), and its hover card shows the whole
+path. An AI app reading the page's AI context gets the path too, and contents that suit the level:
+
+- a file or a thread: its text;
+- a branch or a repository: its latest commits;
+- a folder, a label or a database: what is in it, as a list.
+
+Only tools the app marks as read-only are used to browse, and only ones that are on. A category
+whose tool the app doesn't list, or that an admin turned off, isn't shown. Each level is read with
+your own connection, and browsing shows as **Browsed** in [Activity](#activity).
+
 ### AI context
 
 In the same box, **Shift+Enter** pins the thing to the page's **AI context** instead: a row of

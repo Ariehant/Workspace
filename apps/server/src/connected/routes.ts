@@ -3,6 +3,8 @@
  *
  * - `GET /api/workspaces/:id/connected/search?q=&app=&plugin=`: the person's connected apps
  *   searched at once, grouped by app: each thing's title, what it is, one line and its link.
+ * - `GET /api/workspaces/:id/connected/browse?parent=&app=&plugin=&q=`: drill-down, one level
+ *   at a time: each app's first level (no `parent`), or what is under a thing (its id).
  * - `POST /api/workspaces/:id/connected/preview`: a found thing (`id`) or a pasted link an app
  *   owns (`url`) as a hover card.
  * - `POST /api/workspaces/:id/connected/context`: found things' contents as text for an AI
@@ -17,6 +19,7 @@ import { fail, requireUser } from '../auth/context';
 import type { ServerContext } from '../context';
 import { RateLimiter } from '../api/plugin';
 import { audit } from './audit';
+import { browseConnected } from './browse';
 import { contextForAi, previewItem, resolveLink, searchConnected } from './search';
 
 const uuid = { type: 'string', format: 'uuid' } as const;
@@ -54,8 +57,10 @@ export function connectedRoutes(app: FastifyInstance, ctx: ServerContext) {
   }
 
   const limiter = new RateLimiter(2, 10);
-  const limited = (reply: FastifyReply, userId: string) => {
-    const wait = limiter.take(userId);
+  // Drilling down is many small steps (one per level), so it has its own, roomier bucket.
+  const browseLimiter = new RateLimiter(3, 20);
+  const limited = (reply: FastifyReply, userId: string, bucket = limiter) => {
+    const wait = bucket.take(userId);
     if (!wait) return false;
     void reply
       .code(429)
@@ -94,6 +99,42 @@ export function connectedRoutes(app: FastifyInstance, ctx: ServerContext) {
         plugin: request.query.plugin,
       });
       for (const p of searched) await audit(ctx, { plugin: p, userId, action: 'search' });
+      return { groups, failed };
+    },
+  );
+
+  app.get<{
+    Params: Params;
+    Querystring: { parent?: string; q?: string; app?: string; plugin?: string };
+  }>(
+    '/api/workspaces/:id/connected/browse',
+    {
+      preHandler,
+      schema: {
+        params: { type: 'object', properties: { id: uuid } },
+        querystring: {
+          type: 'object',
+          properties: {
+            parent: itemId,
+            q: { type: 'string', maxLength: 200 },
+            app: { type: 'string', pattern: '^[a-z0-9-]{1,64}$' },
+            plugin: uuid,
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const workspaceId = request.params.id;
+      const userId = request.auth!.user.id;
+      if (!(await member(workspaceId, userId, reply))) return reply;
+      if (limited(reply, userId, browseLimiter)) return reply;
+      const { groups, failed, browsed } = await browseConnected(ctx, workspaceId, userId, {
+        parent: request.query.parent,
+        q: request.query.q,
+        app: request.query.app,
+        plugin: request.query.plugin,
+      });
+      for (const p of browsed) await audit(ctx, { plugin: p, userId, action: 'browse' });
       return { groups, failed };
     },
   );

@@ -5,6 +5,7 @@ import {
   type MailAddress,
   type MailApi,
   type MailApiOptions,
+  type MailLabel,
   type MailMessage,
 } from './types';
 
@@ -43,6 +44,10 @@ const recipients = (list: MailAddress[] | undefined) =>
 /** OData string literal: quotes doubled. */
 const literal = (value: string) => `'${value.replace(/'/g, "''")}'`;
 
+/** Well-known folders: browsed (in this order) and left out. */
+const SHOWN = ['inbox', 'sentitems', 'archive'];
+const HIDDEN = ['deleteditems', 'junkemail', 'drafts', 'outbox'];
+
 const LIST_FIELDS = 'id,conversationId,subject,bodyPreview,from,receivedDateTime,isRead';
 const FULL_FIELDS = `${LIST_FIELDS},toRecipients,ccRecipients,body`;
 
@@ -79,7 +84,7 @@ export function outlook(options: MailApiOptions): MailApi {
       return me;
     },
 
-    async threads({ cursor, query, limit = 25 } = {}) {
+    async threads({ cursor, query, limit = 25, label } = {}) {
       let path: string;
       if (cursor) path = cursor;
       else {
@@ -90,7 +95,8 @@ export function outlook(options: MailApiOptions): MailApi {
         // $search can't be combined with $orderby; Graph sorts search results by date itself.
         if (query?.trim()) params.set('$search', `"${query.trim().replace(/"/g, '')}"`);
         else params.set('$orderby', 'receivedDateTime desc');
-        path = `/me/mailFolders/inbox/messages?${params}`;
+        const folder = label ? encodeURIComponent(label) : 'inbox';
+        path = `/me/mailFolders/${folder}/messages?${params}`;
       }
       const page = await request<Page<GraphMessage>>('GET', path);
       const groups = new Map<string, GraphMessage[]>();
@@ -112,6 +118,32 @@ export function outlook(options: MailApiOptions): MailApi {
         };
       });
       return { threads, next: page['@odata.nextLink'] ?? null };
+    },
+
+    async labels() {
+      // Graph v1.0 doesn't say which folder is which, so the well-known ones are looked up by name.
+      const lookups = await Promise.allSettled(
+        [...SHOWN, ...HIDDEN].map((name) =>
+          request<{ id: string; displayName?: string }>(
+            'GET',
+            `/me/mailFolders/${name}?$select=id,displayName`,
+          ).then((f) => ({ name, ...f })),
+        ),
+      );
+      const known = lookups.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+      const page = await request<Page<{ id: string; displayName?: string; isHidden?: boolean }>>(
+        'GET',
+        '/me/mailFolders?$top=100&$select=id,displayName,isHidden',
+      );
+      const system = known
+        .filter((f) => SHOWN.includes(f.name))
+        .map((f): MailLabel => ({ id: f.name, name: f.displayName || f.name, kind: 'system' }));
+      const skip = new Set(known.map((f) => f.id));
+      const own = page.value
+        .filter((f) => !f.isHidden && !skip.has(f.id))
+        .map((f): MailLabel => ({ id: f.id, name: f.displayName ?? '', kind: 'user' }))
+        .sort((x, y) => x.name.localeCompare(y.name));
+      return [...system, ...own];
     },
 
     async thread(id) {

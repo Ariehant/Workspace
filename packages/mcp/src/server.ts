@@ -323,6 +323,8 @@ export function createMcpServer(ctx: McpContext, info: McpInfo): McpServer {
     title: e.title,
     subtitle: e.subtitle,
     url: e.url,
+    // Where it is in its app (a branch, a folder, a label), from the app down.
+    ...(e.path?.length && { path: e.path.join(' › ') }),
   });
 
   server.registerTool(

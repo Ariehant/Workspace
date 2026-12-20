@@ -15,6 +15,7 @@ import type { AddressInfo } from 'node:net';
 import { resolve } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { Server as McpServer } from '@modelcontextprotocol/sdk/server/index.js';
+import { githubStandIn, turnOnGitHubStandIn } from './github-standin';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -467,6 +468,33 @@ test('integrations: apps turned on and connected, a button, `/`, Quick find and 
   await expect(lin.getByTestId('context-pill')).toHaveCount(1);
   await lin.mouse.click(1380, 860);
   await shot(lin, 'ai-context');
+
+  // Drill-down: `@git` → GitHub ›, a repository's categories, then its branches, in the same box.
+  const github = await githubStandIn();
+  await turnOnGitHubStandIn(lin, 'Robotics lab', github.url, github.token);
+  // Settings → Integrations lists the apps again (the picker's pills come from that list).
+  await lin.keyboard.press('Control+,');
+  await lin.getByRole('tab', { name: 'Integrations' }).click();
+  await expect(item('GitHub').getByTestId('integration-status')).toHaveText('Connected');
+  await lin.keyboard.press('Escape');
+  await editor.click();
+  await lin.keyboard.press('Control+End');
+  await lin.keyboard.press('Enter');
+  await lin.keyboard.type('Flight code: @git');
+  await lin
+    .getByTestId('mention-menu')
+    .getByRole('option', { name: /GitHub/ })
+    .click();
+  await expect(hits).toHaveText([/AReX-Drone/, /soft-gripper/], { timeout: 15_000 });
+  await lin.keyboard.press('ArrowRight');
+  await expect(hits.first()).toHaveText(/Branches/, { timeout: 15_000 });
+  await lin.keyboard.press('Enter');
+  await expect(hits).toHaveCount(3, { timeout: 15_000 });
+  await lin.keyboard.press('ArrowDown');
+  await shot(lin, 'integration-drilldown');
+  await lin.keyboard.press('Enter');
+  await expect(editor.getByTestId('app-chip').last()).toHaveText('AReX-Drone › pid-tuning');
+  await github.close();
 
   // A link to this page, as a bookmark: its preview read by the app it belongs to.
   const pageId = await lin
