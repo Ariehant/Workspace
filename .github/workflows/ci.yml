@@ -373,7 +373,7 @@ jobs:
       - name: Start the stack (attachments in S3 via SeaweedFS)
         working-directory: infra
         run: |
-          printf 'SERVER_IMAGE=workspace-server:latest\nDOMAIN=localhost\nSIGNUP=open\nPOSTGRES_PASSWORD=ci-password\nS3_ACCESS_KEY_ID=workspace\nS3_SECRET_ACCESS_KEY=ci-secret-key\n' > .env
+          printf 'SERVER_IMAGE=workspace-server:latest\nDOMAIN=localhost\nSIGNUP=open\nPOSTGRES_PASSWORD=ci-password\nS3_ACCESS_KEY_ID=workspace\nS3_SECRET_ACCESS_KEY=ci-secret-key\nSECRETS_KEY=%s\n' "$(openssl rand -base64 32)" > .env
           docker compose -f docker-compose.yml -f docker-compose.s3.yml -f docker-compose.ci.yml up -d --no-build --wait
       - name: Smoke-test through Caddy (HTTPS)
         run: |
