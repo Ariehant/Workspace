@@ -34,6 +34,11 @@ export interface FakeAccount {
   email: string;
   name: string;
   threads: FakeThread[];
+  /**
+   * More of its Microsoft Graph (OneDrive, Teams…): answers by path (`/me/drive/root/children`),
+   * JSON or a file's bytes. Query parameters are ignored (they're kept in `graphCalls`).
+   */
+  graph?: Record<string, unknown>;
   /** What was sent from it: new messages and replies, as the fake understood them. */
   sent: {
     threadId: string | null;
@@ -49,6 +54,8 @@ export interface FakeMail {
   urls: Record<string, string>;
   accounts: Map<string, FakeAccount>;
   addAccount(account: Omit<FakeAccount, 'sent'>): FakeAccount;
+  /** Graph reads beyond mail, as path and query (`/me/drive/root/children?$top=50`). */
+  graphCalls: string[];
   /** Who signs in next with this provider (the account picker's choice). */
   signInAs(provider: MailProviderId, email: string): void;
   /** Seconds new access tokens last (under 60 makes the server refresh on every use). */
@@ -103,6 +110,7 @@ export async function startFakeMail(): Promise<FakeMail> {
   const fake: FakeMail = {
     urls: {},
     accounts,
+    graphCalls: [],
     expiresIn: 3600,
     refreshes: 0,
     revoked: false,
@@ -502,6 +510,15 @@ export async function startFakeMail(): Promise<FakeMail> {
       const body = JSON.parse(await readBody(req)) as { isRead: boolean };
       found.m.unread = !body.isRead;
       return json(res, 200, graphMessage(found.t, found.m));
+    }
+    const fixture = method === 'GET' ? account.graph?.[decodeURIComponent(path)] : undefined;
+    if (fixture !== undefined) {
+      fake.graphCalls.push(`${decodeURIComponent(path)}${decodeURIComponent(url.search)}`);
+      if (fixture instanceof Uint8Array) {
+        res.writeHead(200, { 'content-type': 'application/octet-stream' });
+        return res.end(Buffer.from(fixture));
+      }
+      return json(res, 200, fixture);
     }
     return json(res, 404, { error: { message: `fake graph: no ${method} ${path}` } });
   }

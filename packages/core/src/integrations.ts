@@ -25,7 +25,12 @@ import { INTEGRATION_ICONS, type IntegrationIcon } from './integration-icons';
 
 export type { IntegrationIcon } from './integration-icons';
 
-export type IntegrationSignIn = 'oauth' | 'oauth-client' | 'token';
+/**
+ * How people sign in: the app's own OAuth (`oauth`), OAuth with a client an admin
+ * registered (`oauth-client`), a token they paste (`token`), or only the server's built-in
+ * client (`builtin`: an app the server talks to itself, Microsoft 365's).
+ */
+export type IntegrationSignIn = 'oauth' | 'oauth-client' | 'token' | 'builtin';
 
 /** The providers the server may have a built-in (maintainer-registered) client for. */
 export type BuiltinProvider = 'google' | 'microsoft' | 'github';
@@ -209,6 +214,275 @@ const confluencePages = (
     args: { cloudId: '$site.id', pageId: '$page.id' },
   },
 });
+
+/** Microsoft 365: each app asks only for what it reads, and who you are. */
+const microsoft = (...scopes: string[]) => ({
+  provider: 'microsoft' as const,
+  scopes: ['offline_access', 'openid', 'email', 'User.Read', ...scopes],
+});
+const ONEDRIVE_LINK =
+  /^https:\/\/(?:1drv\.ms\/|onedrive\.live\.com\/|[\w-]+(?:-my)?\.sharepoint\.com\/)\S+$/;
+const MICROSOFT_DOCS = 'https://learn.microsoft.com/graph/overview';
+
+/** A drive's files, and the folders' files as deep as they go. */
+const driveFiles = (label: string, args: Record<string, unknown>): BrowseLevel => ({
+  label,
+  tools: ['list_drive_items'],
+  args,
+  kind: 'file',
+  list: ['items'],
+  title: ['name'],
+  subtitle: ['kind'],
+  openWhen: { field: 'kind', is: 'folder' },
+  read: { tools: ['read_file'], args: { drive_id: '$file.drive_id', item_id: '$file.id' } },
+  recurse: {
+    label: 'Inside',
+    tools: ['list_drive_items'],
+    args: { drive_id: '$file.drive_id', folder_id: '$file.id' },
+  },
+});
+
+const MICROSOFT_APPS: readonly CatalogApp[] = [
+  {
+    key: 'onedrive',
+    name: 'OneDrive',
+    description: 'Your files and what was shared with you',
+    color: 'blue',
+    letter: 'O',
+    url: 'https://graph.microsoft.com',
+    signIn: 'builtin',
+    builtin: microsoft('Files.Read.All'),
+    native: 'onedrive',
+    suite: 'microsoft-365',
+    docs: MICROSOFT_DOCS,
+    hosts: ['onedrive.live.com', '1drv.ms'],
+    kind: 'file',
+    search: { tool: 'search_files', queryArg: 'query', kind: 'file' },
+    previews: [{ pattern: ONEDRIVE_LINK, tool: 'read_shared_link', args: (_m, url) => ({ url }) }],
+    browse: {
+      levels: [driveFiles('My files', {}), driveFiles('Shared with me', { shared: true })],
+    },
+  },
+  {
+    key: 'sharepoint',
+    name: 'SharePoint',
+    description: 'Sites, their libraries and pages',
+    color: 'green',
+    letter: 'S',
+    url: 'https://graph.microsoft.com',
+    signIn: 'builtin',
+    builtin: microsoft('Sites.Read.All'),
+    native: 'sharepoint',
+    suite: 'microsoft-365',
+    docs: MICROSOFT_DOCS,
+    hosts: ['*.sharepoint.com'],
+    kind: 'site',
+    search: { tool: 'list_sites', queryArg: 'query', kind: 'site' },
+    previews: [{ pattern: ONEDRIVE_LINK, tool: 'read_shared_link', args: (_m, url) => ({ url }) }],
+    browse: {
+      levels: [
+        {
+          label: 'Sites',
+          tools: ['list_sites'],
+          args: { query: '$q' },
+          kind: 'site',
+          list: ['sites'],
+          children: [
+            {
+              label: 'Libraries',
+              tools: ['list_site_libraries'],
+              args: { site_id: '$site.id' },
+              kind: 'library',
+              list: ['libraries'],
+              children: [driveFiles('Files', { drive_id: '$library.id' })],
+            },
+            {
+              label: 'Pages',
+              tools: ['list_site_pages'],
+              args: { site_id: '$site.id' },
+              kind: 'page',
+              list: ['pages'],
+              read: {
+                tools: ['read_site_page'],
+                args: { site_id: '$site.id', page_id: '$page.id' },
+              },
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    key: 'teams',
+    name: 'Microsoft Teams',
+    description: 'Teams, channels and your chats',
+    color: 'purple',
+    letter: 'T',
+    url: 'https://graph.microsoft.com',
+    signIn: 'builtin',
+    // Channel messages need an admin's consent (ChannelMessage.Read.All): channels are
+    // linked, not read.
+    builtin: microsoft('Team.ReadBasic.All', 'Channel.ReadBasic.All', 'Chat.Read'),
+    native: 'teams',
+    suite: 'microsoft-365',
+    docs: MICROSOFT_DOCS,
+    hosts: ['teams.microsoft.com', 'teams.live.com'],
+    kind: 'chat',
+    browse: {
+      levels: [
+        {
+          label: 'Teams',
+          tools: ['list_teams'],
+          kind: 'team',
+          list: ['teams'],
+          children: [
+            {
+              label: 'Channels',
+              tools: ['list_channels'],
+              args: { team_id: '$team.id' },
+              kind: 'channel',
+              list: ['channels'],
+            },
+          ],
+        },
+        {
+          label: 'Chats',
+          tools: ['list_chats'],
+          kind: 'chat',
+          list: ['chats'],
+          children: [
+            {
+              label: 'Messages',
+              tools: ['list_chat_messages'],
+              args: { chat_id: '$chat.id' },
+              kind: 'message',
+              list: ['messages'],
+              title: ['text'],
+              subtitle: ['from'],
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    key: 'outlook-calendar',
+    name: 'Outlook Calendar',
+    description: 'Your calendars and upcoming events',
+    color: 'blue',
+    letter: 'C',
+    url: 'https://graph.microsoft.com',
+    signIn: 'builtin',
+    builtin: microsoft('Calendars.Read'),
+    native: 'outlook-calendar',
+    suite: 'microsoft-365',
+    docs: MICROSOFT_DOCS,
+    hosts: ['outlook.live.com', 'outlook.office.com', 'outlook.office365.com'],
+    kind: 'event',
+    search: { tool: 'search_events', queryArg: 'query', kind: 'event' },
+    browse: {
+      levels: [
+        {
+          label: 'Calendars',
+          tools: ['list_calendars'],
+          kind: 'calendar',
+          list: ['calendars'],
+          children: [
+            {
+              label: 'Upcoming',
+              tools: ['list_events'],
+              args: { calendar_id: '$calendar.id' },
+              kind: 'event',
+              list: ['events'],
+              subtitle: ['start'],
+              read: { tools: ['get_event'], args: { event_id: '$event.id' } },
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    key: 'microsoft-todo',
+    name: 'Microsoft To Do',
+    description: 'Your task lists and tasks',
+    color: 'blue',
+    letter: 'T',
+    url: 'https://graph.microsoft.com',
+    signIn: 'builtin',
+    builtin: microsoft('Tasks.Read'),
+    native: 'todo',
+    suite: 'microsoft-365',
+    docs: MICROSOFT_DOCS,
+    hosts: ['to-do.office.com', 'to-do.live.com'],
+    kind: 'task',
+    browse: {
+      levels: [
+        {
+          label: 'Lists',
+          tools: ['list_task_lists'],
+          kind: 'list',
+          list: ['lists'],
+          children: [
+            {
+              label: 'Tasks',
+              tools: ['list_tasks'],
+              args: { list_id: '$list.id' },
+              kind: 'task',
+              list: ['tasks'],
+              subtitle: ['status', 'due'],
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    key: 'onenote',
+    name: 'OneNote',
+    description: 'Notebooks, sections and pages',
+    color: 'purple',
+    letter: 'N',
+    url: 'https://graph.microsoft.com',
+    signIn: 'builtin',
+    builtin: microsoft('Notes.Read'),
+    native: 'onenote',
+    suite: 'microsoft-365',
+    docs: MICROSOFT_DOCS,
+    hosts: ['onenote.com', 'www.onenote.com'],
+    kind: 'page',
+    search: { tool: 'search_pages', queryArg: 'query', kind: 'page' },
+    browse: {
+      levels: [
+        {
+          label: 'Notebooks',
+          tools: ['list_notebooks'],
+          kind: 'notebook',
+          list: ['notebooks'],
+          children: [
+            {
+              label: 'Sections',
+              tools: ['list_sections'],
+              args: { notebook_id: '$notebook.id' },
+              kind: 'section',
+              list: ['sections'],
+              children: [
+                {
+                  label: 'Pages',
+                  tools: ['list_pages'],
+                  args: { section_id: '$section.id' },
+                  kind: 'page',
+                  list: ['pages'],
+                  read: { tools: ['read_page'], args: { page_id: '$page.id' } },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  },
+];
 
 const APPS: readonly CatalogApp[] = [
   {
@@ -580,7 +854,7 @@ const APPS: readonly CatalogApp[] = [
   },
 ];
 
-export const INTEGRATION_CATALOG: readonly CatalogApp[] = APPS.map((app) =>
+export const INTEGRATION_CATALOG: readonly CatalogApp[] = [...APPS, ...MICROSOFT_APPS].map((app) =>
   INTEGRATION_ICONS[app.key] ? { ...app, icon: INTEGRATION_ICONS[app.key] } : app,
 );
 

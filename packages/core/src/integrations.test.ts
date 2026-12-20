@@ -35,6 +35,29 @@ describe('integrations', () => {
     expect(catalogApp('nope')).toBe(null);
   });
 
+  it('lists Microsoft 365’s apps under one heading, each served here with its own scopes', () => {
+    const suite = INTEGRATION_CATALOG.filter((a) => a.suite === 'microsoft-365');
+    expect(suite.map((a) => a.name)).toEqual([
+      'OneDrive',
+      'SharePoint',
+      'Microsoft Teams',
+      'Outlook Calendar',
+      'Microsoft To Do',
+      'OneNote',
+    ]);
+    for (const app of INTEGRATION_CATALOG.filter((a) => a.signIn === 'builtin')) {
+      expect(app.builtin?.provider, app.key).toBeTruthy();
+      expect(app.native, app.key).toBeTruthy();
+    }
+    for (const app of suite) {
+      expect(app.signIn).toBe('builtin');
+      const scopes = app.builtin!.scopes;
+      expect(scopes).toEqual(expect.arrayContaining(['offline_access', 'openid', 'User.Read']));
+      // Only reads; nothing an admin must consent to.
+      expect(scopes.join(' ')).not.toMatch(/Write|ChannelMessage|Mail\./);
+    }
+  });
+
   it('has drill-down recipes whose templates name only what is opened above them', () => {
     const kindsIn = (value: unknown): string[] =>
       [...JSON.stringify(value ?? '').matchAll(/\$([a-z][\w-]*)\./g)].map((m) => m[1]!);

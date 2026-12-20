@@ -270,6 +270,13 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
     port: number | null,
   ): Promise<{ authorizationUrl: string } | { tools: unknown[] }> {
     const builtin = ctx.plugins.builtinFor(plugin);
+    const app = catalogApp(plugin.catalogKey);
+    if (app?.signIn === 'builtin' && !builtin) {
+      throw new PluginError(
+        `${plugin.name} signs in with this server’s built-in sign-in, which it doesn’t have.`,
+        'failing',
+      );
+    }
     const own =
       plugin.auth === 'oauth' ? await ctx.plugins.oauthClient(workspaceId, plugin.id) : null;
     if (builtin && !own?.supplied) {
@@ -385,6 +392,14 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
           return fail(reply, 400, 'exists', `${app.name} is on already.`);
         }
         const builtinReady = !!app.builtin && !!builtinClient(config, app.builtin.provider);
+        if (app.signIn === 'builtin' && !builtinReady) {
+          return fail(
+            reply,
+            400,
+            'needs_builtin',
+            `${app.name} signs in with this server’s ${PROVIDER_NAMES[app.builtin!.provider]} sign-in, which it doesn’t have yet (see Self-hosting: built-in sign-in).`,
+          );
+        }
         if (app.signIn === 'oauth-client' && !b.oauthClient && !builtinReady) {
           return fail(
             reply,

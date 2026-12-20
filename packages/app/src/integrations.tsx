@@ -278,11 +278,15 @@ function YourApps({ team }: { team: TeamApi }) {
                 <IntegrationTile app={a} name={a.name} />
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-sm font-medium">{a.name}</div>
-                  <div className="truncate text-xs text-faint">{a.description}</div>
+                  <div className="truncate text-xs text-faint">
+                    {a.signIn === 'builtin' && !builtinFor(a)
+                      ? `Needs this server’s ${a.builtin?.provider === 'microsoft' ? 'Microsoft' : 'built-in'} sign-in`
+                      : a.description}
+                  </div>
                 </div>
                 <Button
                   aria-label={`Turn on ${a.name}`}
-                  disabled={busy === 'add'}
+                  disabled={busy === 'add' || (a.signIn === 'builtin' && !builtinFor(a))}
                   onClick={() => {
                     // One click when there's nothing to ask; else a short form.
                     if (a.url && (a.signIn !== 'oauth-client' || builtinFor(a)))
