@@ -5,7 +5,7 @@ import { NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps } from 
 import Suggestion, { exitSuggestion } from '@tiptap/suggestion';
 import { formatDate, parseDate, reminderTime, toIsoDate } from '@workspace/core';
 import { Avatar, cn } from '@workspace/ui';
-import { AlarmClock, ArrowUpRight, CalendarDays, Globe } from 'lucide-react';
+import { AlarmClock, ArrowUpRight, CalendarDays, ChevronRight, Globe } from 'lucide-react';
 import { computePosition, flip, offset, shift } from '@floating-ui/dom';
 import {
   forwardRef,
@@ -22,6 +22,7 @@ import {
   useEditorServices,
   usePageRef,
   usePersonRef,
+  type AppFilter,
   type AppItem,
   type AppPreview,
   type EditorServices,
@@ -39,7 +40,9 @@ export type MentionItem =
   | { kind: 'page'; page: PageRef }
   | { kind: 'person'; person: PersonRef }
   | { kind: 'date'; date: string; reminder: boolean }
-  | { kind: 'app'; item: AppItem };
+  | { kind: 'app'; item: AppItem }
+  /** `@github ›`: open the picker on that app, to drill down into it. */
+  | { kind: 'browse'; filter: AppFilter };
 
 const MAX_PAGES = 8;
 const MAX_PEOPLE = 5;
@@ -61,9 +64,16 @@ export function appChip(item: AppItem) {
       itemType: item.type,
       itemId: item.id,
       subtitle: item.subtitle,
+      // Drilled to: where it is (`GitHub › AReX-Drone › Branches › main`) and what it's in.
+      path: item.path?.length ? item.path.join(PATH_SEPARATOR) : null,
+      parent: item.parent ?? null,
     },
   };
 }
+
+const PATH_SEPARATOR = ' › ';
+/** A short "parent › title" label for a chip, when the parent is short enough to help. */
+const MAX_PARENT_CHARS = 24;
 
 /** Recent answers per query, so typing back and forth doesn't ask the apps again. */
 const appSearches = new Map<string, Promise<AppItem[]>>();
@@ -77,9 +87,9 @@ export async function mentionItemsWithApps(
   services: EditorServices | null,
   now = new Date(),
 ): Promise<MentionItem[]> {
-  const local = mentionItems(query, services, now);
   const q = query.trim();
   const integrations = services?.integrations;
+  const local = [...mentionItems(query, services, now), ...browseItems(q, integrations)];
   if (!integrations || q.length < 2 || /^remind\b/i.test(q)) return local;
   let found = appSearches.get(q);
   if (!found) {
@@ -100,6 +110,17 @@ export async function mentionItemsWithApps(
     new Promise<AppItem[]>((r) => setTimeout(() => r([]), APP_SEARCH_WAIT_MS)),
   ]);
   return [...local, ...items.map((item) => ({ kind: 'app' as const, item }))];
+}
+
+/** The connected apps whose name starts with what's typed, to drill into (`@git` → GitHub ›). */
+function browseItems(q: string, integrations: EditorServices['integrations']): MentionItem[] {
+  if (!integrations?.browse || !q || q.length > 30) return [];
+  const words = q.toLowerCase();
+  return integrations
+    .apps()
+    .filter((f) => f.label.toLowerCase().startsWith(words))
+    .slice(0, 3)
+    .map((filter) => ({ kind: 'browse' as const, filter }));
 }
 
 /**
@@ -168,6 +189,7 @@ export function mentionItemLabel(item: MentionItem, now = new Date()): string {
   if (item.kind === 'page') return item.page.title || 'Untitled';
   if (item.kind === 'person') return item.person.name || 'Someone';
   if (item.kind === 'app') return item.item.title;
+  if (item.kind === 'browse') return item.filter.label;
   const day = formatDate(item.date, now);
   if (!item.reminder) return day;
   return day === 'Today' || day === 'Tomorrow'
@@ -193,7 +215,9 @@ const MentionList = forwardRef<SuggestionListHandle<MentionItem>, SuggestionList
               ? `person:${item.person.id}`
               : item.kind === 'app'
                 ? `app:${item.item.id}`
-                : `${item.date}:${item.reminder}`
+                : item.kind === 'browse'
+                  ? `browse:${item.filter.key}`
+                  : `${item.date}:${item.reminder}`
         }
         sectionOf={(item) =>
           item.kind === 'page'
@@ -202,15 +226,19 @@ const MentionList = forwardRef<SuggestionListHandle<MentionItem>, SuggestionList
               ? 'People'
               : item.kind === 'app'
                 ? 'From your apps'
-                : item.reminder
-                  ? 'Reminder'
-                  : 'Date'
+                : item.kind === 'browse'
+                  ? 'Browse an app'
+                  : item.reminder
+                    ? 'Reminder'
+                    : 'Date'
         }
         renderItem={(item) => (
           <>
             <span className="flex size-5 items-center justify-center text-muted">
               {item.kind === 'app' ? (
                 <AppIcon catalogKey={item.item.catalogKey} name={item.item.app} size={16} />
+              ) : item.kind === 'browse' ? (
+                <AppIcon catalogKey={item.filter.catalogKey} name={item.filter.label} size={16} />
               ) : item.kind === 'page' ? (
                 <PageIcon icon={item.page.icon} size={16} fileUrl={fileUrl} />
               ) : item.kind === 'person' ? (
@@ -222,6 +250,9 @@ const MentionList = forwardRef<SuggestionListHandle<MentionItem>, SuggestionList
               )}
             </span>
             <span className="truncate">{mentionItemLabel(item)}</span>
+            {item.kind === 'browse' && (
+              <ChevronRight size={14} className="text-muted" aria-label="Open" />
+            )}
             {item.kind === 'app' && item.item.subtitle && (
               <span className="ml-auto max-w-[45%] truncate pl-2 text-xs text-muted">
                 {item.item.subtitle}
@@ -329,6 +360,7 @@ function AppCard({
     catalogKey: string | null;
     subtitle: string;
     url: string | null;
+    path?: string;
   };
   preview: AppPreview | null | 'loading';
 }) {
@@ -358,6 +390,11 @@ function AppCard({
           <div className="truncate text-xs text-muted">{attrs.subtitle || attrs.app}</div>
         </div>
       </div>
+      {attrs.path && (
+        <div className="mt-2 text-[11px] leading-snug text-muted" data-testid="app-card-path">
+          {attrs.path}
+        </div>
+      )}
       {preview === 'loading' ? (
         <div className="mt-2 h-8 animate-pulse rounded bg-hover" />
       ) : preview?.snippet ? (
@@ -401,7 +438,9 @@ function AppMention({ node, editor, selected, getPos }: ReactNodeViewProps) {
     app: (node.attrs.app as string | null) ?? '',
     catalogKey: node.attrs.catalogKey as string | null,
     subtitle: (node.attrs.subtitle as string | null) ?? '',
+    path: (node.attrs.path as string | null) ?? '',
   };
+  const parent = (node.attrs.parent as string | null) ?? '';
   const itemId = node.attrs.itemId as string | null;
   const editable = editor.isEditable;
   // The chip while the pointer rests on it (where its card goes).
@@ -479,7 +518,15 @@ function AppMention({ node, editor, selected, getPos }: ReactNodeViewProps) {
         <span className="ws-mention-icon">
           <AppIcon catalogKey={attrs.catalogKey} name={attrs.app || host || '?'} size={14} />
         </span>
-        <span className="ws-mention-title">{attrs.title || host || 'Link'}</span>
+        <span className="ws-mention-title">
+          {parent && attrs.title && parent.length <= MAX_PARENT_CHARS && (
+            <span className="text-muted" data-testid="app-chip-parent">
+              {parent}
+              {PATH_SEPARATOR}
+            </span>
+          )}
+          {attrs.title || host || 'Link'}
+        </span>
       </a>
       {hover && attrs.title && <AppCard anchor={hover} attrs={attrs} preview={preview} />}
     </NodeViewWrapper>
@@ -632,6 +679,9 @@ export const Mention = Node.create({
       itemType: attr('itemType', 'item-type'),
       itemId: attr('itemId', 'item-id'),
       subtitle: attr('subtitle', 'subtitle'),
+      // Drilled to: where it is in its app, and the thing it is in.
+      path: attr('path', 'path'),
+      parent: attr('parent', 'parent'),
     };
   },
 
@@ -663,6 +713,25 @@ export const Mention = Node.create({
         items: ({ query }) =>
           mentionItemsWithApps(query, editor.storage.uiBridge.ref.current.services),
         command: ({ editor: e, range, props: item }) => {
+          if (item.kind === 'browse') {
+            // `@github`: open the picker on GitHub's first level; the chosen thing goes here.
+            e.chain().focus().deleteRange(range).run();
+            const { left, top, bottom } = e.view.coordsAtPos(e.state.selection.from);
+            const bridge = editor.storage.uiBridge.ref.current;
+            void bridge
+              .pickApp?.(new DOMRect(left, top, 1, bottom - top), {
+                pill: item.filter.key,
+                context: true,
+              })
+              .then((chosen) => {
+                if (chosen?.as !== 'chip') return;
+                e.chain()
+                  .focus()
+                  .insertContent([appChip(chosen.item), { type: 'text', text: ' ' }])
+                  .run();
+              });
+            return;
+          }
           if (item.kind === 'app') {
             e.chain()
               .focus()

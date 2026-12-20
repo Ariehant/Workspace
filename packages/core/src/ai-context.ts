@@ -20,6 +20,10 @@ export interface AiContextEntry {
   title: string;
   subtitle: string;
   url: string | null;
+  /** Where it is in its app, from the app down (a drilled-to thing). */
+  path?: string[];
+  /** The thing it is in, for a short label (`AReX-Drone` for a branch). */
+  parent?: string;
 }
 
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : '');
@@ -31,6 +35,12 @@ function clean(value: unknown): AiContextEntry | null {
   const title = str(v.title, 500);
   if (!id || !title) return null;
   const url = str(v.url, 2048);
+  const path = Array.isArray(v.path)
+    ? v.path
+        .filter((p): p is string => typeof p === 'string')
+        .slice(0, 16)
+        .map((p) => p.slice(0, 200))
+    : [];
   return {
     id,
     app: str(v.app, 100),
@@ -39,6 +49,8 @@ function clean(value: unknown): AiContextEntry | null {
     title,
     subtitle: str(v.subtitle, 300),
     url: /^https?:\/\//i.test(url) ? url : null,
+    ...(path.length > 0 && { path }),
+    ...(typeof v.parent === 'string' && v.parent && { parent: v.parent.slice(0, 200) }),
   };
 }
 

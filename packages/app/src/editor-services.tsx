@@ -22,11 +22,29 @@ import { editButton } from './buttons/button-dialog';
 import { runButton } from './buttons/run-button';
 import { openSettings } from './settings/open';
 import { connectedApps } from './connected-apps';
+import type { ConnectedGroup } from './team';
 
 /** Loaded when a preview is first opened (it brings the document readers). */
 const FilePreview = lazy(() => import('./file-preview'));
 
 /** What the editor of page (or row) `pageId` needs from the app. */
+/** The server's groups as the editor's: each item says which app it is from. */
+const withApp = (found: {
+  groups: ConnectedGroup[];
+  failed: { app: string; message: string }[];
+}) => ({
+  groups: found.groups.map((g) => ({
+    ...g,
+    items: g.items.map((i) => ({
+      ...i,
+      pluginId: g.pluginId,
+      app: g.app,
+      catalogKey: g.catalogKey,
+    })),
+  })),
+  failed: found.failed,
+});
+
 export function useEditorServices(
   pageId: PageId,
   rowProperties?: EditorServices['rowProperties'],
@@ -112,21 +130,9 @@ export function useEditorServices(
       integrations: team
         ? {
             apps: () => connectedApps(team).filters(),
-            search: async (q, filter) => {
-              const found = await team.connectedSearch(q, filter);
-              return {
-                groups: found.groups.map((g) => ({
-                  ...g,
-                  items: g.items.map((i) => ({
-                    ...i,
-                    pluginId: g.pluginId,
-                    app: g.app,
-                    catalogKey: g.catalogKey,
-                  })),
-                })),
-                failed: found.failed,
-              };
-            },
+            search: async (q, filter) => withApp(await team.connectedSearch(q, filter)),
+            browse: async (parent, filter, q) =>
+              withApp(await team.connectedBrowse(parent, filter, q)),
             preview: async (ref) => {
               const p = (await team.connectedPreview(ref)).preview;
               return p

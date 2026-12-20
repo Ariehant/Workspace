@@ -1,6 +1,6 @@
 /**
  * The activity log people see in Integrations: what was connected and disconnected, by which
- * account, and when apps' data was read (searches, previews, content for AI). Nothing is
+ * account, and when apps' data was read (searches, browsing, previews, content for AI). Nothing is
  * tracked that isn't shown here. Reads in the same minute are kept as one row with a count,
  * and rows go after 180 days.
  */
@@ -13,11 +13,12 @@ export type ConnectedAction =
   | 'refused'
   | 'needs_auth'
   | 'search'
+  | 'browse'
   | 'preview'
   | 'context';
 
 /** Reads, counted per minute; the rest are kept one by one. */
-const COUNTED: readonly ConnectedAction[] = ['search', 'preview', 'context'];
+const COUNTED: readonly ConnectedAction[] = ['search', 'browse', 'preview', 'context'];
 const KEEP_DAYS = 180;
 
 export interface ConnectedEvent {

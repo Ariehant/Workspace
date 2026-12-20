@@ -158,6 +158,30 @@ describe('Gmail', () => {
     expect(f.calls[0]!.auth).toBe('Bearer tok');
   });
 
+  it('lists labels worth browsing and threads in one', async () => {
+    const { f, mail } = api({
+      'GET /gmail/v1/users/me/labels': {
+        labels: [
+          { id: 'SENT', name: 'SENT', type: 'system' },
+          { id: 'CATEGORY_SOCIAL', name: 'CATEGORY_SOCIAL', type: 'system' },
+          { id: 'Label_2', name: 'Robots', type: 'user' },
+          { id: 'INBOX', name: 'INBOX', type: 'system' },
+          { id: 'SPAM', name: 'SPAM', type: 'system' },
+          { id: 'Label_1', name: 'Drones', type: 'user' },
+        ],
+      },
+      'GET /gmail/v1/users/me/threads': { threads: [] },
+    });
+    expect(await mail.labels()).toEqual([
+      { id: 'INBOX', name: 'Inbox', kind: 'system' },
+      { id: 'SENT', name: 'Sent', kind: 'system' },
+      { id: 'Label_1', name: 'Drones', kind: 'user' },
+      { id: 'Label_2', name: 'Robots', kind: 'user' },
+    ]);
+    await mail.threads({ label: 'Label_1' });
+    expect(f.calls.at(-1)!.url.searchParams.get('labelIds')).toBe('Label_1');
+  });
+
   it('reads a thread with its bodies, leaving attachments out', async () => {
     const { mail } = api({ 'GET /gmail/v1/users/me/threads/t1': thread });
     const t = await mail.thread('t1');
@@ -264,6 +288,38 @@ describe('Outlook', () => {
     expect(page.next).toContain('$skip=50');
     await mail.threads({ cursor: page.next });
     expect(f.calls[1]!.url.searchParams.get('$skip')).toBe('50');
+  });
+
+  it('lists folders (well-known ones by name, hidden ones left out) and threads in one', async () => {
+    const wk = (id: string, displayName: string) => () => ({ id, displayName });
+    const f = fakeFetch({
+      'GET /v1.0/me/mailFolders/inbox': wk('F-in', 'Inbox'),
+      'GET /v1.0/me/mailFolders/sentitems': wk('F-sent', 'Sent Items'),
+      'GET /v1.0/me/mailFolders/deleteditems': wk('F-del', 'Deleted Items'),
+      'GET /v1.0/me/mailFolders/junkemail': wk('F-junk', 'Junk Email'),
+      'GET /v1.0/me/mailFolders': {
+        value: [
+          { id: 'F-in', displayName: 'Inbox' },
+          { id: 'F-del', displayName: 'Deleted Items' },
+          { id: 'F-junk', displayName: 'Junk Email' },
+          { id: 'F-sent', displayName: 'Sent Items' },
+          { id: 'F-x', displayName: 'Sync Issues', isHidden: true },
+          { id: 'F-r', displayName: 'Robots' },
+          { id: 'F-b', displayName: 'Budget' },
+        ],
+      },
+      'GET /v1.0/me/mailFolders/F-r/messages': { value: [] },
+    });
+    const mail = outlook({ token: async () => 'tok', fetch: f.fn });
+    // archive, drafts and outbox answer 404 here: they are simply not listed.
+    expect(await mail.labels()).toEqual([
+      { id: 'inbox', name: 'Inbox', kind: 'system' },
+      { id: 'sentitems', name: 'Sent Items', kind: 'system' },
+      { id: 'F-b', name: 'Budget', kind: 'user' },
+      { id: 'F-r', name: 'Robots', kind: 'user' },
+    ]);
+    await mail.threads({ label: 'F-r' });
+    expect(f.calls.at(-1)!.url.pathname).toBe('/v1.0/me/mailFolders/F-r/messages');
   });
 
   it('never follows a next link to another host (it would get the token)', async () => {

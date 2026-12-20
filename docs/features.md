@@ -430,6 +430,11 @@ No AI is built in: nothing is sent to an AI service unless you connect one. The
   links: the plain web preview.
 - **`/` From your apps** (and `@`): a small search box with a pill per app, every app searched
   at once, results grouped by app (icon, title, one line); Enter inserts a chip.
+- **Drill down, level by level** (like Google Chat's smart chips): `@github` → a repository →
+  Branches → `main`; Drive folders → files; Notion pages → databases → rows; Gmail and Outlook
+  accounts → labels → threads → messages. → or Tab opens, ← or Backspace goes back, and Enter
+  tags at any level; the chip shows the path (`AReX-Drone › main`)
+  ([guide](integrations.md#drill-down-into-an-app)).
 - **AI context:** Shift+Enter in that box pins the thing above the page instead; AI apps read
   it with `get_ai_context`, as the person asking, with their own connections.
 - **Developer tools:** running an app's read-only tool by hand, with raw arguments, is under
