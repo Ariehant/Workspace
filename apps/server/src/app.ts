@@ -44,8 +44,10 @@ import { apiRoutes, type ApiOptions } from './api/plugin';
 import { integrationRoutes } from './integrations/routes';
 import { PluginClients } from './plugins/client';
 import { pluginRoutes } from './plugins/routes';
+import { ensureSecretsKey } from './plugins/secrets';
 import { MailService } from './mail/service';
 import { mailRoutes } from './mail/routes';
+import { connectedRoutes } from './connected/routes';
 import { settingsRoutes } from './settings-routes';
 import { SshGateway } from './ssh/gateway';
 import { sshRoutes } from './ssh/routes';
@@ -122,6 +124,8 @@ export function buildServer({
   api: apiOptions,
   agents: agentOptions,
 }: ServerDeps): FastifyInstance {
+  // Connected apps' secrets are always sealed: a key from SECRETS_KEY, or one made once.
+  ensureSecretsKey(config);
   const trusted = config.trustProxy;
   const trustProxy =
     typeof trusted === 'number' ? (_address: string, hop: number) => hop < trusted : trusted;
@@ -331,6 +335,7 @@ export function buildServer({
     integrationRoutes(scope, ctx);
     pluginRoutes(scope, ctx);
     mailRoutes(scope, ctx);
+    connectedRoutes(scope, ctx);
     emailRoutes(scope, ctx);
     exportRoutes(scope, ctx);
     moveRoutes(scope, ctx);

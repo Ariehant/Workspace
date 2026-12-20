@@ -173,7 +173,8 @@ export interface PluginToolInfo {
   name: string;
   title: string | null;
   description: string;
-  inputSchema: Record<string, unknown>;
+  /** Its arguments' JSON Schema: only from `pluginTools` (the developer tools, step editors). */
+  inputSchema?: Record<string, unknown>;
   readOnly: boolean;
 }
 
@@ -206,6 +207,15 @@ export interface PluginInfo {
   createdAt?: number;
   /** The OAuth client it signs in as (its admins', or one it registered itself). */
   oauthClient?: { clientId: string; supplied: boolean } | null;
+  /** Can it be searched (the picker, `@`, Quick find)? */
+  canSearch?: boolean;
+  /** Who this person is signed in as (what the app says), for an app with one account. */
+  account?: { email: string | null; emailVerified: boolean | null } | null;
+  /** The provider whose built-in sign-in it has ("Sign in with browser"), if any. */
+  builtin?: 'google' | 'microsoft' | 'github' | null;
+  builtinName?: string | null;
+  /** The built-in sign-in needs the desktop app here (the server isn't on this computer). */
+  needsLoopback?: boolean;
   /** A mail app (Gmail, Outlook): its accounts show in the Inbox. */
   mail?: MailProvider;
   /** A mail app: this person's accounts with it (they may connect several). */
@@ -216,8 +226,50 @@ export interface PluginInfo {
     status: 'connected' | 'needs_auth' | 'failing';
     lastError: string | null;
     connectedAt: number;
+    emailVerified?: boolean;
   }[];
 }
+
+/** A thing found in a connected app, grouped by app (`connected/search`). */
+export interface ConnectedGroup {
+  pluginId: string;
+  app: string;
+  catalogKey: string | null;
+  items: { id: string; type: string; title: string; subtitle: string; url: string | null }[];
+}
+
+export interface ConnectedPreviewInfo {
+  pluginId: string;
+  app: string;
+  catalogKey: string | null;
+  item: { id: string; type: string; title: string; subtitle: string; url: string | null };
+  snippet: string | null;
+}
+
+/** One line of the connected-apps activity log. */
+export interface ConnectedEventInfo {
+  id: string;
+  pluginId: string | null;
+  app: string;
+  account: string | null;
+  action:
+    | 'connected'
+    | 'disconnected'
+    | 'revoked'
+    | 'refused'
+    | 'needs_auth'
+    | 'search'
+    | 'preview'
+    | 'context';
+  detail: string | null;
+  /** Reads in the same minute count as one line. */
+  count: number;
+  at: number;
+  /** Who (owners and admins looking at everyone's). */
+  user?: string | null;
+}
+
+export type RevokeOutcome = 'revoked' | 'unsupported' | 'failed' | 'none';
 
 export type MailProvider = 'gmail' | 'outlook';
 
@@ -291,6 +343,9 @@ export interface IntegrationHit {
   title: string;
   url: string | null;
   snippet: string | null;
+  /** What it is ("issue", "Google Doc", "email"), and one line about it. */
+  kind?: string;
+  subtitle?: string;
 }
 
 /** An OAuth client an admin registered with an app. */
@@ -302,6 +357,8 @@ export interface OauthClientInput {
 export function teamApi(team: TeamPlatform) {
   const r = team.request.bind(team);
   return {
+    /** The desktop app: sign in to an app in the system browser (built-in sign-in). */
+    signInWithBrowser: team.signInWithBrowser?.bind(team),
     members: () =>
       r<{ role: WorkspaceRole; access: MemberAccess; members: MemberInfo[] }>('GET', 'members'),
     /** Change someone's role; a member's `access` makes them an Editor, Commenter or Viewer. */
@@ -469,6 +526,8 @@ export function teamApi(team: TeamPlatform) {
         redirectUrl: string;
         /** Where mail apps' sign-in comes back (registered with Google or Microsoft). */
         mailRedirectUrl?: string;
+        /** Providers the server has built-in sign-in for. */
+        builtinProviders?: string[];
       }>('GET', 'plugins'),
     createPlugin: (body: {
       catalogKey?: string;
@@ -490,14 +549,54 @@ export function teamApi(team: TeamPlatform) {
       },
     ) => r<PluginInfo>('PATCH', `plugins/${id}`, body),
     deletePlugin: (id: string) => r<{ ok: true }>('DELETE', `plugins/${id}`),
-    /** Connect one's own account: a token; or (OAuth) an address to sign in at. */
-    connectPlugin: (id: string, token?: string) =>
+    /**
+     * Connect one's own account: a pasted token (bring your own); or an address to sign in at
+     * (`browser`: the built-in sign-in; `desktopPort`: back to the desktop's listener).
+     */
+    connectPlugin: (
+      id: string,
+      how?: string | { token?: string; browser?: boolean; desktopPort?: number },
+    ) =>
       r<PluginInfo | { authorizationUrl: string }>(
         'POST',
         `plugins/${id}/connect`,
-        token ? { token } : {},
+        typeof how === 'string' ? { token: how } : (how ?? {}),
       ),
-    disconnectPlugin: (id: string) => r<{ ok: true }>('DELETE', `plugins/${id}/connection`),
+    /** Disconnect & revoke: the app is told to forget the sign-in where it can. */
+    disconnectPlugin: (id: string) =>
+      r<{ ok: true; revoked?: RevokeOutcome }>('DELETE', `plugins/${id}/connection`),
+    /** The desktop app hands over a sign-in's code its loopback listener got back. */
+    loopbackFinish: (state: string, code: string) =>
+      r<{ ok: true; pluginId: string; app: string; account: string | null }>(
+        'POST',
+        'plugins/oauth/loopback-finish',
+        { state, code },
+      ),
+    /** An app's tools with their arguments' schemas (developer tools, step editors). */
+    pluginTools: (id: string) => r<{ tools: PluginToolInfo[] }>('GET', `plugins/${id}/tools`),
+    /** Search one's connected apps at once, grouped by app (the picker, `@`). */
+    connectedSearch: (q: string, filter: { app?: string; plugin?: string } = {}) => {
+      const params = new URLSearchParams({ q });
+      if (filter.app) params.set('app', filter.app);
+      if (filter.plugin) params.set('plugin', filter.plugin);
+      return r<{
+        groups: ConnectedGroup[];
+        failed: { pluginId: string; app: string; message: string }[];
+      }>('GET', `connected/search?${params}`);
+    },
+    /** A found thing (`id`) or a pasted link an app owns (`url`), as a hover card. */
+    connectedPreview: (ref: { id?: string; url?: string }) =>
+      r<{ preview: ConnectedPreviewInfo | null }>('POST', 'connected/preview', ref),
+    /** The activity log: one's own, or (owners and admins) everyone's. */
+    connectedActivity: (options: { everyone?: boolean; before?: number } = {}) => {
+      const params = new URLSearchParams();
+      if (options.everyone) params.set('everyone', 'true');
+      if (options.before) params.set('before', String(options.before));
+      return r<{ canSeeEveryone: boolean; events: ConnectedEventInfo[] }>(
+        'GET',
+        `connected/activity${params.size ? `?${params}` : ''}`,
+      );
+    },
     /** Run a tool that only reads, as oneself: its answer, and as Markdown for a page. */
     runIntegration: (id: string, tool: string, args: Record<string, unknown>) =>
       r<{ text: string; structured: unknown; markdown: string }>('POST', `plugins/${id}/run`, {
@@ -518,7 +617,8 @@ export function teamApi(team: TeamPlatform) {
       ),
     // Mail in the Inbox: one's Gmail and Outlook accounts (connected in Integrations).
     mailAccounts: () => r<MailAccounts>('GET', 'mail/accounts'),
-    disconnectMailAccount: (id: string) => r<{ ok: true }>('DELETE', `mail/accounts/${id}`),
+    disconnectMailAccount: (id: string) =>
+      r<{ ok: true; revoked?: RevokeOutcome }>('DELETE', `mail/accounts/${id}`),
     /** An account's inbox, or (`all`) every account's at once, newest first. */
     mailThreads: (account: string, options: { cursor?: string | null; q?: string } = {}) => {
       const params = new URLSearchParams({ account });

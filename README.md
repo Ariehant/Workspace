@@ -105,13 +105,15 @@ on your computer (Claude Desktop, Cursor and others) connect without a server, f
 **Connect AI**.
 
 The other way round, Workspace connects to GitHub, Slack, Google Drive, Linear, Jira, Asana,
-Sentry or any MCP server, each person with their own account: links preview through them, `/`
-inserts from them, Quick find searches them, and buttons and automations call them.
+Sentry or any MCP server, each person with their own account, most with one **Sign in with
+browser** button: their links become chips, `/` and `@` search them all at once, things from them
+can be pinned as AI context for your AI app, Quick find searches them, and buttons and automations
+call them. An Activity list shows what was read, and Disconnect revokes access at the app.
 
 <table>
 <tr>
 <td width="50%"><img src="docs/images/ai-consent.png" alt="Workspace asking whether Research agent may connect, with Read only or Read and edit"><br>An AI app <b>asks to connect</b>: you choose the access</td>
-<td width="50%"><img src="docs/images/integration-preview.png" alt="A link to another Workspace's page shown as a preview card read through that app"><br><b>Link previews</b> through your connected apps</td>
+<td width="50%"><img src="docs/images/integration-insert.png" alt="From your apps: gripper searched across an issue tracker and another Workspace, three issues found, each with one line"><br><b>From your apps</b>: every app searched at once, a chip inserted</td>
 </tr>
 </table>
 

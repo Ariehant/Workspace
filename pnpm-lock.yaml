@@ -729,13 +729,13 @@ importers:
       '@workspace/api-model':
         specifier: workspace:*
         version: link:../api-model
+      '@workspace/core':
+        specifier: workspace:*
+        version: link:../core
       zod:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
-      '@workspace/core':
-        specifier: workspace:*
-        version: link:../core
       yjs:
         specifier: ^13.6.27
         version: 13.6.33

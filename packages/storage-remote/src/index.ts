@@ -16,4 +16,5 @@ export * from './webhooks';
 export * from './agents';
 export * from './plugins';
 export * from './mail';
+export * from './connected-events';
 export * from './ssh-keys';

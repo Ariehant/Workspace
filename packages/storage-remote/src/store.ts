@@ -7,6 +7,7 @@ import { ShareLinks } from './share-links';
 import { FileUploads } from './file-uploads';
 import { Agents } from './agents';
 import { Plugins } from './plugins';
+import { ConnectedEvents } from './connected-events';
 import { MailAccounts } from './mail';
 import { Integrations } from './integrations';
 import { IntegrationWebhooks } from './webhooks';
@@ -101,6 +102,8 @@ export class PgStore {
   readonly agents: Agents;
   readonly plugins: Plugins;
   readonly mailAccounts: MailAccounts;
+  /** The activity log of connected apps (Integrations → Activity). */
+  readonly connectedEvents: ConnectedEvents;
   readonly fileUploads: FileUploads;
   readonly integrationWebhooks: IntegrationWebhooks;
   readonly sshKeys: SshKeys;
@@ -124,6 +127,7 @@ export class PgStore {
     this.agents = new Agents(this.pool);
     this.plugins = new Plugins(this.pool);
     this.mailAccounts = new MailAccounts(this.pool);
+    this.connectedEvents = new ConnectedEvents(this.pool);
     this.fileUploads = new FileUploads(this.pool);
     this.integrationWebhooks = new IntegrationWebhooks(this.pool);
     this.sshKeys = new SshKeys(this.pool);

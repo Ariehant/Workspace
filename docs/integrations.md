@@ -4,8 +4,9 @@ Integrations work like ChatGPT's or Claude's connectors, in both directions:
 
 - **Apps Workspace connects to.** GitHub, Slack, Google Drive, Linear, Notion, Jira and
   Confluence, Asana, Sentry, another Workspace, or any app with an MCP server. Owners and admins
-  turn an app on; then **each person connects their own account**. Connected apps work inside
-  Workspace in four places: link previews, `/` insert, Quick find, and buttons and automations.
+  turn an app on; then **each person connects their own account**, most of them with one
+  **Sign in with …** button. Connected apps work inside Workspace in five places: chips for
+  their links, `/` and `@` insert, AI context, Quick find, and buttons and automations.
   **Gmail and Outlook** bring your mail into the Inbox, several accounts each
   ([below](#mail-gmail-and-outlook-in-the-inbox)). That's this guide.
 - **Apps that connect to Workspace.** ChatGPT, Claude, Gemini, Grok and other AI apps add
@@ -25,13 +26,13 @@ sometimes move them.
 
 How an app signs people in decides what you do when you turn it on:
 
-| Apps                                                     | Signs in with                     | When you turn it on                                                                      |
-| -------------------------------------------------------- | --------------------------------- | ---------------------------------------------------------------------------------------- |
-| Linear, Notion, Jira & Confluence, Asana, Sentry         | Its own sign-in (OAuth)           | Nothing more: Workspace registers itself with the app when someone first connects        |
-| Slack, Google Drive, Gmail, Outlook                      | Its own sign-in, with your client | Register Workspace with the app once, and paste its **client ID and secret** (see below) |
-| GitHub                                                   | A token per person                | Nothing more: each person pastes a personal access token of their own                    |
-| Another Workspace                                        | Its own sign-in (OAuth)           | Give that server's MCP address (`https://<its address>/mcp`)                             |
-| **Add an app by its MCP address** (any other MCP server) | OAuth, a token, or nothing        | A name, its address, how people connect, and optionally an OAuth client you registered   |
+| Apps                                                     | Signs in with                     | When you turn it on                                                                    |
+| -------------------------------------------------------- | --------------------------------- | -------------------------------------------------------------------------------------- |
+| Linear, Notion, Jira & Confluence, Asana, Sentry         | Its own sign-in (OAuth)           | Nothing more: Workspace registers itself with the app when someone first connects      |
+| GitHub, Google Drive, Gmail, Outlook                     | **Sign in with browser**          | Nothing more, with Workspace's built-in sign-in ([below](#sign-in-with-browser))       |
+| Slack                                                    | Its own sign-in, with your client | Register Workspace with Slack once, and paste its **client ID and secret** (see below) |
+| Another Workspace                                        | Its own sign-in (OAuth)           | Give that server's MCP address (`https://<its address>/mcp`)                           |
+| **Add an app by its MCP address** (any other MCP server) | OAuth, a token, or nothing        | A name, its address, how people connect, and optionally an OAuth client you registered |
 
 For each app turned on, **Settings** (the sliders button) has:
 
@@ -42,36 +43,77 @@ For each app turned on, **Settings** (the sliders button) has:
   are marked. Tools are listed once someone connects.
 - **Turn off**, which removes the app and everyone's connection to it.
 
-### Registering Workspace with Slack or Google
+### Sign in with browser
 
-Slack and Google don't let apps register themselves, so an admin does it once per workspace:
+GitHub, Google (Drive and Gmail) and Microsoft (Outlook) sign in with **Workspace's own OAuth
+apps**, registered as desktop apps: nobody pastes a client ID, secret or token. The browser
+comes back to `http://127.0.0.1:<port>/callback` on the computer that started the sign-in, with
+a fresh `state` and a PKCE code that only that sign-in can use, once.
+
+- **Desktop app:** works with any server. The desktop opens a one-off listener on 127.0.0.1,
+  the system browser signs in, and the desktop hands the one-time code to the server, which
+  swaps it for tokens. The tokens stay on the server; the desktop never sees them.
+- **Web app on this computer's server** (the one-click server, `PUBLIC_URL` on `127.0.0.1` or
+  `localhost`): the browser comes back to the server directly.
+- **Web app on a remote server:** the built-in sign-in can't come back there, so the app asks you
+  to sign in from the desktop app, or an admin to bring your own OAuth app.
+
+Each app asks only for what it uses: GitHub `repo`, `read:user` and `user:email` (GitHub has no
+read-only scope for private repositories); Drive `drive.readonly`; Gmail `gmail.modify` (the
+Inbox reads, replies and archives); Outlook `Mail.ReadWrite` and `Mail.Send`.
+
+How the maintainers register these apps, and how a self-hoster uses their own, is in
+[OAuth apps](oauth-apps.md).
+
+### Bring your own OAuth app (Advanced / self-hosted)
+
+Under an app's settings, **Bring your own OAuth app** takes a client ID and secret of your own,
+for Slack (which doesn't let apps register themselves or come back to 127.0.0.1), for a server
+with the built-in sign-in turned off, or to use your organization's own app:
 
 - **Slack:** create a Slack app at api.slack.com/apps, add the redirect address under
   _OAuth & Permissions_, and paste its client ID and secret.
-- **Google Drive:** in Google Cloud, create an OAuth client (a web application) with the redirect
-  address, and paste its client ID and secret.
+- **Google, Microsoft, GitHub:** create a web OAuth client with the redirect address, and paste
+  its client ID and secret.
 
 The redirect address is shown next to the fields: `https://<your server>/api/plugins/oauth/callback`.
 The client secret is stored sealed on the server and never shown again; leave it empty to keep it
-when changing other settings. You can supply your own client for any OAuth app the same way,
-instead of letting Workspace register itself.
+when changing other settings. Your own client always wins over the built-in one.
 
 ## Connect your account (everyone)
 
 Each app turned on shows whether **you** are connected:
 
-- **Connect** opens the app's sign-in in a new tab. Sign in there and allow Workspace, then come
-  back: it shows **Connected** and how many tools it has.
-- For a **token** app (GitHub), paste your token and press Connect. GitHub's comes from Settings →
-  Developer settings → Personal access tokens.
-- **Disconnect** forgets your account. Nobody else's connection changes.
+- **Sign in with GitHub** (or Google, Microsoft), or **Connect** for apps with their own sign-in,
+  opens the sign-in in your browser. Allow Workspace there, then come back: it shows
+  **Signed in as you@example.com ✓**, the account the app vouched for.
+- **Use a token instead (Advanced)** is still there for apps that take one (a GitHub personal
+  access token, say).
+- **Disconnect & revoke** forgets your account and asks the app to revoke Workspace's access
+  (Google, GitHub, and MCP apps that offer it; Microsoft has no way to, so the notice tells you to
+  remove it in your Microsoft account's settings). Nobody else's connection changes.
+
+**Whose account it is.** An account is linked only with an email the app says is **verified**
+(an unverified one is refused), and an app account can belong to one person in the workspace:
+if someone else has already connected it, connecting it again is refused. Apps that don't share
+an email are linked by their account id.
 
 Connections are **per person**. Your connection is used for what you do; it isn't shared with
 anyone else in the workspace, and an admin can't use it. Members don't see an app's address or
 anything about its client.
 
-From the **desktop app**, Connect opens your default browser. Sign in to Workspace there too, if
-you aren't already: the sign-in is tied to that browser.
+From the **desktop app**, built-in sign-ins come back to the desktop itself. For other apps,
+Connect opens your default browser; sign in to Workspace there too, if you aren't already: the
+sign-in is tied to that browser.
+
+### Activity
+
+Settings → Integrations → **Activity** lists what your connected apps were used for: each
+sign-in, disconnect and revoke, and each time their data was read (searches, previews, and
+reads for AI apps, a line a minute). Owners and admins can tick **Everyone's**. Lines are kept
+180 days.
+
+<img src="images/integrations-activity.png" alt="Settings, Integrations, Activity: searches and previews of the issue tracker and another Workspace, and the sign-in to another Workspace, each with its time" width="720">
 
 ## Mail: Gmail and Outlook in the Inbox
 
@@ -134,12 +176,14 @@ you open it; Workspace doesn't keep a copy of anyone's mail.
 
 ## Use it in your pages
 
-### Link previews
+### Chips for links
 
-Paste a link from an app you've connected and it becomes a card straight away, read through that
-app, so it shows the real title and a line of it, private ones too. On a line of its own it's a
-card; inside a sentence, a mention. No menu to pick from; **Undo** keeps the plain link. Each time
-the page opens, the card is read again, so a renamed Doc or a closed issue shows as it is now.
+Paste a link from an app you've connected and it becomes a **chip** straight away: the app's logo
+and the real title, read through that app, private ones too. Hover it for a card with a line of
+it; click to open it in the app. No menu to pick from; **Undo** keeps the plain link, and
+**Paste as** → Bookmark still makes a big card.
+
+<img src="images/integration-chip.png" alt="A chip for issue #40 in a page, and its hover card: the title, Item, issues.example.com, click to open" width="720">
 
 Every app in the directory knows its links:
 
@@ -153,21 +197,41 @@ Every app in the directory knows its links:
 - **Slack**, and any other link of a connected app, through the app's `fetch` tool when it has one;
 - **another Workspace's** pages.
 
+A **bookmark** of such a link is read the same way:
+
 <img src="images/integration-preview.png" alt="A page with a link to another Workspace's page, shown as a preview card with that page's title and text" width="720">
 
 It's only used when the app lists the tool for it and that tool only reads. Otherwise, or if the
 app doesn't answer within 5 seconds, you get the ordinary web preview.
 
-### `/` insert
+### `/` and `@` insert
 
-Type `/` and choose **From an integration**, then search: all your apps at once, or one of
-them. Pick what you want and it comes in as a card, with its title and a line of it. Or paste a
-link in the dialog. There are no forms to fill in or tool names to know.
+Type `/` and choose **From your apps**: a small search box at the cursor, with a pill for each
+app (**All**, Drive, Notion, GitHub, Mail, …). Every app is searched at once and the results come
+grouped by app, each one an icon, a title and a line. **↑↓** to choose, **Enter** to put a chip
+in the text, **Tab** for the next app, **Esc** to close. A link pasted in the box shows what it
+is. There are no forms to fill in or tool names to know.
 
-<img src="images/integration-insert.png" alt="Insert from your apps: Issue tracker chosen among All apps and Another Workspace, gripper searched, and three issues found, each with its line" width="720">
+<img src="images/integration-insert.png" alt="From your apps: gripper searched with the Issue tracker pill chosen among All and Another Workspace, and three issues, each with its line" width="720">
 
-**Advanced: run one of an app's tools** is still there for those who want it: pick one of its
-tools that only read, fill in its arguments, **Run**, and insert the answer as Markdown.
+Typing `@` and two letters also lists what your apps find, under **From your apps**, after
+people, pages and dates.
+
+### AI context
+
+In the same box, **Shift+Enter** pins the thing to the page's **AI context** instead: a row of
+pills above the page. An AI app connected with [Connect AI](agents.md) reads the page's pills
+with its `get_ai_context` tool, as the person asking and with **their** connections, so it only
+gets what they could open themselves, and each read is in their Activity. Only what each thing is
+(its app, title and link) is kept in the page, never its contents. Remove a pill with its ×.
+
+<img src="images/ai-context.png" alt="A page with an AI context row above it holding one pill, #41 Wash station leaves water on parts" width="720">
+
+### Developer tools
+
+Running one of an app's tools by hand, with its raw arguments, is under that app's settings →
+**Developer tools** (collapsed), for owners and admins: only tools that read, arguments as JSON,
+the answer shown as it came.
 
 ### Quick find
 
@@ -206,7 +270,8 @@ values.
 
 ## Whose account is used
 
-- **Link previews, `/` insert and Quick find:** yours, and only apps you've connected.
+- **Chips, link previews, `/` and `@` insert and Quick find:** yours, and only apps you've
+  connected. **AI context:** the account of whoever's AI app reads the page.
 - **A button:** the account of **the person who presses it**. If they haven't connected that app,
   the step fails and tells them: _Connect your … account in Settings → Integrations_. They must
   also be able to edit the page, and be allowed the app.
@@ -215,8 +280,8 @@ values.
 - A tool that's turned off, or an app that was turned off, makes the step fail with a message. It
   never runs quietly.
 
-`/` insert, Quick find and link previews only use tools that **only read**: they can't change
-anything in the other app. Only buttons and automations can call tools that write.
+Chips, insert, AI context, Quick find and link previews only use tools that **only read**: they
+can't change anything in the other app. Only buttons and automations can call tools that write.
 
 ## Examples
 
@@ -241,10 +306,16 @@ anything in the other app. Only buttons and automations can call tools that writ
   for plain http. The directory's apps need your server to reach their hosts
   (`mcp.linear.app`, `mcp.notion.com`, `api.githubcopilot.com`…).
 
-- **Stored sign-ins.** Tokens, OAuth tokens and OAuth clients are stored on the server. Set
-  `SECRETS_KEY` (at least 32 characters, for example from `openssl rand -base64 32`) to seal them
-  with AES-256-GCM. Keep it with your backups: without it, or with another key, people have to
-  connect again. Without `SECRETS_KEY` they're stored as given, as webhook secrets are.
+- **Stored sign-ins.** Tokens, OAuth tokens and OAuth clients are stored on the server, always
+  sealed with AES-256-GCM. The key is `SECRETS_KEY` (at least 32 characters, for example from
+  `openssl rand -base64 32`), or, without it, a random key the server makes on first start in
+  `.secrets-key` in its files folder (readable only by the server). Keep that key with your
+  backups: without it, or with another key, people have to connect again. Sign-ins stored before
+  this release in plain text are sealed when the server starts.
+- **Built-in sign-in.** The release image has Workspace's OAuth apps built in. Set
+  `BUILTIN_OAUTH_<GOOGLE|MICROSOFT|GITHUB>_CLIENT_ID` and `_CLIENT_SECRET` to use your own
+  desktop-type apps instead, or `BUILTIN_OAUTH=off` to turn the built-in sign-in off (people then
+  need an app's own sign-in or your OAuth client). See [OAuth apps](oauth-apps.md).
 - **OAuth.** The server follows the MCP authorization spec as a client: protected-resource and
   authorization-server discovery, dynamic client registration (or the client an admin gave),
   PKCE, and refresh.
@@ -258,8 +329,12 @@ anything in the other app. Only buttons and automations can call tools that writ
   is removed, it's marked _Sign in again_ and the rest of the Inbox keeps working.
 - **Desktop-only workspaces** (no server) skip integration steps, and tell you so: integrations
   are reached through a server.
-- **Limits.** Per person, in bursts of up to 10: Quick find searches and link previews twice a
-  second, and tools run from `/` once a second.
+- **Limits.** Per person, in bursts of up to 10: searches, previews and AI context reads twice a
+  second, and tools run from Developer tools once a second.
+- **What the browser gets.** The app's pages get titles, lines and links. Tool schemas are only
+  served to the Developer tools and the automation editor; tokens never leave the server. The
+  `connected` routes need a signed-in session, Workspace's own client header, and an `Origin`
+  that is the server's own.
 
 ## Be careful with
 

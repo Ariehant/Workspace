@@ -12,6 +12,8 @@
  *
  * Every request needs the token from `hub.json` (readable by this user only), and a `Host`
  * of 127.0.0.1 or localhost at the hub's port (a web page can't reach it by a rebound name).
+ * Only programs on this computer use it, never a web page: any request with an `Origin` is
+ * refused, and it sends no CORS headers.
  *
  * It exits by itself once nothing has used it for `idleMs` (no socket open, no request):
  * the apps start it again when they need it.
@@ -197,6 +199,8 @@ export async function startHub(options: HubOptions): Promise<RunningHub> {
   let port = 0;
 
   const authorized = (request: IncomingMessage) => {
+    // A browser sends Origin (pages, and a page's WebSocket); the apps' own calls never do.
+    if (request.headers.origin !== undefined) return false;
     const host = request.headers.host ?? '';
     if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) return false;
     const given = Buffer.from(request.headers.authorization ?? '');
@@ -403,6 +407,9 @@ export async function startHub(options: HubOptions): Promise<RunningHub> {
   const server = createServer((request, res) => {
     lastUsed = Date.now();
     if (closing) return fail(res, 503, 'closing', 'The hub is shutting down');
+    if (request.headers.origin !== undefined) {
+      return fail(res, 403, 'forbidden', 'Web pages can’t use the hub.');
+    }
     if (!authorized(request)) return fail(res, 401, 'unauthorized', 'Not authorized');
     requests++;
     res.on('close', () => {

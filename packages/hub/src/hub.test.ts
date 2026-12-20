@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { createServer, request as httpRequest } from 'node:http';
-import type { AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
+import { createServer, request as httpRequest, type IncomingHttpHeaders } from 'node:http';
+import { connect, type AddressInfo } from 'node:net';
+import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { SyncClient } from '@workspace/sync';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -58,11 +58,15 @@ const edit = (text: string) => {
 };
 
 /** A raw request, with any Host header (fetch won't send a made-up one). */
-function raw(port: number, path: string, headers: Record<string, string>) {
-  return new Promise<number>((resolve, reject) => {
-    const req = httpRequest({ host: '127.0.0.1', port, path, headers }, (res) => {
+async function raw(port: number, path: string, headers: Record<string, string>, method = 'GET') {
+  return (await rawFull(port, path, headers, method)).status;
+}
+
+function rawFull(port: number, path: string, headers: Record<string, string>, method = 'GET') {
+  return new Promise<{ status: number; headers: IncomingHttpHeaders }>((resolve, reject) => {
+    const req = httpRequest({ host: '127.0.0.1', port, path, headers, method }, (res) => {
       res.resume();
-      resolve(res.statusCode ?? 0);
+      resolve({ status: res.statusCode ?? 0, headers: res.headers });
     });
     req.on('error', reject);
     req.end();
@@ -155,6 +159,58 @@ describe('the hub', () => {
     expect(found?.info).toMatchObject({ version: '1.2.3', workspaces: [] });
     // A second hub on the same directory refuses to start.
     await expect(startHub({ dir, version: 'x', port: 0 })).rejects.toBeInstanceOf(HubRunningError);
+  });
+
+  it('refuses web pages (any Origin) on every route, with no CORS headers', async () => {
+    const h = await hub();
+    const ok = { host: `127.0.0.1:${h.port}`, authorization: `Bearer ${h.token}` };
+    const routes: [string, string][] = [
+      ['GET', '/hub/info'],
+      ['POST', '/hub/workspaces'],
+      ['GET', '/hub/status/ws1'],
+      ['POST', '/hub/sync/ws1'],
+      ['GET', '/api/workspaces/ws1/files/f1'],
+      ['POST', '/w/ws1/mcp'],
+      ['POST', '/hub/shutdown'],
+    ];
+    for (const origin of ['https://evil.test', 'null', `http://127.0.0.1:${h.port}`]) {
+      for (const [method, path] of routes) {
+        const res = await rawFull(h.port, path, { ...ok, origin }, method);
+        expect(res.status, `${method} ${path} from ${origin}`).toBe(403);
+        expect(Object.keys(res.headers).some((k) => k.startsWith('access-control-'))).toBe(false);
+      }
+    }
+    // Its sync socket too: a page's WebSocket always carries its Origin.
+    expect(
+      await raw(h.port, '/api/sync/ws1', {
+        ...ok,
+        origin: 'https://evil.test',
+        connection: 'Upgrade',
+        upgrade: 'websocket',
+        'sec-websocket-version': '13',
+        'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==',
+      }),
+    ).toBe(401);
+    // Still there for the apps.
+    expect(await raw(h.port, '/hub/info', ok)).toBe(200);
+  });
+
+  it('listens on 127.0.0.1 only, not on this computer’s other addresses', async () => {
+    const h = await hub();
+    const others = Object.values(networkInterfaces())
+      .flat()
+      .filter((a) => a && a.family === 'IPv4' && !a.internal)
+      .map((a) => a!.address);
+    for (const address of others) {
+      const reached = await new Promise<boolean>((resolve) => {
+        const socket = connect({ host: address, port: h.port, timeout: 2000 });
+        socket.once('connect', () => (socket.destroy(), resolve(true)));
+        socket.once('error', () => resolve(false));
+        socket.once('timeout', () => (socket.destroy(), resolve(false)));
+      });
+      expect(reached, address).toBe(false);
+    }
+    expect(await raw(h.port, '/hub/info', { host: `127.0.0.1:${h.port}` })).toBe(401);
   });
 
   it('syncs the apps on this computer with each other, live', async () => {

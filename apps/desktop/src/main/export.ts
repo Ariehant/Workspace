@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import type { Worker } from 'node:worker_threads';
 import { getPage } from '@workspace/core';
 import type { DocManager } from '@workspace/storage-local';
-import { BrowserWindow, app, dialog, ipcMain, type WebContents } from 'electron';
+import { BrowserWindow, app, dialog, type WebContents } from 'electron';
+import { ipcHandle, ipcOn } from './ipc-guard';
 import { IPC, type ExportFormat, type ExportRequest, type ExportStatus } from '../shared/ipc';
 import type { ExportJob, WorkerMessage } from './export-worker';
 import createExportWorker from './export-worker?nodeWorker';
@@ -61,7 +62,7 @@ export function registerExport(deps: ExportDeps): void {
     return `${fileSafe(title || 'Untitled')}${kind ? ` (${kind})` : ''}.${request.format === 'pdf' ? 'pdf' : 'zip'}`;
   };
 
-  ipcMain.handle(IPC.exportStart, async (event, request: unknown) => {
+  ipcHandle(IPC.exportStart, async (event, request: unknown) => {
     if (!isRequest(request)) throw new Error('Invalid export request');
     if (running) throw new Error('An export is already running');
     const window = BrowserWindow.fromWebContents(event.sender);
@@ -90,9 +91,9 @@ export function registerExport(deps: ExportDeps): void {
     return true;
   });
 
-  ipcMain.on(IPC.exportCancel, () => running?.cancel());
+  ipcOn(IPC.exportCancel, () => running?.cancel());
 
-  ipcMain.handle(IPC.backupRestore, async (event) => {
+  ipcHandle(IPC.backupRestore, async (event) => {
     const window = BrowserWindow.fromWebContents(event.sender);
     const options = {
       title: 'Restore from backup',
@@ -159,7 +160,7 @@ export function registerExport(deps: ExportDeps): void {
         // comes back, or nothing after a while.
         const reply = (svgs: Record<string, string>) => {
           clearTimeout(timer);
-          ipcMain.removeListener(IPC.exportMermaidResult, onResult);
+          stopListening();
           if (!settled) worker.postMessage({ type: 'mermaid', svgs });
         };
         const onResult = (event: Electron.IpcMainEvent, svgs: unknown) => {
@@ -167,7 +168,7 @@ export function registerExport(deps: ExportDeps): void {
           reply(svgs && typeof svgs === 'object' ? (svgs as Record<string, string>) : {});
         };
         const timer = setTimeout(() => reply({}), MERMAID_TIMEOUT_MS);
-        ipcMain.on(IPC.exportMermaidResult, onResult);
+        const stopListening = ipcOn(IPC.exportMermaidResult, onResult);
         if (sender.isDestroyed()) reply({});
         else sender.send(IPC.exportMermaid, message.sources);
       }
@@ -189,11 +190,12 @@ export function registerExport(deps: ExportDeps): void {
     if (request.includeSubpages) params.set('subpages', '1');
     const window = deps.createPrintWindow(params.toString());
     let settled = false;
+    let stopListening = () => {};
     const settle = (status: ExportStatus) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      ipcMain.removeListener(IPC.printReady, onReady);
+      stopListening();
       if (!window.isDestroyed()) window.destroy();
       finish(status);
     };
@@ -223,7 +225,7 @@ export function registerExport(deps: ExportDeps): void {
           }),
         );
     };
-    ipcMain.on(IPC.printReady, onReady);
+    stopListening = ipcOn(IPC.printReady, onReady);
     window.on('closed', () => settle({ state: 'cancelled' }));
   }
 }

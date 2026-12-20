@@ -22,9 +22,25 @@ const noViteGlob = {
 
 const { version } = JSON.parse(await readFile('package.json', 'utf8'));
 
+/**
+ * The maintainers' installed-app OAuth clients (docs/oauth-apps.md), from the release's
+ * secrets when the image is built; none otherwise (people bring their own, or set
+ * BUILTIN_OAUTH_* at run time).
+ */
+const builtinOauth = {};
+for (const provider of ['google', 'microsoft', 'github']) {
+  const upper = provider.toUpperCase();
+  const clientId = process.env[`BUILTIN_OAUTH_${upper}_CLIENT_ID`]?.trim();
+  const clientSecret = process.env[`BUILTIN_OAUTH_${upper}_CLIENT_SECRET`]?.trim() || null;
+  if (clientId) builtinOauth[provider] = { clientId, clientSecret };
+}
+
 await build({
   entryPoints: ['src/main.ts', 'src/admin.ts'],
-  define: { __WORKSPACE_VERSION__: JSON.stringify(version) },
+  define: {
+    __WORKSPACE_VERSION__: JSON.stringify(version),
+    __BUILTIN_OAUTH__: JSON.stringify(builtinOauth),
+  },
   outdir: 'dist',
   bundle: true,
   platform: 'node',

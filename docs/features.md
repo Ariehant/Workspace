@@ -47,8 +47,8 @@ planned is in [PHASE7.md](PHASE7.md).
 - **File previews:** Show preview on an attached or linked Word document (`.docx`) or Excel
   workbook (`.xlsx`) reads it in the page (sheets one at a time); linked PDFs and images show
   too.
-- **Google Drive** through the server's [integration](integrations.md): link previews, `/` From
-  an integration and Quick find. Drive cards from earlier versions stay, showing what they
+- **Google Drive** through the server's [integration](integrations.md): chips for its links, `/` From
+  your apps and Quick find. Drive cards from earlier versions stay, showing what they
   knew and opening in Drive.
 - **Media:** images (upload, paste or drop; resize; crop and rotate, the file kept as it is;
   captions), video, audio, PDFs viewed in the page, any file (opens in its default app), web
@@ -413,19 +413,27 @@ No AI is built in: nothing is sent to an AI service unless you connect one. The
   Linear, Notion, Jira & Confluence, Asana, Sentry and another Workspace, each with its MCP
   address filled in, or any other MCP server by its address. Owners and admins turn an app on,
   choose who may use it (members, or owners and admins), and turn off tools they don't want used.
-  Slack and Google Drive need a client ID and secret registered with them once.
-- **Each person connects their own account:** Connect (OAuth, in a new tab or the desktop's
-  browser) or a token of their own (GitHub); Disconnect any time. Status for each: connected,
-  needs connecting again, can't reach it.
-- **Links of your apps become cards:** paste a link of an app you've connected (GitHub issues,
+  Slack needs a client ID and secret registered with it once; anyone can bring their own OAuth
+  app under Advanced.
+- **Each person connects their own account:** **Sign in with GitHub / Google / Microsoft**
+  (Workspace's own sign-in, back to 127.0.0.1, no developer credentials), the app's own sign-in,
+  or a token under Advanced. It shows **Signed in as …** with the provider's verified email; an
+  account can't be linked by two people. **Disconnect & revoke** also revokes access at the app.
+  Status for each: connected, needs connecting again, can't reach it.
+- **Activity:** each sign-in, disconnect and read of an app's data, yours (or, for owners and
+  admins, everyone's).
+- **Links of your apps become chips:** paste a link of an app you've connected (GitHub issues,
   pull requests, commits and repositories; Google Docs, Sheets, Slides, Forms and Drive files;
   Linear and Asana tasks; Notion pages; Jira issues and Confluence pages; Sentry issues; another
-  Workspace's pages; anything else through the app's `fetch`) and it becomes a card, or a mention
-  inside text, read through the app, private ones too, and read again each time the page opens.
-  Other links: the plain web preview.
-- **`/` From an integration:** search your apps (all, or one) and pick what to bring in as a
-  card, or paste a link. Under Advanced, run one of an app's read-only tools with its arguments
-  and insert the answer as Markdown.
+  Workspace's pages; anything else through the app's `fetch`) and it becomes a chip (the app's logo
+  and title), read through the app, private ones too; hover for a card, click to open. Other
+  links: the plain web preview.
+- **`/` From your apps** (and `@`): a small search box with a pill per app, every app searched
+  at once, results grouped by app (icon, title, one line); Enter inserts a chip.
+- **AI context:** Shift+Enter in that box pins the thing above the page instead; AI apps read
+  it with `get_ai_context`, as the person asking, with their own connections.
+- **Developer tools:** running an app's read-only tool by hand, with raw arguments, is under
+  its settings, for owners and admins.
 - **Quick find, "In your apps":** your connected apps are searched along with your pages.
 - **Call an integration**, a step in buttons and automations: a tool, with each argument from
   text, the page's title, content (Markdown) or link, or a property of the row; its answer is

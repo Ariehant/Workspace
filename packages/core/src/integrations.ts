@@ -9,6 +9,11 @@
  *   themselves: an admin registers Workspace with it once (a client ID and secret).
  * - `token`: each person pastes a token of their own (sent in a header).
  *
+ * An app with `builtin` can also sign in with no setup at all: the server knows a client the
+ * maintainers registered with the app (an installed-app client, redirected to a loopback
+ * address), so people just sign in with their browser. The ways above stay as "Bring your own
+ * OAuth app" for self-hosted servers that want their own.
+ *
  * Gmail and Outlook are mail apps (`mail`): their accounts show in the Inbox, each person may
  * connect several, and they're read and sent with the apps' own APIs rather than MCP.
  *
@@ -21,6 +26,9 @@ import { INTEGRATION_ICONS, type IntegrationIcon } from './integration-icons';
 export type { IntegrationIcon } from './integration-icons';
 
 export type IntegrationSignIn = 'oauth' | 'oauth-client' | 'token';
+
+/** The providers the server may have a built-in (maintainer-registered) client for. */
+export type BuiltinProvider = 'google' | 'microsoft' | 'github';
 
 /** The colours an app's tile can have (the same names as select options' colours). */
 export type IntegrationColor =
@@ -46,6 +54,11 @@ export interface CatalogApp {
    */
   mail?: 'gmail' | 'outlook';
   signIn: IntegrationSignIn;
+  /**
+   * The provider whose built-in client signs people in with no setup (when the server has
+   * one), and the scopes asked for: only what the app's features need.
+   */
+  builtin?: { provider: BuiltinProvider; scopes: readonly string[] };
   /** `token`: the header it goes in, the word before it, and where people get one. */
   token?: { header: string; prefix: string; help: string };
   /** `oauth-client`: where an admin registers Workspace with the app. */
@@ -62,6 +75,15 @@ export interface CatalogApp {
    * go in. Without one, a read-only tool named `search` taking a `query` is used.
    */
   search?: SearchRecipe;
+  /** More searches run with it (GitHub: repositories as well as issues). */
+  alsoSearch?: SearchRecipe[];
+  /** What a found thing is, when its answer doesn't say ("page", "issue"). */
+  kind?: string;
+  /**
+   * Who the signed-in account is, read with one of its tools (the first it lists that only
+   * reads): its id and email, for apps whose sign-in doesn't say.
+   */
+  identity?: { tool: string; args: Record<string, unknown> }[];
   /**
    * Link previews: a link of the app's (an issue, a page) read with one of its tools, when
    * the app lists that tool and it only reads. The first that applies is used.
@@ -76,6 +98,8 @@ export interface SearchRecipe {
   format?(words: string): string;
   /** A found thing's link, when the answer gives only its id. */
   itemUrl?(entry: Record<string, unknown>): string | null;
+  /** What it finds ("issue", "repository"), when its answers don't say. */
+  kind?: string;
 }
 
 export interface PreviewRecipe {
@@ -108,6 +132,7 @@ const APPS: readonly CatalogApp[] = [
     letter: 'G',
     url: 'https://api.githubcopilot.com/mcp/',
     signIn: 'token',
+    builtin: { provider: 'github', scopes: ['repo', 'read:user', 'user:email'] },
     token: {
       header: 'Authorization',
       prefix: 'Bearer ',
@@ -115,7 +140,9 @@ const APPS: readonly CatalogApp[] = [
     },
     docs: 'https://github.com/github/github-mcp-server',
     hosts: ['github.com', 'gist.github.com'],
-    search: { tool: 'search_issues', queryArg: 'query' },
+    search: { tool: 'search_issues', queryArg: 'query', kind: 'issue' },
+    alsoSearch: [{ tool: 'search_repositories', queryArg: 'query', kind: 'repository' }],
+    identity: [{ tool: 'get_me', args: {} }],
     previews: [
       {
         pattern: GITHUB_ISSUE,
@@ -170,6 +197,10 @@ const APPS: readonly CatalogApp[] = [
     letter: 'D',
     url: 'https://drivemcp.googleapis.com/mcp/v1',
     signIn: 'oauth-client',
+    builtin: {
+      provider: 'google',
+      scopes: ['openid', 'email', 'https://www.googleapis.com/auth/drive.readonly'],
+    },
     clientHelp:
       'In Google Cloud, create an OAuth client (a web application) with the redirect address below, and paste its client ID and secret.',
     docs: 'https://developers.google.com/workspace/drive/api/guides/configure-mcp-server',
@@ -178,6 +209,7 @@ const APPS: readonly CatalogApp[] = [
       tool: 'search_files',
       queryArg: 'query',
       format: (words) => `fullText contains ${quoted(words)}`,
+      kind: 'file',
       itemUrl: (entry) =>
         typeof entry.id === 'string' && /^[\w-]{10,}$/.test(entry.id)
           ? `https://drive.google.com/open?id=${entry.id}`
@@ -200,6 +232,11 @@ const APPS: readonly CatalogApp[] = [
     url: 'https://gmail.googleapis.com',
     signIn: 'oauth-client',
     mail: 'gmail',
+    builtin: {
+      provider: 'google',
+      scopes: ['openid', 'email', 'https://www.googleapis.com/auth/gmail.modify'],
+    },
+    kind: 'email',
     clientHelp:
       'In Google Cloud, turn on the Gmail API, create an OAuth client (a web application) with the redirect address below, and paste its client ID and secret.',
     docs: 'https://developers.google.com/workspace/gmail/api/guides',
@@ -214,6 +251,11 @@ const APPS: readonly CatalogApp[] = [
     url: 'https://graph.microsoft.com',
     signIn: 'oauth-client',
     mail: 'outlook',
+    builtin: {
+      provider: 'microsoft',
+      scopes: ['offline_access', 'openid', 'email', 'User.Read', 'Mail.ReadWrite', 'Mail.Send'],
+    },
+    kind: 'email',
     clientHelp:
       'In Microsoft Entra (App registrations), register an app for any organization’s accounts and personal Microsoft accounts, add the redirect address below as a Web redirect, make a client secret, and paste the application (client) ID and the secret.',
     docs: 'https://learn.microsoft.com/graph/outlook-mail-concept-overview',
@@ -229,7 +271,8 @@ const APPS: readonly CatalogApp[] = [
     signIn: 'oauth',
     docs: 'https://linear.app/docs/mcp',
     hosts: ['linear.app'],
-    search: { tool: 'list_issues', queryArg: 'query' },
+    search: { tool: 'list_issues', queryArg: 'query', kind: 'issue' },
+    identity: [{ tool: 'get_user', args: { query: 'me' } }],
     previews: [
       {
         pattern: /^https:\/\/linear\.app\/[\w-]+\/issue\/([A-Za-z0-9]+-\d+)(?:[/?#]|$)/,
@@ -249,6 +292,11 @@ const APPS: readonly CatalogApp[] = [
     docs: 'https://developers.notion.com/docs/mcp',
     hosts: ['notion.so', 'www.notion.so', '*.notion.site'],
     search: { tool: 'notion-search', queryArg: 'query' },
+    kind: 'page',
+    identity: [
+      { tool: 'notion-get-self', args: {} },
+      { tool: 'notion-get-user', args: { user_id: 'self' } },
+    ],
     previews: [
       {
         pattern: /^https:\/\/(?:www\.)?notion\.(?:so|site)\/./,
@@ -272,6 +320,7 @@ const APPS: readonly CatalogApp[] = [
     signIn: 'oauth',
     docs: 'https://support.atlassian.com/rovo/docs/getting-started-with-the-atlassian-remote-mcp-server/',
     hosts: ['*.atlassian.net'],
+    identity: [{ tool: 'atlassianUserInfo', args: {} }],
     previews: [
       {
         pattern: /^https:\/\/([\w-]+\.atlassian\.net)\/browse\/([A-Z][A-Z0-9]+-\d+)(?:[/?#]|$)/,
@@ -295,6 +344,7 @@ const APPS: readonly CatalogApp[] = [
     signIn: 'oauth',
     docs: 'https://developers.asana.com/docs/using-asanas-mcp-server',
     hosts: ['app.asana.com'],
+    kind: 'task',
     previews: [
       {
         pattern: ASANA_TASK,
@@ -314,6 +364,8 @@ const APPS: readonly CatalogApp[] = [
     signIn: 'oauth',
     docs: 'https://docs.sentry.io/product/sentry-mcp/',
     hosts: ['*.sentry.io'],
+    kind: 'issue',
+    identity: [{ tool: 'whoami', args: {} }],
     previews: [
       {
         pattern: /^https:\/\/[\w-]+\.sentry\.io\/issues\/\d+/,
@@ -333,6 +385,7 @@ const APPS: readonly CatalogApp[] = [
     docs: 'https://modelcontextprotocol.io/',
     // Its server's own address, which each workspace gives.
     hosts: [],
+    kind: 'page',
   },
 ];
 
@@ -381,6 +434,22 @@ export function searchToolFor(
     : null;
 }
 
+/**
+ * Every search an app runs (its recipe and any more, e.g. GitHub's repositories as well as
+ * issues), for the tools it lists; empty when it has none.
+ */
+export function searchToolsFor(
+  app: CatalogApp | null,
+  tools: readonly ToolSummary[],
+  disabled: readonly string[] = [],
+): SearchRecipe[] {
+  const first = searchToolFor(app, tools, disabled);
+  if (!first) return [];
+  const reads = (name: string) =>
+    tools.some((t) => t.name === name && t.readOnly) && !disabled.includes(name);
+  return [first, ...(app?.alsoSearch ?? []).filter((r) => reads(r.tool))];
+}
+
 /** The arguments a search tool is called with, for these words. */
 export const searchArgs = (how: SearchRecipe, words: string): Record<string, unknown> => ({
   [how.queryArg]: how.format ? how.format(words) : words,
@@ -410,6 +479,69 @@ export interface FoundItem {
   title: string;
   url: string | null;
   snippet: string | null;
+  /** What it is, in a word or two ("issue", "Google Doc"). */
+  kind: string;
+  /** One line about it, for people ("Pull request #12 · owner/repo · open"). */
+  subtitle: string;
+}
+
+const GOOGLE_KINDS: Record<string, string> = {
+  'application/vnd.google-apps.document': 'Google Doc',
+  'application/vnd.google-apps.spreadsheet': 'Google Sheet',
+  'application/vnd.google-apps.presentation': 'Google Slides',
+  'application/vnd.google-apps.form': 'Google Form',
+  'application/vnd.google-apps.folder': 'Folder',
+  'application/pdf': 'PDF',
+};
+
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** A repository's `owner/name` from a GitHub API link (`…/repos/owner/name`). */
+const repoOf = (e: Record<string, unknown>) => {
+  const fromUrl = str(e.repository_url)?.match(/\/repos\/([^/]+\/[^/]+)$/)?.[1];
+  const repo = e.repository as Record<string, unknown> | undefined;
+  return fromUrl ?? str(repo?.full_name) ?? null;
+};
+
+const shortDate = (v: unknown) => {
+  const s = str(v);
+  const d = s ? new Date(s) : null;
+  return d && !Number.isNaN(d.getTime()) ? d.toISOString().slice(0, 10) : null;
+};
+
+/**
+ * What a found thing is and one line about it, from the fields apps' answers usually have
+ * (GitHub's issues and repositories, Drive's files, Notion's pages, Linear's issues…), in
+ * words: never ids or field names.
+ */
+export function describeFound(
+  e: Record<string, unknown>,
+  fallbackKind = 'item',
+): { kind: string; subtitle: string } {
+  const parts: string[] = [];
+  let kind = fallbackKind;
+  const mime = str(e.mimeType);
+  if (mime) kind = GOOGLE_KINDS[mime] ?? (mime.startsWith('image/') ? 'Image' : 'File');
+  else if (e.pull_request || str(e.html_url)?.includes('/pull/')) kind = 'pull request';
+  else if (str(e.full_name) && ('stargazers_count' in e || 'forks_count' in e || 'owner' in e))
+    kind = 'repository';
+  else if (str(e.object) === 'database' || str(e.object) === 'data_source') kind = 'database';
+  else if (str(e.object) === 'page') kind = 'page';
+  else if (str(e.type) && /^(page|issue|task|file|message|email|database)$/.test(str(e.type)!))
+    kind = str(e.type)!;
+  const number = typeof e.number === 'number' ? `#${e.number}` : null;
+  const key = str(e.identifier) ?? str(e.key);
+  parts.push(capital(kind) + (number ? ` ${number}` : key ? ` ${key}` : ''));
+  const repo = repoOf(e);
+  if (repo) parts.push(repo);
+  else if (kind === 'repository' && str(e.full_name)) parts.push(str(e.full_name)!);
+  const state = str(e.state) ?? str((e.state as Record<string, unknown> | undefined)?.name);
+  const status = str(e.status) ?? str((e.status as Record<string, unknown> | undefined)?.name);
+  if (state || status) parts.push((state ?? status)!);
+  const edited =
+    shortDate(e.modifiedTime) ?? shortDate(e.last_edited_time) ?? shortDate(e.updated_at);
+  if (edited) parts.push(`edited ${edited}`);
+  return { kind, subtitle: parts.join(' · ').slice(0, 160) };
 }
 
 const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
@@ -445,6 +577,7 @@ export function foundItems(
   text: string,
   limit = 8,
   itemUrl?: SearchRecipe['itemUrl'],
+  kind?: string,
 ): FoundItem[] {
   const list = listIn(structured) ?? listIn(parseJson(text)) ?? [];
   const items: FoundItem[] = [];
@@ -469,6 +602,7 @@ export function foundItems(
       title: title.slice(0, 300),
       url: url && /^https?:\/\//i.test(url) ? url : null,
       snippet: snippet ? snippet.replace(/\s+/g, ' ').slice(0, 200) : null,
+      ...describeFound(e, kind),
     });
     if (items.length >= limit) break;
   }
@@ -600,5 +734,47 @@ export function previewFrom(
   return {
     title: plain(lines[0]).slice(0, 300),
     description: plain(lines.slice(1).join(' ')).slice(0, 300),
+  };
+}
+
+/** Who a signed-in account is: its id at the app, and its email (when the app shares it). */
+export interface AppIdentity {
+  accountId: string | null;
+  email: string | null;
+  /** The app says the email is verified (false: it says it isn't; null: it doesn't say). */
+  emailVerified: boolean | null;
+}
+
+/** An identity from what an app's "who am I" tool answered: its id and email, if any. */
+export function identityFrom(structured: unknown, text: string): AppIdentity | null {
+  let value = structured ?? parseJson(text);
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const o = value as Record<string, unknown>;
+    // Some wrap the person: { user: {...} }, { person: {...} }, { bot: { owner: { user } } }.
+    for (const key of ['user', 'person', 'me', 'viewer', 'data']) {
+      if (o[key] && typeof o[key] === 'object') value = o[key];
+    }
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const o = value as Record<string, unknown>;
+  const person = (o.person && typeof o.person === 'object' ? o.person : {}) as Record<
+    string,
+    unknown
+  >;
+  const idValue = o.id ?? o.account_id ?? o.accountId ?? o.gid ?? o.login;
+  const accountId =
+    typeof idValue === 'number' ? String(idValue) : (str(idValue)?.slice(0, 200) ?? null);
+  const email = str(o.email) ?? str(person.email) ?? str(o.emailAddress);
+  const verified =
+    typeof o.email_verified === 'boolean'
+      ? o.email_verified
+      : typeof o.verified === 'boolean'
+        ? o.verified
+        : null;
+  if (!accountId && !email) return null;
+  return {
+    accountId,
+    email: email && /^[^\s@]+@[^\s@]+$/.test(email) ? email.toLowerCase() : null,
+    emailVerified: verified,
   };
 }

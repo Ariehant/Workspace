@@ -117,6 +117,7 @@ gave at the last sync), and nothing before the first one.
 | `fetch`                             | Read a page or row (properties and content as Markdown), or a database (its properties and rows). |
 | `get_page`, `get_database`          | Properties and schema in the API's shape (for filters and values).                                |
 | `query_database`                    | Rows, filtered and sorted.                                                                        |
+| `get_ai_context`                    | What the page pins as AI context from your connected apps, with its contents as text (server).    |
 | `list_users`                        | People, for people properties.                                                                    |
 | `create_page`                       | A page under a page, or a row in a database, with properties and Markdown content.                |
 | `update_page`                       | Title and properties, or move to the trash and back.                                              |

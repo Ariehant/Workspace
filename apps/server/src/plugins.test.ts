@@ -245,7 +245,7 @@ async function world(env: Record<string, string> = {}) {
   getPageContent(desktop.doc(ROBOTS)).insert(0, [intro]);
   await until(() => desktop.outbox.length === 0, 'page sent');
   const api = (path: string) => `/api/workspaces/${ws}${path}`;
-  return { app, store, base, ws, ada, bob, call, api, desktop };
+  return { app, store, config, base, ws, ada, bob, call, api, desktop };
 }
 
 type World = Awaited<ReturnType<typeof world>>;
@@ -587,11 +587,13 @@ describe('plugins', () => {
       `ws_plugin_signin=${to.searchParams.get('state')}`,
     );
 
-    // Each sign-in is kept as given (no SECRETS_KEY), apart: Ada's tokens aren't Bob's.
+    // Each sign-in is sealed (no SECRETS_KEY: the key the server made once), apart: Ada's
+    // tokens aren't Bob's.
     const adas = await w.store.plugins.connection(id, w.ada.id);
     const bobsKept = await w.store.plugins.connection(id, w.bob.id);
+    expect(adas!.secret!.startsWith('v1:')).toBe(true);
     const token = (kept: typeof adas) =>
-      unseal<Json>(kept!.secret, null)!.oauth.tokens.access_token;
+      unseal<Json>(kept!.secret, w.config.plugins.secretsKey)!.oauth.tokens.access_token;
     expect(token(adas)).toBeTruthy();
     expect(token(bobsKept)).toBeTruthy();
     expect(token(adas)).not.toBe(token(bobsKept));
@@ -792,8 +794,9 @@ describe('plugins', () => {
     expect(unseal(sealed, key)).toEqual({ header: KEY });
     expect(() => unseal(sealed, 'y'.repeat(40))).toThrow(/another SECRETS_KEY/);
     expect(() => unseal(sealed, null)).toThrow(/SECRETS_KEY is needed/);
-    // Kept as given before a key was set: still readable.
-    expect(unseal(seal({ header: KEY }, null), key)).toEqual({ header: KEY });
+    // Never kept as given; what older versions kept that way is still readable.
+    expect(() => seal({ header: KEY }, null)).toThrow(/No key/);
+    expect(unseal(`plain:${JSON.stringify({ header: KEY })}`, key)).toEqual({ header: KEY });
   });
 });
 

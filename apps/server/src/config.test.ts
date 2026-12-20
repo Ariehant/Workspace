@@ -5,7 +5,7 @@ describe('config', () => {
   it('has defaults for everything but the database', () => {
     const config = loadConfig({ DATABASE_URL: 'postgres://db/workspace' });
     expect(config).toMatchObject({
-      host: '0.0.0.0',
+      host: '127.0.0.1',
       port: 3000,
       publicUrl: 'http://localhost:3000',
       files: { driver: 'fs', dir: './data/files' },

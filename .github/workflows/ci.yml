@@ -467,6 +467,13 @@ jobs:
           tags: |
             ghcr.io/ariehant/workspace-server:main
             ghcr.io/ariehant/workspace-server:main-${{ github.sha }}
+          # The built-in OAuth clients (docs/oauth-apps.md); unset ones are simply left out.
+          secrets: |
+            BUILTIN_OAUTH_GOOGLE_CLIENT_ID=${{ secrets.BUILTIN_OAUTH_GOOGLE_CLIENT_ID }}
+            BUILTIN_OAUTH_GOOGLE_CLIENT_SECRET=${{ secrets.BUILTIN_OAUTH_GOOGLE_CLIENT_SECRET }}
+            BUILTIN_OAUTH_MICROSOFT_CLIENT_ID=${{ secrets.BUILTIN_OAUTH_MICROSOFT_CLIENT_ID }}
+            BUILTIN_OAUTH_GITHUB_CLIENT_ID=${{ secrets.BUILTIN_OAUTH_GITHUB_CLIENT_ID }}
+            BUILTIN_OAUTH_GITHUB_CLIENT_SECRET=${{ secrets.BUILTIN_OAUTH_GITHUB_CLIENT_SECRET }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}

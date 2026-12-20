@@ -22,6 +22,10 @@ export interface MailAccount {
   lastError: string | null;
   createdAt: number;
   lastUsedAt: number | null;
+  /** The provider's own id for the account. */
+  providerAccountId: string | null;
+  /** The provider says the address is verified (null: it doesn't say). */
+  emailVerified: boolean | null;
 }
 
 interface Row {
@@ -37,6 +41,8 @@ interface Row {
   last_error: string | null;
   created_at: Date;
   last_used_at: Date | null;
+  provider_account_id: string | null;
+  email_verified: boolean | null;
 }
 
 const toAccount = (r: Row): MailAccount => ({
@@ -51,6 +57,8 @@ const toAccount = (r: Row): MailAccount => ({
   lastError: r.last_error,
   createdAt: r.created_at.getTime(),
   lastUsedAt: r.last_used_at?.getTime() ?? null,
+  providerAccountId: r.provider_account_id,
+  emailVerified: r.email_verified,
 });
 
 const hash = (state: string) => createHash('sha256').update(state).digest();
@@ -83,30 +91,69 @@ export class MailAccounts {
     return row ? { account: toAccount(row), secret: row.secret } : null;
   }
 
-  /** Keep an account after a sign-in: a new one, or the same address signed in again. */
+  /**
+   * Keep an account after a sign-in: a new one, or the same address signed in again. Null
+   * when someone else in the workspace already has this account (the same provider id).
+   */
   async save(input: {
     pluginId: string;
     userId: string;
     email: string;
     name: string;
     secret: string;
-  }): Promise<string> {
-    const { rows } = await this.pool.query<{ id: string }>(
-      `INSERT INTO mail_accounts (id, plugin_id, user_id, email, name, secret)
-       VALUES ($1, $2, $3, $4, $5, $6)
-       ON CONFLICT (plugin_id, user_id, email) DO UPDATE SET
-         secret = excluded.secret, name = excluded.name, status = 'connected', last_error = NULL
-       RETURNING id`,
-      [
-        randomUUID(),
-        input.pluginId,
-        input.userId,
-        input.email.trim().toLowerCase(),
-        input.name,
-        input.secret,
-      ],
+    providerAccountId?: string | null;
+    emailVerified?: boolean | null;
+  }): Promise<string | null> {
+    if (input.providerAccountId) {
+      const { rows } = await this.pool.query<{ user_id: string }>(
+        'SELECT user_id FROM mail_accounts WHERE plugin_id = $1 AND provider_account_id = $2',
+        [input.pluginId, input.providerAccountId],
+      );
+      if (rows[0] && rows[0].user_id !== input.userId) return null;
+    }
+    try {
+      const { rows } = await this.pool.query<{ id: string }>(
+        `INSERT INTO mail_accounts (id, plugin_id, user_id, email, name, secret,
+           provider_account_id, email_verified)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         ON CONFLICT (plugin_id, user_id, email) DO UPDATE SET
+           secret = excluded.secret, name = excluded.name, status = 'connected', last_error = NULL,
+           provider_account_id = excluded.provider_account_id,
+           email_verified = excluded.email_verified
+         RETURNING id`,
+        [
+          randomUUID(),
+          input.pluginId,
+          input.userId,
+          input.email.trim().toLowerCase(),
+          input.name,
+          input.secret,
+          input.providerAccountId ?? null,
+          input.emailVerified ?? null,
+        ],
+      );
+      return rows[0]!.id;
+    } catch (error) {
+      if ((error as { code?: string }).code === '23505') return null;
+      throw error;
+    }
+  }
+
+  /** Accounts whose tokens are still kept as given (`plain:`), to seal once a key exists. */
+  async plainSecrets(): Promise<{ id: string; secret: string }[]> {
+    const { rows } = await this.pool.query<{ id: string; secret: string }>(
+      "SELECT id, secret FROM mail_accounts WHERE secret LIKE 'plain:%'",
     );
-    return rows[0]!.id;
+    return rows;
+  }
+
+  /** Replace a plain secret with its sealed form (only if it's still the plain one). */
+  async resealed(id: string, plain: string, sealed: string): Promise<void> {
+    await this.pool.query('UPDATE mail_accounts SET secret = $3 WHERE id = $1 AND secret = $2', [
+      id,
+      plain,
+      sealed,
+    ]);
   }
 
   /** New tokens (after a refresh). */
@@ -147,34 +194,52 @@ export class MailAccounts {
 
   // --- Signing in -------------------------------------------------------------------
 
-  /** A sign-in someone started: its `state` (kept hashed) and PKCE verifier, for 10 minutes. */
+  /**
+   * A sign-in someone started: its `state` (kept hashed), its PKCE verifier (sealed by the
+   * server) and the address it comes back to, for 10 minutes.
+   */
   async startSignIn(input: {
     pluginId: string;
     userId: string;
     state: string;
     verifier: string;
+    redirectUri?: string | null;
   }): Promise<void> {
     await this.pool.query('DELETE FROM mail_signins WHERE expires_at < now()');
     await this.pool.query(
-      `INSERT INTO mail_signins (state, plugin_id, user_id, verifier, expires_at)
-       VALUES ($1, $2, $3, $4, now() + interval '10 minutes')`,
-      [hash(input.state), input.pluginId, input.userId, input.verifier],
+      `INSERT INTO mail_signins (state, plugin_id, user_id, verifier, redirect_uri, expires_at)
+       VALUES ($1, $2, $3, $4, $5, now() + interval '10 minutes')`,
+      [hash(input.state), input.pluginId, input.userId, input.verifier, input.redirectUri ?? null],
     );
   }
 
+  /** Is this `state` a mail sign-in in progress (without finishing it)? */
+  async hasSignIn(state: string): Promise<boolean> {
+    const { rowCount } = await this.pool.query(
+      'SELECT 1 FROM mail_signins WHERE state = $1 AND expires_at > now()',
+      [hash(state)],
+    );
+    return (rowCount ?? 0) > 0;
+  }
+
   /** Who a sign-in's `state` is for, once (it's removed), if it hasn't expired. */
-  async finishSignIn(
-    state: string,
-  ): Promise<{ pluginId: string; workspaceId: string; userId: string; verifier: string } | null> {
+  async finishSignIn(state: string): Promise<{
+    pluginId: string;
+    workspaceId: string;
+    userId: string;
+    verifier: string;
+    redirectUri: string | null;
+  } | null> {
     const { rows } = await this.pool.query<{
       plugin_id: string;
       user_id: string;
       verifier: string;
+      redirect_uri: string | null;
       workspace_id: string;
     }>(
       `WITH done AS (
          DELETE FROM mail_signins WHERE state = $1 AND expires_at > now()
-         RETURNING plugin_id, user_id, verifier
+         RETURNING plugin_id, user_id, verifier, redirect_uri
        )
        SELECT done.*, p.workspace_id FROM done JOIN plugins p ON p.id = done.plugin_id`,
       [hash(state)],
@@ -186,6 +251,7 @@ export class MailAccounts {
           workspaceId: row.workspace_id,
           userId: row.user_id,
           verifier: row.verifier,
+          redirectUri: row.redirect_uri,
         }
       : null;
   }

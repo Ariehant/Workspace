@@ -46,15 +46,50 @@ export interface LinkPreview {
  * and breadcrumbs, navigation, and creating sub-pages. Provided by the app, so the
  * editor package has no dependency on how pages are stored.
  */
-/** A link to show as a card, with what's already known about it (from a search). */
-export interface LinkCard {
-  url: string;
-  title?: string | null;
-  description?: string | null;
+/** A thing found in one of the person's connected apps (a GitHub issue, a Google Doc, an email). */
+export interface AppItem {
+  /** Opaque (the server's): hand it back for a preview or AI context; never shown. */
+  id: string;
+  pluginId: string;
+  /** The app's name ("GitHub"), and its directory key for its logo. */
+  app: string;
+  catalogKey: string | null;
+  /** What it is, in a word or two ("issue", "Google Doc", "email"). */
+  type: string;
+  title: string;
+  /** One line about it ("Pull request #12 · owner/repo · open"). */
+  subtitle: string;
+  url: string | null;
 }
 
-/** What "From an integration" brings in: links (shown as cards) or Markdown. */
-export type IntegrationInsert = { links: LinkCard[] } | { markdown: string };
+/** Found things from one app. */
+export interface AppGroup {
+  pluginId: string;
+  app: string;
+  catalogKey: string | null;
+  items: AppItem[];
+}
+
+/** A filter pill in the picker: one kind of app (`All` is the absence of one). */
+export interface AppFilter {
+  key: string;
+  label: string;
+  catalogKey: string | null;
+  /** What the search is narrowed to: a directory key (or `mail`), or one app. */
+  filter: { app?: string; plugin?: string };
+}
+
+/** A found thing's hover card. */
+export interface AppPreview {
+  item: AppItem;
+  snippet: string | null;
+}
+
+/** What the picker chose: a chip in the page, or (`context`) a pill for AI apps. */
+export interface AppChoice {
+  item: AppItem;
+  as: 'chip' | 'context';
+}
 
 export interface EditorServices {
   /** The page being edited. */
@@ -111,14 +146,21 @@ export interface EditorServices {
   renderFilePreview?(source: { url: string; name: string; kind: PreviewKind }): ReactNode;
   linkPreview(url: string): Promise<LinkPreview | null>;
   /**
-   * Integrations (other apps' MCP servers, connected with one's own account): where the
-   * workspace is on a server. `insert` asks what to bring in (links to show as cards, found
-   * through an app's search or pasted; or a tool's answer as Markdown), null when cancelled.
-   * `owns` says whether a link belongs to an app one has connected: pasted, it becomes a
-   * card (or a mention, inside text), and its card keeps itself up to date.
+   * Connected apps (other apps, each person signed in with their own account): where the
+   * workspace is on a server. One way for every app: search them at once (grouped by app,
+   * each thing only a title, what it is and one line), a found thing's hover card, and a
+   * pasted link an app owns made into a chip.
    */
   integrations?: {
-    insert(): Promise<IntegrationInsert | null>;
+    /** The kinds of connected app that can be searched (the picker's pills). */
+    apps(): AppFilter[];
+    search(
+      query: string,
+      filter?: AppFilter['filter'],
+    ): Promise<{ groups: AppGroup[]; failed: { app: string; message: string }[] }>;
+    /** A found thing (`id`), or a pasted link an app owns (`url`), as a hover card. */
+    preview(ref: { id?: string; url?: string }): Promise<AppPreview | null>;
+    /** Does a link belong to an app one has connected (pasted, it becomes a chip)? */
     owns?(url: string): boolean;
   };
   /**
@@ -226,6 +268,13 @@ export interface UiBridge {
   /** Open the equation editor for the math node at `pos`. */
   editMath: ((node: PMNode, pos: number) => void) | null;
   openFind: (() => void) | null;
+  /** Open the connected-apps picker at `anchor`; resolves with `null` if they cancel. */
+  pickApp:
+    | ((
+        anchor: DOMRect,
+        options?: { query?: string; context?: boolean },
+      ) => Promise<AppChoice | null>)
+    | null;
 }
 
 export const EMPTY_UI_BRIDGE: UiBridge = {
@@ -234,6 +283,7 @@ export const EMPTY_UI_BRIDGE: UiBridge = {
   pickPage: null,
   editMath: null,
   openFind: null,
+  pickApp: null,
 };
 
 /**

@@ -12,6 +12,7 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { ApiError } from '@workspace/api-model';
 import type { ApiView, RouteTable } from '@workspace/api-core';
+import { readAiContext, type AiContextEntry } from '@workspace/core';
 import { z } from 'zod';
 
 export interface McpContext {
@@ -21,6 +22,20 @@ export interface McpContext {
   routes: RouteTable;
   /** Whether this connection may change things (else only the read tools exist). */
   canWrite: boolean;
+  /**
+   * Read what a page pins as AI context from the connected apps (by the server's ids), as
+   * the person behind this connection, with their own connections (and logged for them).
+   * Absent (an integration's token, or the hub without a server): only what the things are.
+   */
+  readConnected?: (ids: string[]) => Promise<ConnectedContent[]>;
+}
+
+/** One thing's contents from a connected app, for `get_ai_context`. */
+export interface ConnectedContent {
+  /** The id it was asked for. */
+  id: string;
+  text: string | null;
+  error?: string;
 }
 
 export interface McpInfo {
@@ -35,7 +50,9 @@ export const INSTRUCTIONS = [
   'is a page with properties (title, dates, selects, people, ...) and its own content.',
   'Find things with `search`, then read them with `fetch` (a page as Markdown, or a database with',
   'its properties and rows). Use `query_database` to filter and sort rows. Ids come from `search`,',
-  '`fetch` and `query_database`. You act as the person who connected you, with their access.',
+  '`fetch` and `query_database`. A page may pin things from its author’s other apps (GitHub,',
+  'Google Drive, Notion, mail) for you to read with it: `get_ai_context`. You act as the person',
+  'who connected you, with their access.',
 ].join(' ');
 
 type Json = Record<string, unknown>;
@@ -285,7 +302,61 @@ export function createMcpServer(ctx: McpContext, info: McpInfo): McpServer {
       inputSchema: { id },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    run(({ id }: { id: string }) => call('GET', `/pages/${encodeURIComponent(id)}`)),
+    run(async ({ id }: { id: string }) => {
+      const page = await call<Json>('GET', `/pages/${encodeURIComponent(id)}`);
+      const pinned = await pinnedContext(id);
+      return pinned.length ? { ...page, ai_context: pinned.map(describe) } : page;
+    }),
+  );
+
+  /** What a page pins as AI context (the page must be one the view reads). */
+  async function pinnedContext(id: string): Promise<AiContextEntry[]> {
+    const found = await ctx.view.locate(id);
+    if (found.kind === 'database') return [];
+    const doc = await ctx.view.doc(found.id);
+    return doc ? readAiContext(doc) : [];
+  }
+
+  const describe = (e: AiContextEntry) => ({
+    app: e.app,
+    type: e.type,
+    title: e.title,
+    subtitle: e.subtitle,
+    url: e.url,
+  });
+
+  server.registerTool(
+    'get_ai_context',
+    {
+      title: 'Read a page’s AI context',
+      description:
+        'The things the page’s author pinned for AI to read with it (issues, documents, emails from their connected apps such as GitHub, Google Drive, Notion or Gmail), with their contents as text where you may read them. Read the page itself with `fetch`.',
+      inputSchema: { id },
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    run(async ({ id }: { id: string }) => {
+      const pinned = await pinnedContext(id);
+      if (pinned.length === 0) return { id, items: [] };
+      const read = ctx.readConnected ? await ctx.readConnected(pinned.map((e) => e.id)) : null;
+      const byId = new Map((read ?? []).map((r) => [r.id, r]));
+      return {
+        id,
+        items: pinned.map((e) => {
+          const content = byId.get(e.id);
+          return {
+            ...describe(e),
+            text: content?.text ?? null,
+            ...(read === null
+              ? {
+                  note: 'Contents are read through the Workspace server; this connection lists them only.',
+                }
+              : content?.error || !content
+                ? { note: content?.error ?? 'Not readable with your connections.' }
+                : {}),
+          };
+        }),
+      };
+    }),
   );
 
   server.registerTool(

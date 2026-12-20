@@ -1,7 +1,7 @@
 /** Server settings, read from the environment (see infra/.env.example). */
 import { isIP } from 'node:net';
 import { join } from 'node:path';
-import { keyFromBody } from '@workspace/core';
+import { keyFromBody, type BuiltinProvider } from '@workspace/core';
 import { MAIL_PROVIDERS, type MailEndpoints, type MailProviderId } from '@workspace/mail';
 
 /** The project's own source code. */
@@ -55,6 +55,20 @@ export interface Config {
    * `MAIL_GRAPH_API_URL`).
    */
   mail: Record<MailProviderId, MailEndpoints>;
+  /**
+   * Built-in sign-in for apps (no client ID for anyone to paste): the maintainers' installed-app
+   * clients for Google, Microsoft and GitHub (`BUILTIN_OAUTH_<PROVIDER>_CLIENT_ID` and
+   * `_SECRET`; the release image has them built in; `BUILTIN_OAUTH=off` turns them off), and
+   * where those providers sign in (tests point them at a fake).
+   */
+  builtinOauth: {
+    clients: Partial<Record<BuiltinProvider, { clientId: string; clientSecret: string | null }>>;
+    endpoints: {
+      google: { authorize: string; token: string; revoke: string };
+      microsoft: { authorize: string; token: string; api: string };
+      github: { authorize: string; token: string; api: string };
+    };
+  };
   /**
    * The region whose formats published pages and forms use for dates and numbers (people
    * see their own in the apps), e.g. `GB`; null for the United States.
@@ -119,6 +133,24 @@ export interface OidcProvider {
 }
 
 export class ConfigError extends Error {}
+
+/** The release build's own clients (build.mjs, from the release's secrets); empty otherwise. */
+declare const __BUILTIN_OAUTH__:
+  Partial<Record<BuiltinProvider, { clientId: string; clientSecret: string | null }>> | undefined;
+
+function readBuiltinClients(env: NodeJS.ProcessEnv): Config['builtinOauth']['clients'] {
+  if (env.BUILTIN_OAUTH?.trim().toLowerCase() === 'off') return {};
+  const baked = typeof __BUILTIN_OAUTH__ === 'object' && __BUILTIN_OAUTH__ ? __BUILTIN_OAUTH__ : {};
+  const clients: Config['builtinOauth']['clients'] = {};
+  for (const provider of ['google', 'microsoft', 'github'] as const) {
+    const upper = provider.toUpperCase();
+    const id = env[`BUILTIN_OAUTH_${upper}_CLIENT_ID`]?.trim();
+    const secret = env[`BUILTIN_OAUTH_${upper}_CLIENT_SECRET`]?.trim();
+    if (id) clients[provider] = { clientId: id, clientSecret: secret || null };
+    else if (baked[provider]?.clientId) clients[provider] = baked[provider];
+  }
+  return clients;
+}
 
 const PROXY_NAMES = ['loopback', 'linklocal', 'uniquelocal'];
 
@@ -258,7 +290,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const smtpFrom = env.SMTP_FROM?.trim() || null;
   if (smtpUrl && !smtpFrom) problems.push('SMTP_FROM is required with SMTP_URL');
   const config: Config = {
-    host: get('HOST', '0.0.0.0'),
+    // This computer only, unless told otherwise (the Docker image listens on every address
+    // inside its container; the compose files decide what reaches it).
+    host: get('HOST', '127.0.0.1'),
     port,
     publicUrl,
     databaseUrl: get('DATABASE_URL'),
@@ -292,6 +326,29 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       allowPrivate: env.PLUGIN_ALLOW_PRIVATE === 'true',
       allowHttp: env.PLUGIN_ALLOW_HTTP === 'true',
       secretsKey,
+    },
+    builtinOauth: {
+      clients: readBuiltinClients(env),
+      endpoints: {
+        google: {
+          authorize: env.MAIL_GOOGLE_AUTH_URL?.trim() || MAIL_PROVIDERS.gmail.endpoints.authorize,
+          token: env.MAIL_GOOGLE_TOKEN_URL?.trim() || MAIL_PROVIDERS.gmail.endpoints.token,
+          revoke: env.OAUTH_GOOGLE_REVOKE_URL?.trim() || 'https://oauth2.googleapis.com/revoke',
+        },
+        microsoft: {
+          authorize:
+            env.MAIL_MICROSOFT_AUTH_URL?.trim() || MAIL_PROVIDERS.outlook.endpoints.authorize,
+          token: env.MAIL_MICROSOFT_TOKEN_URL?.trim() || MAIL_PROVIDERS.outlook.endpoints.token,
+          api: env.MAIL_GRAPH_API_URL?.trim() || MAIL_PROVIDERS.outlook.endpoints.api,
+        },
+        github: {
+          authorize:
+            env.OAUTH_GITHUB_AUTH_URL?.trim() || 'https://github.com/login/oauth/authorize',
+          token:
+            env.OAUTH_GITHUB_TOKEN_URL?.trim() || 'https://github.com/login/oauth/access_token',
+          api: (env.OAUTH_GITHUB_API_URL?.trim() || 'https://api.github.com').replace(/\/+$/, ''),
+        },
+      },
     },
     mail: {
       gmail: {

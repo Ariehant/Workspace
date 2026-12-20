@@ -8,7 +8,8 @@
  * it doesn't encrypt the files on disk (full-disk encryption does that).
  */
 import type { SqliteStore } from '@workspace/storage-local';
-import { BrowserWindow, ipcMain, powerMonitor } from 'electron';
+import { BrowserWindow, powerMonitor } from 'electron';
+import { ipcHandle, ipcOn } from './ipc-guard';
 import {
   IPC,
   type LockConfigure,
@@ -204,13 +205,13 @@ export class LockService {
 }
 
 export function registerLockIpc(lock: LockService): void {
-  ipcMain.handle(IPC.lockInfo, () => lock.info());
-  ipcMain.on(IPC.lockNow, () => lock.lock());
-  ipcMain.handle(IPC.lockUnlock, (_event, proof: unknown) => {
+  ipcHandle(IPC.lockInfo, () => lock.info());
+  ipcOn(IPC.lockNow, () => lock.lock());
+  ipcHandle(IPC.lockUnlock, (_event, proof: unknown) => {
     const parsed = parseLockProof(proof);
     return parsed ? lock.unlock(parsed) : { ok: false, reason: 'invalid' };
   });
-  ipcMain.handle(IPC.lockConfigure, (_event, change: unknown, proof: unknown) => {
+  ipcHandle(IPC.lockConfigure, (_event, change: unknown, proof: unknown) => {
     const parsed = parseLockConfigure(change);
     if (!parsed) return { ok: false, reason: 'invalid' };
     return lock.configure(parsed, proof == null ? null : parseLockProof(proof));

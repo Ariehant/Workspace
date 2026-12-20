@@ -16,10 +16,10 @@ import {
   type ApiHost,
 } from '@workspace/api-core';
 import { commentRoutes, markdownRoutes } from '@workspace/api-core/content';
-import { createPage, pageUrl } from '@workspace/core';
+import { addAiContext, createPage, pageUrl } from '@workspace/core';
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
-import { callsWriteTool, handleMcpRequest, type McpContext } from './server';
+import { callsWriteTool, handleMcpRequest, type ConnectedContent, type McpContext } from './server';
 
 const ROBOTS = '0b5e7c1a-2f4d-4c6e-9a1b-3d5f7e9a1c2b';
 
@@ -63,7 +63,10 @@ function workspace() {
   return { docs, host, access, routes };
 }
 
-async function connect(canWrite: boolean) {
+async function connect(
+  canWrite: boolean,
+  readConnected?: (ids: string[]) => Promise<ConnectedContent[]>,
+) {
   const w = workspace();
   const person: ApiClient = {
     id: 'u1',
@@ -82,7 +85,7 @@ async function connect(canWrite: boolean) {
   const ctx = async (): Promise<McpContext> => {
     const view = new ApiView(w.host, person, '2022-06-28', w.access);
     await view.prepare();
-    return { view, routes: w.routes, canWrite };
+    return { view, routes: w.routes, canWrite, readConnected };
   };
   const client = new Client({ name: 'test-agent', version: '1' });
   const requests: string[] = [];
@@ -119,6 +122,7 @@ describe('Workspace over MCP', () => {
         'append_content',
         'create_page',
         'fetch',
+        'get_ai_context',
         'get_database',
         'get_page',
         'list_users',
@@ -257,5 +261,64 @@ describe('Workspace over MCP', () => {
     });
     expect(res.isError).toBe(true);
     expect(JSON.stringify(res.content)).toMatch(/Could not find/);
+  });
+
+  it('reads a page’s AI context with the person’s own connections, or lists it', async () => {
+    const asked: string[][] = [];
+    const { client, docs } = await connect(false, async (ids) => {
+      asked.push(ids);
+      return [{ id: 'ref-1', text: 'Fix the gripper torque limit.' }];
+    });
+    const content = new Y.Doc();
+    docs.set(ROBOTS, content);
+    addAiContext(content, {
+      id: 'ref-1',
+      app: 'GitHub',
+      catalogKey: 'github',
+      type: 'issue',
+      title: 'Gripper overheats',
+      subtitle: 'GitHub issue · lab/arm #12',
+      url: 'https://github.com/lab/arm/issues/12',
+    });
+    addAiContext(content, {
+      id: 'ref-2',
+      app: 'Gmail',
+      catalogKey: 'gmail',
+      type: 'email',
+      title: 'Torque specs',
+      subtitle: 'Email',
+      url: null,
+    });
+
+    const page = structured(await client.callTool({ name: 'get_page', arguments: { id: ROBOTS } }));
+    expect(page.ai_context.map((e: { title: string }) => e.title)).toEqual([
+      'Gripper overheats',
+      'Torque specs',
+    ]);
+    // The server's opaque ids stay with the server.
+    expect(JSON.stringify(page.ai_context)).not.toContain('ref-1');
+
+    const read = structured(
+      await client.callTool({ name: 'get_ai_context', arguments: { id: ROBOTS } }),
+    );
+    expect(asked).toEqual([['ref-1', 'ref-2']]);
+    expect(read.items[0]).toMatchObject({
+      app: 'GitHub',
+      title: 'Gripper overheats',
+      text: 'Fix the gripper torque limit.',
+    });
+    expect(read.items[1]).toMatchObject({ title: 'Torque specs', text: null });
+    expect(read.items[1].note).toMatch(/Not readable/);
+    expect(JSON.stringify(read)).not.toContain('ref-');
+
+    // Without the server (an integration token, or the hub alone): what they are, no contents.
+    const alone = await connect(false);
+    alone.docs.set(ROBOTS, content);
+    const listed = structured(
+      await alone.client.callTool({ name: 'get_ai_context', arguments: { id: ROBOTS } }),
+    );
+    expect(listed.items).toHaveLength(2);
+    expect(listed.items[0].text).toBeNull();
+    expect(listed.items[0].note).toMatch(/lists them only/);
   });
 });

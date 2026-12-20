@@ -801,6 +801,35 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX ssh_keys_user ON ssh_keys (user_id);
   `,
+  // 28: who each connected account is (the app's id for it, and its email and whether the app
+  // says it's verified), so one person's account can't be linked by someone else; the
+  // address a mail sign-in comes back to (a loopback one for built-in clients); and the
+  // activity log people see in Integrations (connected, disconnected, data read…).
+  `
+  ALTER TABLE plugin_connections ADD COLUMN provider_account_id text,
+    ADD COLUMN account_email text, ADD COLUMN email_verified boolean,
+    ADD COLUMN identity_source text;
+  CREATE UNIQUE INDEX plugin_connections_account ON plugin_connections (plugin_id, provider_account_id)
+    WHERE provider_account_id IS NOT NULL;
+  ALTER TABLE mail_accounts ADD COLUMN provider_account_id text,
+    ADD COLUMN email_verified boolean;
+  CREATE UNIQUE INDEX mail_accounts_account ON mail_accounts (plugin_id, provider_account_id)
+    WHERE provider_account_id IS NOT NULL;
+  ALTER TABLE mail_signins ADD COLUMN redirect_uri text;
+  CREATE TABLE connected_events (
+    id bigserial PRIMARY KEY,
+    workspace_id uuid NOT NULL REFERENCES workspaces ON DELETE CASCADE,
+    plugin_id uuid REFERENCES plugins ON DELETE SET NULL,
+    app text NOT NULL,
+    user_id uuid REFERENCES users ON DELETE SET NULL,
+    account text,
+    action text NOT NULL,
+    detail text,
+    count integer NOT NULL DEFAULT 1,
+    at timestamptz NOT NULL DEFAULT now()
+  );
+  CREATE INDEX connected_events_workspace ON connected_events (workspace_id, at DESC);
+  `,
 ];
 
 /** Bring the schema up to date. Safe with several servers starting at once (a lock). */

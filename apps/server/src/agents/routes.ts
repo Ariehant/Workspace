@@ -29,6 +29,7 @@ import {
 } from '@workspace/api-core';
 import { commentRoutes, markdownRoutes } from '@workspace/api-core/content';
 import { callsWriteTool, handleMcpRequest } from '@workspace/mcp';
+import { contextForAi } from '../connected/search';
 import type {
   AgentConnection,
   AgentScope,
@@ -583,6 +584,8 @@ After this, you'll go back to <b>${escapeHtml(from)}</b>.</p>
     canWrite: boolean;
     /** For the rate limit. */
     key: string;
+    /** The person it acts for (an integration's token acts for nobody). */
+    userId: string | null;
   }
 
   /** An OAuth access token: the person who allowed the connection, as they allowed it. */
@@ -599,6 +602,7 @@ After this, you'll go back to <b>${escapeHtml(from)}</b>.</p>
     const canWrite = connection.scope === 'write';
     return {
       key: connection.id,
+      userId: connection.userId,
       canWrite,
       access,
       client: {
@@ -631,6 +635,7 @@ After this, you'll go back to <b>${escapeHtml(from)}</b>.</p>
     const { capabilities } = integration;
     return {
       key: integration.id,
+      userId: null,
       access,
       client: integration,
       canWrite: capabilities.updateContent || capabilities.insertContent,
@@ -662,7 +667,7 @@ After this, you'll go back to <b>${escapeHtml(from)}</b>.</p>
         return challenge(reply, 401, 'invalid_token', 'The token is invalid or expired.');
       return reply;
     }
-    const { client, access, canWrite, key } = who;
+    const { client, access, canWrite, key, userId } = who;
     if (!(await store.agents.allowed(client.workspaceId))) {
       return reply.code(403).send({
         error: 'forbidden',
@@ -694,7 +699,15 @@ After this, you'll go back to <b>${escapeHtml(from)}</b>.</p>
     }
     const response = await handleMcpRequest(
       new Request(`${config.publicUrl}${request.url}`, { method: request.method, headers }),
-      { view, routes, canWrite },
+      {
+        view,
+        routes,
+        canWrite,
+        // A page's AI context, read with the person's own connected apps (and logged).
+        readConnected: userId
+          ? (ids) => contextForAi(ctx, client.workspaceId, userId, ids)
+          : undefined,
+      },
       { name: 'workspace', version: VERSION },
       request.body,
     );

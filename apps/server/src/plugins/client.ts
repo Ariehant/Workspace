@@ -20,8 +20,29 @@ import type {
   OAuthClientMetadata,
   OAuthTokens,
 } from '@modelcontextprotocol/sdk/shared/auth.js';
-import type { Plugin, PluginStatus, PluginTool } from '@workspace/storage-remote';
+import { catalogApp, identityFrom, type BuiltinProvider } from '@workspace/core';
+import {
+  AccountTakenError,
+  type AccountIdentity,
+  type Plugin,
+  type PluginStatus,
+  type PluginTool,
+} from '@workspace/storage-remote';
 import type { ServerContext } from '../context';
+import { audit } from '../connected/audit';
+import {
+  BuiltinError,
+  PROVIDER_NAMES,
+  authorizationUrl as builtinAuthorizationUrl,
+  builtinClient,
+  exchangeCode,
+  identityOf,
+  newState,
+  pkcePair,
+  refreshBuiltin,
+  revokeBuiltin,
+  type BuiltinTokens,
+} from '../connected/builtin';
 import { VERSION } from '../version';
 import { guardedFetch, netErrorMessage, type GuardedFetch } from './net';
 import { seal, unseal } from './secrets';
@@ -37,7 +58,20 @@ export interface PluginSecret {
     verifier?: string;
     discovery?: OAuthDiscoveryState;
   };
+  /**
+   * A sign-in with the server's built-in client for the app's provider (Google, Microsoft,
+   * GitHub): its tokens, and while it's in progress its PKCE verifier and where it comes back.
+   */
+  direct?: {
+    provider: BuiltinProvider;
+    tokens?: BuiltinTokens;
+    verifier?: string;
+    redirect?: string;
+  };
 }
+
+/** What revoking a connection at the app managed. */
+export type RevokeOutcome = 'revoked' | 'unsupported' | 'failed' | 'none';
 
 /** A plugin's OAuth client: its admins' (`supplied`), or one Workspace registered. */
 export interface PluginOauthClient {
@@ -55,7 +89,7 @@ export interface ToolAnswer {
 export class PluginError extends Error {
   constructor(
     message: string,
-    readonly code: 'needs_auth' | 'failing' | 'not_found',
+    readonly code: 'needs_auth' | 'failing' | 'not_found' | 'refused' | 'needs_loopback',
   ) {
     super(message);
   }
@@ -289,6 +323,9 @@ export class PluginClients {
 
   /** How it went: the person's connection's, or (no sign-in) the plugin's. */
   private async note(plugin: Plugin, userId: string, status: PluginStatus, error: string | null) {
+    if (status === 'needs_auth' && plugin.auth !== 'none') {
+      await audit(this.ctx, { plugin, userId, action: 'needs_auth', detail: error });
+    }
     if (plugin.auth === 'none') {
       await this.ctx.store.plugins.setStatus(plugin.workspaceId, plugin.id, status, error);
     } else {
@@ -310,11 +347,15 @@ export class PluginClients {
     if (plugin.auth !== 'none' && !connected) {
       throw new PluginError(connectHint(plugin.name), 'needs_auth');
     }
+    const direct = plugin.auth === 'oauth' && secret.direct?.tokens ? secret.direct : null;
+    const bearer = direct ? await this.directToken(plugin, userId, secret) : null;
     const transport = new StreamableHTTPClientTransport(new URL(plugin.url), {
       fetch: this.fetch,
-      ...(plugin.auth === 'oauth' && {
-        authProvider: await this.provider(plugin, userId, secret),
-      }),
+      ...(bearer && { requestInit: { headers: { authorization: `Bearer ${bearer}` } } }),
+      ...(plugin.auth === 'oauth' &&
+        !direct && {
+          authProvider: await this.provider(plugin, userId, secret),
+        }),
       ...(plugin.auth === 'header' &&
         plugin.headerName &&
         secret.header && { requestInit: { headers: { [plugin.headerName]: secret.header } } }),
@@ -395,6 +436,265 @@ export class PluginClients {
     return this.refresh(workspaceId, id, userId);
   }
 
+  /** A current access token from a built-in sign-in (refreshed, and kept, when it expired). */
+  private async directToken(plugin: Plugin, userId: string, secret: PluginSecret) {
+    const direct = secret.direct!;
+    const tokens = direct.tokens!;
+    if (tokens.expiresAt - 60_000 > Date.now()) return tokens.access;
+    const client = builtinClient(this.ctx.config, direct.provider);
+    if (!tokens.refresh || !client) {
+      await this.note(plugin, userId, 'needs_auth', 'Sign in again');
+      throw new PluginError(connectHint(plugin.name, true), 'needs_auth');
+    }
+    try {
+      direct.tokens = await refreshBuiltin(
+        this.ctx.config,
+        direct.provider,
+        client,
+        tokens.refresh,
+        this.fetch as typeof fetch,
+      );
+    } catch {
+      await this.note(plugin, userId, 'needs_auth', 'Sign in again');
+      throw new PluginError(connectHint(plugin.name, true), 'needs_auth');
+    }
+    await this.saveConnection(plugin.id, userId, secret);
+    return direct.tokens.access;
+  }
+
+  /** Can this plugin sign in with the server's built-in client (it has one for its provider)? */
+  builtinFor(plugin: Pick<Plugin, 'catalogKey' | 'auth'>): BuiltinProvider | null {
+    const app = catalogApp(plugin.catalogKey);
+    const provider = app?.builtin?.provider;
+    if (!provider || !builtinClient(this.ctx.config, provider)) return null;
+    // GitHub's token goes in a header; Drive's is an OAuth sign-in to its MCP server.
+    return plugin.auth === 'oauth' || plugin.auth === 'header' ? provider : null;
+  }
+
+  /**
+   * Start a sign-in with the built-in client: where to send the browser. It comes back to
+   * `redirect` (the desktop app's loopback listener, or this server on loopback).
+   */
+  async startBuiltinSignIn(
+    workspaceId: string,
+    id: string,
+    userId: string,
+    redirect: string,
+  ): Promise<{ authorizationUrl: string }> {
+    const { plugin, secret } = await this.load(workspaceId, id, userId);
+    const provider = this.builtinFor(plugin);
+    const app = catalogApp(plugin.catalogKey);
+    const client = provider && builtinClient(this.ctx.config, provider);
+    if (!provider || !client || !app?.builtin) {
+      throw new PluginError(`${plugin.name} has no built-in sign-in on this server`, 'failing');
+    }
+    const state = newState();
+    const { verifier, challenge } = pkcePair();
+    // Keep what they had until the new sign-in works; only the sign-in in progress is added.
+    secret.direct = { ...secret.direct, provider, verifier, redirect };
+    await this.saveConnection(id, userId, secret);
+    await this.ctx.store.plugins.startSignIn(id, userId, state);
+    return {
+      authorizationUrl: builtinAuthorizationUrl(this.ctx.config, provider, {
+        clientId: client.clientId,
+        redirectUri: redirect,
+        state,
+        challenge,
+        scopes: app.builtin.scopes,
+      }),
+    };
+  }
+
+  /** Refuse a sign-in: its tokens aren't kept, and why is shown and logged. */
+  private async refuse(plugin: Plugin, userId: string, message: string, account: string | null) {
+    await this.ctx.store.plugins.saveConnection(plugin.id, userId, null);
+    await this.ctx.store.plugins.setConnectionStatus(plugin.id, userId, 'needs_auth', message);
+    await audit(this.ctx, {
+      plugin,
+      userId,
+      account,
+      action: 'refused',
+      detail: message,
+    });
+    throw new PluginError(message, 'refused');
+  }
+
+  /** Check who signed in, then keep it: refused if unverified, or someone else's already. */
+  private async keepIdentity(plugin: Plugin, userId: string, identity: AccountIdentity) {
+    if (identity.email && identity.emailVerified === false) {
+      await this.refuse(
+        plugin,
+        userId,
+        `${plugin.name} says ${identity.email} isn’t verified. Verify it there, then connect again.`,
+        identity.email,
+      );
+    }
+    if (identity.providerAccountId) {
+      const holder = await this.ctx.store.plugins.accountHolder(
+        plugin.id,
+        identity.providerAccountId,
+      );
+      if (holder && holder !== userId) {
+        await this.refuse(
+          plugin,
+          userId,
+          `That ${plugin.name} account is already connected by someone else in this workspace.`,
+          identity.email,
+        );
+      }
+    }
+    try {
+      await this.ctx.store.plugins.setIdentity(plugin.id, userId, identity);
+    } catch (error) {
+      if (!(error instanceof AccountTakenError)) throw error;
+      await this.refuse(plugin, userId, error.message, identity.email);
+    }
+  }
+
+  /** Finish a built-in sign-in: swap the code, check who it is, keep the tokens. */
+  private async finishBuiltin(plugin: Plugin, userId: string, secret: PluginSecret, code: string) {
+    const direct = secret.direct!;
+    const client = builtinClient(this.ctx.config, direct.provider);
+    if (!client || !direct.verifier || !direct.redirect) {
+      throw new PluginError('This sign-in expired. Start it again.', 'not_found');
+    }
+    const fetchFn = this.fetch as typeof fetch;
+    let identity: AccountIdentity;
+    let tokens: BuiltinTokens;
+    try {
+      const swapped = await exchangeCode(
+        this.ctx.config,
+        direct.provider,
+        client,
+        { code, verifier: direct.verifier, redirectUri: direct.redirect },
+        fetchFn,
+      );
+      tokens = swapped.tokens;
+      const who = await identityOf(
+        this.ctx.config,
+        direct.provider,
+        client,
+        tokens,
+        swapped.idToken,
+        fetchFn,
+      );
+      identity = {
+        providerAccountId: who.accountId,
+        email: who.email,
+        emailVerified: who.emailVerified,
+        source: direct.provider,
+      };
+    } catch (error) {
+      const message =
+        error instanceof BuiltinError ? error.message : netErrorMessage(error).slice(0, 300);
+      await this.note(plugin, userId, 'needs_auth', message);
+      throw new PluginError(`Couldn’t sign in to ${plugin.name}: ${message}`, 'needs_auth');
+    }
+    await this.keepIdentity(plugin, userId, identity);
+    const next: PluginSecret = {
+      direct: { provider: direct.provider, tokens },
+      // GitHub's MCP server takes the token in its Authorization header.
+      ...(plugin.auth === 'header' && { header: `Bearer ${tokens.access}` }),
+    };
+    await this.saveConnection(plugin.id, userId, next);
+    await this.refresh(plugin.workspaceId, plugin.id, userId);
+    await audit(this.ctx, {
+      plugin,
+      userId,
+      account: identity.email,
+      action: 'connected',
+      detail: `Signed in with ${PROVIDER_NAMES[direct.provider]}`,
+    });
+  }
+
+  /**
+   * After an app's own sign-in (or a token): who the account is, read with the app's
+   * "who am I" tool when it lists one. An app that shares no email is kept by its id alone.
+   */
+  async readIdentity(workspaceId: string, id: string, userId: string): Promise<void> {
+    const plugin = await this.ctx.store.plugins.get(workspaceId, id);
+    if (!plugin || plugin.auth === 'none') return;
+    const app = catalogApp(plugin.catalogKey);
+    const tool = app?.identity?.find((r) =>
+      plugin.tools.some(
+        (t) => t.name === r.tool && t.readOnly && !plugin.disabledTools.includes(t.name),
+      ),
+    );
+    if (!tool) return;
+    let found: ReturnType<typeof identityFrom> = null;
+    try {
+      const answer = await this.call(workspaceId, id, userId, tool.tool, tool.args);
+      found = answer.isError ? null : identityFrom(answer.structured, answer.text);
+    } catch (error) {
+      if (!(error instanceof PluginError)) throw error;
+    }
+    if (!found) return;
+    await this.keepIdentity(plugin, userId, {
+      providerAccountId: found.accountId,
+      email: found.email,
+      emailVerified: found.emailVerified,
+      source: 'app',
+    });
+  }
+
+  /**
+   * Disconnect & revoke: tell the app to forget the sign-in where it can (Google, GitHub,
+   * apps whose sign-in has a revocation endpoint), then forget it here.
+   */
+  async revoke(workspaceId: string, id: string, userId: string): Promise<RevokeOutcome> {
+    const { plugin, secret } = await this.load(workspaceId, id, userId);
+    const fetchFn = this.fetch as typeof fetch;
+    if (secret.direct?.tokens) {
+      const client = builtinClient(this.ctx.config, secret.direct.provider);
+      if (!client || secret.direct.provider === 'microsoft') return 'unsupported';
+      const done = await revokeBuiltin(
+        this.ctx.config,
+        secret.direct.provider,
+        client,
+        secret.direct.tokens,
+        fetchFn,
+      );
+      return done
+        ? 'revoked'
+        : secret.direct.provider === 'github' && !client.clientSecret
+          ? 'unsupported'
+          : 'failed';
+    }
+    const tokens = secret.oauth?.tokens;
+    // RFC 7009, when the app's authorization server lists one (OAuth metadata, RFC 8414).
+    const metadata = secret.oauth?.discovery?.authorizationServerMetadata as
+      { revocation_endpoint?: unknown } | undefined;
+    const endpoint =
+      typeof metadata?.revocation_endpoint === 'string' &&
+      /^https?:\/\//.test(metadata.revocation_endpoint)
+        ? metadata.revocation_endpoint
+        : null;
+    if (plugin.auth === 'oauth' && tokens) {
+      if (!endpoint) return 'unsupported';
+      const client = secret.oauth?.client ?? (await this.oauthClient(workspaceId, id))?.client;
+      try {
+        const body = new URLSearchParams({
+          token: tokens.refresh_token ?? tokens.access_token,
+          token_type_hint: tokens.refresh_token ? 'refresh_token' : 'access_token',
+          ...(client?.client_id && { client_id: client.client_id }),
+          ...(client && 'client_secret' in client && client.client_secret
+            ? { client_secret: client.client_secret }
+            : {}),
+        });
+        const res = await fetchFn(endpoint, {
+          method: 'POST',
+          headers: { 'content-type': 'application/x-www-form-urlencoded' },
+          body,
+          signal: AbortSignal.timeout(15_000),
+        });
+        return res.ok ? 'revoked' : 'failed';
+      } catch {
+        return 'failed';
+      }
+    }
+    return secret.header ? 'unsupported' : 'none';
+  }
+
   /**
    * Start a person's sign-in (OAuth): the address to send them to; or, when their tokens
    * still work, their tools (they're connected).
@@ -427,12 +727,36 @@ export class PluginClients {
     return { authorizationUrl: provider.authorizationUrl.href };
   }
 
-  /** The sign-in came back: trade the code for the person's tokens, then list its tools. */
-  async finishSignIn(state: string, code: string): Promise<{ plugin: Plugin; userId: string }> {
+  /**
+   * The sign-in came back: trade the code for the person's tokens, then list its tools.
+   * `expected`: who must have started it (the desktop app hands the code over as its
+   * signed-in person), and where it must have come back to.
+   */
+  async finishSignIn(
+    state: string,
+    code: string,
+    expected?: { userId: string; desktop: boolean },
+  ): Promise<{ plugin: Plugin; userId: string }> {
     const pending = await this.ctx.store.plugins.finishSignIn(state);
     if (!pending) throw new PluginError('This sign-in expired. Start it again.', 'not_found');
     const { plugin, userId } = pending;
+    if (expected && expected.userId !== userId) {
+      throw new PluginError('This sign-in was started by someone else.', 'not_found');
+    }
     const { secret } = await this.load(plugin.workspaceId, plugin.id, userId);
+    if (secret.direct?.verifier) {
+      const fromDesktop = /^http:\/\/127\.0\.0\.1:\d+\/callback$/.test(
+        secret.direct.redirect ?? '',
+      );
+      if (expected && expected.desktop !== fromDesktop) {
+        throw new PluginError('This sign-in came back to the wrong place.', 'not_found');
+      }
+      await this.finishBuiltin(plugin, userId, secret, code);
+      return { plugin, userId };
+    }
+    if (expected?.desktop) {
+      throw new PluginError('This sign-in came back to the wrong place.', 'not_found');
+    }
     try {
       await auth(await this.provider(plugin, userId, secret), {
         serverUrl: plugin.url,
@@ -445,6 +769,16 @@ export class PluginClients {
       throw new PluginError(`Couldn’t sign in to ${plugin.name}: ${message}`, 'needs_auth');
     }
     await this.refresh(plugin.workspaceId, plugin.id, userId);
+    await this.readIdentity(plugin.workspaceId, plugin.id, userId);
+    const identity = (await this.ctx.store.plugins.connection(plugin.id, userId))?.connection
+      .identity;
+    await audit(this.ctx, {
+      plugin,
+      userId,
+      account: identity?.email ?? null,
+      action: 'connected',
+      detail: `Signed in to ${plugin.name}`,
+    });
     return { plugin, userId };
   }
 }

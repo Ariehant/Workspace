@@ -1,8 +1,17 @@
+import { existsSync } from 'node:fs';
 import { resolveRegion, setRegion } from '@workspace/core';
 import { PgStore } from '@workspace/storage-remote';
 import { buildServer } from './app';
 import { ConfigError, loadConfig } from './config';
 import { createFileStorage } from './files';
+import { resealPlainSecrets } from './plugins/secrets';
+
+/** Is this listen address reachable from this computer only? */
+const isLoopback = (host: string) =>
+  host === 'localhost' || host === '::1' || /^127\.\d+\.\d+\.\d+$/.test(host);
+
+/** In a container, listening everywhere is only inside it: the compose file decides more. */
+const inContainer = () => existsSync('/.dockerenv') || !!process.env.KUBERNETES_SERVICE_HOST;
 
 /** Stop accepting work, finish what's in flight, then close the database. */
 const SHUTDOWN_TIMEOUT_MS = 10_000;
@@ -25,7 +34,16 @@ async function main(): Promise<void> {
   });
   const version = await store.migrate();
   app.log.info({ schema: version }, 'database ready');
+  // Credentials older versions kept as given are sealed now (buildServer made sure of a key).
+  const resealed = await resealPlainSecrets(store, config.plugins.secretsKey!);
+  if (resealed) app.log.info({ count: resealed }, 'sealed stored app credentials');
   await app.listen({ host: config.host, port: config.port });
+  if (!isLoopback(config.host) && !inContainer()) {
+    app.log.warn(
+      { host: config.host },
+      'listening on every network this computer is on; set HOST=127.0.0.1 unless a reverse proxy or firewall is in front',
+    );
+  }
   if (app.ssh) {
     const port = await app.ssh.start();
     app.log.info({ port, fingerprint: app.ssh.fingerprint }, 'ssh gateway listening');

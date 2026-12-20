@@ -137,6 +137,8 @@ export const IPC = {
   agentsChange: 'agents:change',
   /** Members, invites, groups and the profile, on the synced workspace's server. */
   syncTeam: 'sync:team',
+  /** Connect one's account to an app with the browser (loopback sign-in): who signed in. */
+  connectedSignIn: 'connected:signIn',
   /** Automations this device runs (a workspace that isn't synced): an automation's runs. */
   automationRuns: 'automations:runs',
   automationSecret: 'automations:secret',

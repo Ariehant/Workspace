@@ -1,6 +1,7 @@
 import { clampZoom, stepZoom } from '@workspace/core';
 import type { SqliteStore } from '@workspace/storage-local';
-import { ipcMain, type BrowserWindow as Window, type Input } from 'electron';
+import { type BrowserWindow as Window, type Input } from 'electron';
+import { ipcHandle, ipcOn } from './ipc-guard';
 import { IPC } from '../shared/ipc';
 
 const SETTING = 'ui.zoom';
@@ -57,8 +58,8 @@ export function createZoom(store: SqliteStore): Zoom {
   const zoomOut = () => set(stepZoom(factor, 'out'));
   const reset = () => set(1);
 
-  ipcMain.handle(IPC.zoomGet, () => factor);
-  ipcMain.on(IPC.zoomSet, (_event, next: unknown) => {
+  ipcHandle(IPC.zoomGet, () => factor);
+  ipcOn(IPC.zoomSet, (_event, next: unknown) => {
     if (typeof next === 'number') set(next);
   });
 

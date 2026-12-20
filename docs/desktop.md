@@ -341,7 +341,7 @@ The page keeps a pointer: the file's name, size and date, and where it is.
 
 Google Drive is one of your server's [integrations](integrations.md): once your workspace syncs
 with a server and Drive is turned on there, connect your Google account in Settings →
-**Integrations**. Then a Drive link you paste shows a preview, `/` → **From an integration**
+**Integrations**. Then a Drive link you paste becomes a chip, `/` → **From your apps**
 inserts from Drive, and **Ctrl+K** searches it too. The desktop doesn't sign in to Google on its
 own.
 

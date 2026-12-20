@@ -5,7 +5,8 @@
  */
 import type { DocManager, SqliteStore } from '@workspace/storage-local';
 import type { BrowserWindow } from 'electron';
-import { Notification, app, globalShortcut, ipcMain } from 'electron';
+import { Notification, app, globalShortcut } from 'electron';
+import { ipcHandle, ipcOn } from './ipc-guard';
 import {
   IPC,
   type DesktopChange,
@@ -300,10 +301,10 @@ export class DesktopService {
 }
 
 export function registerDesktopIpc(desktop: DesktopService): void {
-  ipcMain.handle(IPC.desktopGet, () => desktop.info());
-  ipcMain.handle(IPC.desktopSet, (_event, value: unknown) => {
+  ipcHandle(IPC.desktopGet, () => desktop.info());
+  ipcHandle(IPC.desktopSet, (_event, value: unknown) => {
     const change = parseDesktopChange(value);
     return change ? desktop.set(change) : desktop.info();
   });
-  ipcMain.on(IPC.captureOpen, () => desktop.openCapture());
+  ipcOn(IPC.captureOpen, () => desktop.openCapture());
 }

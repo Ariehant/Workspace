@@ -188,3 +188,35 @@ describe('commands on the block', () => {
     expect(ids).toEqual(CONVERTIBLE_BLOCKS.map((b) => b.id));
   });
 });
+
+describe('from your apps', () => {
+  const appsEditor = (integrations: unknown, pickApp: unknown = null) =>
+    ({
+      storage: { uiBridge: { ref: { current: { services: { integrations }, pickApp } } } },
+      state: { selection: { $from: { parent: { textContent: '' } } } },
+      extensionManager: { extensions: [] },
+      view: { coordsAtPos: () => ({ left: 0, right: 0, top: 0, bottom: 0 }) },
+    }) as unknown as Editor;
+
+  it('is offered where apps are connected, and inserts a chip (AI context inserts nothing)', async () => {
+    globalThis.DOMRect ??= class {
+      constructor(
+        public x = 0,
+        public y = 0,
+        public width = 0,
+        public height = 0,
+      ) {}
+    } as unknown as typeof DOMRect;
+    const ids = (e: Editor, q: string) => searchBlocks(q, slashBlocks(e, q)).map((b) => b.id);
+    expect(ids(appsEditor(undefined), 'github')).not.toContain('fromIntegration');
+    const item = { id: 'x', title: 'Doc', app: 'Google Drive', catalogKey: 'google-drive' };
+    let as = 'chip';
+    const editor = appsEditor({ apps: () => [] }, async () => ({ item, as }));
+    expect(ids(editor, 'drive')).toContain('fromIntegration');
+    const block = slashBlocks(editor, 'apps').find((b) => b.id === 'fromIntegration')!;
+    expect(block.title).toBe('From your apps');
+    expect(await block.prepare!(editor)).toEqual({ item });
+    as = 'context';
+    expect(await block.prepare!(editor)).toBeNull();
+  });
+});

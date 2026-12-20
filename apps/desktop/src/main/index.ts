@@ -12,16 +12,8 @@ import {
 } from '@workspace/storage-local';
 import { unzipSync } from 'fflate';
 import { limitPermissions } from '@workspace/hub/permissions';
-import {
-  BrowserWindow,
-  Menu,
-  app,
-  ipcMain,
-  nativeTheme,
-  powerMonitor,
-  session,
-  shell,
-} from 'electron';
+import { BrowserWindow, Menu, app, nativeTheme, powerMonitor, session, shell } from 'electron';
+import { ipcHandle } from './ipc-guard';
 import { IPC, type ThemeSource } from '../shared/ipc';
 import { createAutomations } from './automations';
 import { CAPTURE_ARG, DesktopService, HIDDEN_ARG, registerDesktopIpc } from './desktop';
@@ -437,19 +429,19 @@ const serverAuto = new ServerAutomation({
   server: localServer,
   onStatus: () => desktop?.refresh(),
 });
-ipcMain.handle(IPC.localServerCheck, async () => {
+ipcHandle(IPC.localServerCheck, async () => {
   const info = await localServer.check();
   serverAuto.report(info);
   return info;
 });
-ipcMain.handle(IPC.localServerSetup, async () => {
+ipcHandle(IPC.localServerSetup, async () => {
   const result = await localServer.setup();
   // A new server takes the chosen "start with the computer".
   if ('ok' in result) await localServer.setRestartPolicy(serverAuto.get().withComputer);
   void serverAuto.tick();
   return result;
 });
-ipcMain.handle(IPC.localServerControl, async (_e, action: unknown) => {
+ipcHandle(IPC.localServerControl, async (_e, action: unknown) => {
   if (action !== 'start' && action !== 'stop' && action !== 'restart') {
     return { error: 'Unknown action' };
   }
@@ -457,18 +449,18 @@ ipcMain.handle(IPC.localServerControl, async (_e, action: unknown) => {
   void serverAuto.tick();
   return result;
 });
-ipcMain.handle(IPC.localServerAutoGet, () => serverAuto.get());
-ipcMain.handle(IPC.localServerAutoSet, (_e, next: unknown) => serverAuto.set(next));
+ipcHandle(IPC.localServerAutoGet, () => serverAuto.get());
+ipcHandle(IPC.localServerAutoSet, (_e, next: unknown) => serverAuto.set(next));
 // Teammates over SSH: the gateway's settings and the router's port mapping (UPnP).
 const teammatesSsh = new TeammatesSshControl({ store, server: localServer });
-ipcMain.handle(IPC.localServerSshGet, () => teammatesSsh.get());
-ipcMain.handle(IPC.localServerSshSet, (_e, next: unknown) => teammatesSsh.set(next));
+ipcHandle(IPC.localServerSshGet, () => teammatesSsh.get());
+ipcHandle(IPC.localServerSshSet, (_e, next: unknown) => teammatesSsh.set(next));
 // Through a VPS of yours: set up once with its login (not kept), removed, checked.
-ipcMain.handle(IPC.localServerRelaySet, (_e, setup: unknown) =>
+ipcHandle(IPC.localServerRelaySet, (_e, setup: unknown) =>
   isRemoteSetup(setup) ? teammatesSsh.setRelay(setup) : { error: 'Invalid request' },
 );
-ipcMain.handle(IPC.localServerRelayRemove, () => teammatesSsh.removeRelay());
-ipcMain.handle(IPC.localServerRelayCheck, () => teammatesSsh.checkRelay());
+ipcHandle(IPC.localServerRelayRemove, () => teammatesSsh.removeRelay());
+ipcHandle(IPC.localServerRelayCheck, () => teammatesSsh.checkRelay());
 registerPresence(sync);
 registerNotifications(sync, store, manager, reminders);
 registerUpdates(store);

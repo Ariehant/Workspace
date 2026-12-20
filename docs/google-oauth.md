@@ -14,8 +14,10 @@ own). This page is the one-time setup of that client, and getting it verified by
 Sensitive scopes need Google's verification before anyone outside your test users can sign in.
 The calendar asks for no _restricted_ scope, so no security assessment is needed.
 
-The Workspace app itself doesn't sign in to Google: Google Drive is one of the server's
-integrations, with a client each server's owner registers ([how](integrations.md#registering-workspace-with-slack-or-google)).
+Google Drive and Gmail in the Workspace app are the server's integrations: they sign in with
+Workspace's own desktop-type client (a separate one from the calendar's), set up as in
+[OAuth apps](oauth-apps.md), or a client the server's owner brings
+([how](integrations.md#bring-your-own-oauth-app-advanced--self-hosted)).
 
 ## 1. The project and the client
 

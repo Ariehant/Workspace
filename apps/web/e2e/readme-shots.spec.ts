@@ -3,8 +3,9 @@
  * writes a page in the person's workspace, and is listed in Settings → Integrations with another
  * one that may only read. And integrations: an issue tracker (a stand-in, a token of one's own),
  * another Workspace (OAuth) and Linear turned on in Settings → Integrations; a button that files
- * a page as an issue; `/` From an integration; Quick find in one's apps; and a link's preview
- * read by the app it belongs to. Skipped unless asked for (build the web app first):
+ * a page as an issue; `/` From your apps (a chip, its hover card, a pill of AI context); Quick
+ * find in one's apps; a link's preview read by the app it belongs to; and the Activity.
+ * Skipped unless asked for (build the web app first):
  *
  *   README_SHOTS=../../docs/images npx playwright test e2e/readme-shots.spec.ts
  */
@@ -425,29 +426,47 @@ test('integrations: apps turned on and connected, a button, `/`, Quick find and 
   await lin.mouse.click(1380, 860);
   await shot(lin, 'integration-answer');
 
-  // `/` From an integration: related issues, from a search, as a list in the page.
+  // `/` From your apps: one search box, app pills, results grouped by app; Enter puts a chip
+  // in the text, and hovering the chip shows what it is.
   await editor.click();
   await lin.keyboard.press('Control+End');
   await lin.keyboard.press('Enter');
-  await lin.keyboard.type('Related issues:');
-  await lin.keyboard.press('Enter');
-  await lin.keyboard.type('/integration');
+  await lin.keyboard.type('Related: ');
+  await lin.keyboard.type('/your apps');
   await lin
     .getByTestId('slash-menu')
-    .getByRole('option', { name: /From an integration/ })
+    .getByRole('option', { name: /From your apps/ })
     .click();
-  const insert = lin.getByTestId('integration-insert');
-  await insert.getByRole('button', { name: 'Issue tracker' }).click();
-  await insert.getByLabel('Search your apps').fill('gripper');
-  const hits = insert.getByTestId('integration-hit');
+  const picker = lin.getByTestId('smart-picker');
+  await picker.getByLabel('Search your apps').fill('gripper');
+  const hits = picker.getByTestId('smart-picker-item');
+  await expect(hits.filter({ hasText: '#40' })).toHaveCount(1, { timeout: 15_000 });
+  await picker.getByRole('tab', { name: 'Issue tracker' }).click();
   await expect(hits).toHaveCount(3, { timeout: 15_000 });
   await shot(lin, 'integration-insert');
   await hits.filter({ hasText: '#40 Recalibrate' }).click();
-  // Its card, from what the search said (the title and its line).
-  await expect(editor.getByTestId('bookmark').first()).toContainText(
-    '#40 Recalibrate the gripper after the wrist swap',
-  );
-  await expect(editor.getByTestId('bookmark').first()).toContainText('Offsets drifted by 2 mm');
+  const chip = editor.getByTestId('app-chip').first();
+  await expect(chip).toContainText('#40 Recalibrate the gripper after the wrist swap');
+  await chip.hover();
+  await expect(lin.getByTestId('app-card')).toBeVisible({ timeout: 15_000 });
+  await shot(lin, 'integration-chip');
+  await lin.mouse.move(0, 0);
+
+  // Shift+Enter: pinned as AI context instead (a pill above the page for AI apps to read).
+  await editor.click();
+  await lin.keyboard.press('Control+End');
+  await lin.keyboard.press('Enter');
+  await lin.keyboard.type('/your apps');
+  await lin
+    .getByTestId('slash-menu')
+    .getByRole('option', { name: /From your apps/ })
+    .click();
+  await picker.getByLabel('Search your apps').fill('gripper');
+  await expect(hits.filter({ hasText: '#41' })).toHaveCount(1, { timeout: 15_000 });
+  await hits.filter({ hasText: '#41' }).click({ modifiers: ['Shift'] });
+  await expect(lin.getByTestId('context-pill')).toHaveCount(1);
+  await lin.mouse.click(1380, 860);
+  await shot(lin, 'ai-context');
 
   // A link to this page, as a bookmark: its preview read by the app it belongs to.
   const pageId = await lin
@@ -456,7 +475,8 @@ test('integrations: apps turned on and connected, a button, `/`, Quick find and 
     .first()
     .getAttribute('data-page-id');
   const pageLink = `${new URL(lin.url()).origin}${new URL(lin.url()).pathname}#page=${pageId}`;
-  await lin.keyboard.press('Enter');
+  await editor.click();
+  await lin.keyboard.press('Control+End');
   await lin.keyboard.press('Enter');
   await lin.keyboard.type('/bookmark');
   await expect(lin.getByTestId('slash-menu').getByRole('option').first()).toBeVisible();
@@ -476,6 +496,15 @@ test('integrations: apps turned on and connected, a button, `/`, Quick find and 
   await expect(lin.getByTestId('quick-find-app-result').first()).toBeVisible({ timeout: 15_000 });
   await expect(lin.getByTestId('quick-find-app-result')).toContainText([/#38/, /#40/, /#41/]);
   await shot(lin, 'integration-quick-find');
+  await lin.keyboard.press('Escape');
+
+  // Settings → Integrations → Activity: what was connected and read, and when.
+  await lin.keyboard.press('Control+,');
+  await lin.getByRole('tab', { name: 'Integrations' }).click();
+  const activity = lin.getByTestId('integrations-activity');
+  await expect(activity.getByTestId('activity-event').first()).toBeVisible({ timeout: 15_000 });
+  await activity.scrollIntoViewIfNeeded();
+  await shot(lin, 'integrations-activity');
   await context.close();
   await tracker.close();
 });
