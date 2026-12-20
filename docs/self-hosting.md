@@ -500,6 +500,16 @@ Desktops sync pages with the server when their person asks (**Sync now**), throu
 on their computer; between syncs each keeps one signal connection open, for presence and
 notifications. So the server sees a burst of updates per sync rather than a steady stream.
 
+## Uninstall
+
+The [uninstaller](uninstall.md) removes a server set up with `install.sh` (its containers, its
+volumes, so its database and attachments too, its image and `/opt/workspace`) along with the
+desktop apps, if they're here. Back up first; `--keep-data` keeps the volumes and settings.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Ariehant/Workspace/main/infra/uninstall.sh | bash
+```
+
 ## Running under systemd
 
 The containers start again at boot on their own (Docker's restart policy). To have systemd

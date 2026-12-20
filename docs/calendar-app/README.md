@@ -37,6 +37,10 @@ and releases; from a release, releases only. From the project's apt repository (
 [Install](../desktop.md#install) in the Workspace guide, then `sudo apt install
 workspace-calendar`), it also updates with the system.
 
+**Uninstall:** `sudo apt remove workspace-calendar`; your calendars stay in
+`~/.config/Workspace Calendar`. The [uninstaller](../uninstall.md) removes both apps, a server on
+this computer and all their data in one command.
+
 ## Connect Workspace
 
 ### Workspace on this computer

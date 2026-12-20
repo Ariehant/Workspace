@@ -28,6 +28,8 @@ Settings → **Integrations** → _Turn on more apps_ lists the directory, under
 on an app. Each one comes with its vendor's MCP address, which you can change under its settings,
 as vendors sometimes move them.
 
+<img src="images/integration-directory.png" alt="Settings, Integrations: the directory of apps under Google Workspace, Microsoft 365 and More apps, with a search box" width="720">
+
 How an app signs people in decides what you do when you turn it on:
 
 | Apps                                                                                             | Signs in with                              | When you turn it on                                                                      |
@@ -272,6 +274,8 @@ first level. Then:
   folder, a label), and **Shift+Enter** pins it as [AI context](#ai-context).
 
 <img src="images/integration-drilldown.png" alt="The insert box opened from @github, at GitHub › AReX-Drone › Branches: main, pid-tuning and gps-failsafe, each with a › to open it, and the keys below" width="720">
+
+<img src="images/integration-onedrive.png" alt="The insert box opened from @onedrive, at OneDrive › My files › Gripper v3: the CAD and Firmware folders, each with a › to open it, then its Word, PowerPoint and Excel files" width="720">
 
 | App                                | Levels                                                                                                                |
 | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
