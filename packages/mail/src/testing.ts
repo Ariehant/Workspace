@@ -24,6 +24,8 @@ export interface FakeThread {
   id: string;
   subject: string;
   inbox: boolean;
+  /** The person's own labels (Gmail) or folders (Outlook) it is in. */
+  labels?: string[];
   messages: FakeMessage[];
 }
 
@@ -244,10 +246,33 @@ export async function startFakeMail(): Promise<FakeMail> {
     const method = req.method ?? 'GET';
     if (method === 'GET' && path === '/profile')
       return json(res, 200, { emailAddress: account.email });
+    if (method === 'GET' && path === '/labels') {
+      const own = [...new Set(account.threads.flatMap((t) => t.labels ?? []))];
+      return json(res, 200, {
+        labels: [
+          ...[
+            'INBOX',
+            'SENT',
+            'STARRED',
+            'IMPORTANT',
+            'SPAM',
+            'TRASH',
+            'DRAFT',
+            'CATEGORY_SOCIAL',
+          ].map((id) => ({ id, name: id, type: 'system' })),
+          ...own.map((name) => ({ id: `Label_${name}`, name, type: 'user' })),
+        ],
+      });
+    }
     if (method === 'GET' && path === '/threads') {
       const q = url.searchParams.get('q')?.toLowerCase();
+      const label = url.searchParams.get('labelIds') ?? 'INBOX';
+      const inLabel = (t: FakeThread) =>
+        label === 'INBOX'
+          ? t.inbox
+          : label.startsWith('Label_') && (t.labels ?? []).includes(label.slice(6));
       const all = account.threads
-        .filter((t) => t.inbox && (!q || JSON.stringify(t).toLowerCase().includes(q)))
+        .filter((t) => inLabel(t) && (!q || JSON.stringify(t).toLowerCase().includes(q)))
         .sort((a, b) => b.messages.at(-1)!.date.localeCompare(a.messages.at(-1)!.date));
       const size = Number(url.searchParams.get('maxResults') ?? 25);
       const start = Number(url.searchParams.get('pageToken') ?? 0);
@@ -349,16 +374,48 @@ export async function startFakeMail(): Promise<FakeMail> {
         userPrincipalName: account.email,
       });
     }
-    if (
-      method === 'GET' &&
-      (path === '/me/mailFolders/inbox/messages' || path === '/me/messages')
-    ) {
-      const inbox = path.includes('inbox');
+    const WELL_KNOWN: Record<string, string> = {
+      inbox: 'Inbox',
+      sentitems: 'Sent Items',
+      archive: 'Archive',
+      deleteditems: 'Deleted Items',
+      junkemail: 'Junk Email',
+      drafts: 'Drafts',
+      outbox: 'Outbox',
+    };
+    const own = [...new Set(account.threads.flatMap((t) => t.labels ?? []))];
+    if (method === 'GET' && path === '/me/mailFolders') {
+      return json(res, 200, {
+        value: [
+          ...Object.entries(WELL_KNOWN).map(([k, displayName]) => ({
+            id: `fld-${k}`,
+            displayName,
+          })),
+          { id: 'fld-hidden', displayName: 'Conversation History', isHidden: true },
+          ...own.map((name) => ({ id: `fld-user-${name}`, displayName: name })),
+        ],
+      });
+    }
+    let folder = /^\/me\/mailFolders\/([^/]+)$/.exec(path);
+    if (method === 'GET' && folder) {
+      const name = decodeURIComponent(folder[1]!);
+      if (!WELL_KNOWN[name]) return json(res, 404, { error: { code: 'ErrorFolderNotFound' } });
+      return json(res, 200, { id: `fld-${name}`, displayName: WELL_KNOWN[name] });
+    }
+    folder = /^\/me\/mailFolders\/([^/]+)\/messages$/.exec(path);
+    if (method === 'GET' && (folder || path === '/me/messages')) {
+      const id = folder ? decodeURIComponent(folder[1]!) : null;
+      const inbox = id === 'inbox' || id === 'fld-inbox';
+      const userFolder = id?.startsWith('fld-user-') ? id.slice(9) : null;
+      if (id && !inbox && !userFolder) return json(res, 200, { value: [] }); // other well-known folders: empty here
       const conversation = conversationFilter(url);
       const search = url.searchParams.get('$search')?.replace(/"/g, '').toLowerCase();
       const list = all
         .filter(
-          ({ t }) => (!inbox || t.inbox) && (conversation === undefined || t.id === conversation),
+          ({ t }) =>
+            (!inbox || t.inbox) &&
+            (!userFolder || (t.labels ?? []).includes(userFolder)) &&
+            (conversation === undefined || t.id === conversation),
         )
         .filter(
           ({ t, m }) =>

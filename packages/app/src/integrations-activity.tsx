@@ -16,6 +16,7 @@ const WORDS: Record<ConnectedEventInfo['action'], string> = {
   refused: 'Sign-in refused',
   needs_auth: 'Needs a new sign-in',
   search: 'Searched',
+  browse: 'Browsed',
   preview: 'Read a preview',
   context: 'Read for AI',
 };

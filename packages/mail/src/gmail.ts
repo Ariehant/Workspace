@@ -13,6 +13,7 @@ import type {
   MailAddress,
   MailApi,
   MailApiOptions,
+  MailLabel,
   MailMessage,
   MailThread,
   MailThreadSummary,
@@ -102,6 +103,15 @@ function summary(t: GmailThread): MailThreadSummary {
 }
 
 /** Gmail through the Gmail API (scope gmail.modify: read, label and send). */
+/** The system labels worth browsing, in this order (categories, spam, trash, drafts are left out). */
+const GMAIL_SYSTEM = ['INBOX', 'STARRED', 'IMPORTANT', 'SENT'];
+const GMAIL_NAMES: Record<string, string> = {
+  INBOX: 'Inbox',
+  STARRED: 'Starred',
+  IMPORTANT: 'Important',
+  SENT: 'Sent',
+};
+
 export function gmail(options: MailApiOptions): MailApi {
   const { request } = jsonClient(options, GMAIL_API);
   let me: MailAddress | null = null;
@@ -115,9 +125,9 @@ export function gmail(options: MailApiOptions): MailApi {
       return me;
     },
 
-    async threads({ cursor, query, limit = 25 } = {}) {
+    async threads({ cursor, query, limit = 25, label } = {}) {
       const params = new URLSearchParams({
-        labelIds: 'INBOX',
+        labelIds: label || 'INBOX',
         maxResults: String(Math.min(limit, 50)),
       });
       if (cursor) params.set('pageToken', cursor);
@@ -132,6 +142,21 @@ export function gmail(options: MailApiOptions): MailApi {
         request<GmailThread>('GET', `/threads/${encodeURIComponent(t.id)}?${meta}`),
       );
       return { threads: threads.map(summary), next: list.nextPageToken ?? null };
+    },
+
+    async labels() {
+      const { labels = [] } = await request<{
+        labels?: { id: string; name: string; type?: string }[];
+      }>('GET', '/labels');
+      const system = labels
+        .filter((l) => l.type === 'system' && GMAIL_SYSTEM.includes(l.id))
+        .sort((a, b) => GMAIL_SYSTEM.indexOf(a.id) - GMAIL_SYSTEM.indexOf(b.id))
+        .map((l): MailLabel => ({ id: l.id, name: GMAIL_NAMES[l.id] ?? l.name, kind: 'system' }));
+      const own = labels
+        .filter((l) => l.type !== 'system')
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map((l): MailLabel => ({ id: l.id, name: l.name, kind: 'user' }));
+      return [...system, ...own];
     },
 
     async thread(id) {

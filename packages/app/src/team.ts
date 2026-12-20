@@ -260,6 +260,7 @@ export interface ConnectedEventInfo {
     | 'needs_auth'
     | 'search'
     | 'preview'
+    | 'browse'
     | 'context';
   detail: string | null;
   /** Reads in the same minute count as one line. */
