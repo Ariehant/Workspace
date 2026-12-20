@@ -18,7 +18,7 @@ napi-rs (desktop, hub), WASM (web), or as a process (the SSH gateway).
 | `fast/` + `crates/ws-fast` | C++20 (hardened) + Rust | FastCDC content-defined chunking, with a pure-Rust twin | ✅ ASan/UBSan, libFuzzer, clang-tidy, C++ ≡ Rust property tests; Rust is the default (see below) |
 | `crates/ws-sync` | Rust, no `unsafe` | The sync hub of main's `packages/sync` (`SyncHub`), over plain Yjs or sealed updates for a blind server; a bounded Yjs update validator in front of `yrs` | ✅ 17 hub tests, Yjs vectors from main's `yjs` (3,500 cases), a fuzz target; blind-server policy |
 | `crates/ws-hub` | Rust, no `unsafe` | The local hub as a daemon on 127.0.0.1 (axum): sync, attachments, `hub.json`/`hub.lock`, idle exit; its log and attachments in the encrypted store | ✅ token + `Host` checks, encryption-at-rest and shutdown tests; E2E "Sync now" through a blind server, with removal, forgery and bad-Yjs tests |
-| `go/sshgate` | Go | The SSH gateway and VPS relay on `x/crypto/ssh`, as an unprivileged process | Phase 4 |
+| `go/sshgate` | Go | The SSH gateway and VPS relay on `x/crypto/ssh`, as an unprivileged process; asks the server about keys and invites over a MACed Unix-socket API | ✅ refusals (shell, exec, other destinations, reverse forwards), invite once, revocation cuts tunnels, rate limits; real OpenSSH `sshd` as the VPS and `ssh` as a client |
 | `crates/ws-ffi` | Rust → C ABI | One header for Go, C++, Node (napi-rs) and WASM | Phase 5 |
 
 ## Build and test
@@ -40,6 +40,17 @@ OS keyring):
 
 ```sh
 cargo run -p ws-hub --release -- --dir /tmp/hub --port 0 < secret.hex
+```
+
+The SSH gateway is a Go module (Go 1.26 or newer; the relay tests use OpenSSH's `sshd` and
+`ssh` when installed):
+
+```sh
+cd go/sshgate
+go vet ./... && go test -race ./...
+go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+go build ./cmd/sshgate   # then: sshgate --listen :2222 --host-key … --upstream 127.0.0.1:PORT --auth-socket … < secret.hex
 ```
 
 The C/C++ side builds with CMake presets (`release` clang, `gcc`, `sanitize` ASan+UBSan,

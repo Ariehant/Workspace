@@ -65,6 +65,27 @@ are on this branch; none of them is in the app yet (see the README's status tabl
   member can't crash or bloat other members' hubs through the server. The server can refuse
   forged pushes and pushes from removed devices (old epoch) without reading anything. The
   token goes only to a server on the same computer until the link has TLS.
+- **go/sshgate** (the SSH gateway and VPS relay, as their own unprivileged process) lets a
+  connection do one thing: open a forward to the destination `workspace`, which goes to the
+  server's loopback HTTP port. Shells, commands, subsystems, other destinations, Unix sockets
+  and reverse forwards are all refused, and every request inside still needs the person's
+  sign-in. It signs in registered keys (ed25519, ECDSA, RSA of 2048 bits or more; no SHA-1
+  signatures) of people still allowed in, checked only after the signature, and invite tokens
+  for user `invite`, one connection per invite at a time, for 15 minutes at most. Ten failed
+  sign-ins in ten minutes make an address wait, and an address may hold only ten connections
+  that haven't signed in, each for 30 seconds. Revoking a key, a person or an invite closes
+  their connections and the forwards inside them at once, and every connection is checked
+  again each minute. Who signed in is read from the permissions the SSH library kept for the
+  key that actually succeeded, not from the last key the client asked about. The host key is
+  ed25519, made once at 0600 and refused if anyone else may read it, and teammates pin it from
+  the invite code. The gateway never sees the database: it asks the server over a Unix socket,
+  with every request and answer (and every revocation event) MACed with a shared secret that
+  is never sent, so a local process that reaches or squats the socket can neither ask nor
+  answer for the other side, and replays are refused. Invites are looked up by the SHA-256 of
+  their token; the token stays in the gateway. The relay pins the VPS's host key before
+  offering its key; on the VPS both keys are `restrict`ed to one loopback port, so the VPS
+  passes along only ciphertext and can't sign anyone in. Tested against OpenSSH: its `sshd`
+  as the VPS (the restrictions hold) and its `ssh` client against the gateway.
 - **fast/ and ws-fast**: C/C++ is built hardened, fuzzed with libFuzzer, and run under ASan and
   UBSan in CI. Its Rust wrapper passes exact lengths and clamps what comes back, and property
   tests check it gives the same answers as the pure-Rust code. It is off by default (see the

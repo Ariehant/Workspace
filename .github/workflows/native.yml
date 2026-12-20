@@ -1,6 +1,6 @@
 name: native
 
-# The secure-core branch: Rust and C/C++ (and later Go) parts, checked on every push.
+# The secure-core branch: its Rust, C/C++ and Go parts, checked on every push.
 on:
   push:
   pull_request:
@@ -149,3 +149,36 @@ jobs:
       - run: node tools/gen-yjs-vectors.mjs main
       - name: The vectors in this branch are what main makes
         run: git diff --exit-code -- testdata/proto testdata/yjs
+
+  go:
+    name: Go (gofmt, vet, staticcheck, race tests, govulncheck)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: go/sshgate
+    env:
+      # The relay and OpenSSH-client tests must run here, not skip.
+      SSHGATE_REQUIRE_SSHD: "1"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          # The newest Go, so govulncheck judges the standard library we'd ship with.
+          go-version: stable
+          check-latest: true
+          cache-dependency-path: go/sshgate/go.sum
+      - name: OpenSSH (sshd plays the VPS in the relay tests)
+        run: |
+          if [ ! -x /usr/sbin/sshd ]; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends openssh-server
+          fi
+          /usr/sbin/sshd -V 2>&1 | head -1
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then echo "$unformatted"; exit 1; fi
+      - run: go mod verify
+      - run: go vet ./...
+      - run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+      - run: go test -race -count=1 ./...
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
