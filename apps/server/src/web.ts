@@ -47,7 +47,9 @@ export function webApp(app: FastifyInstance, webDir: string | null) {
       // On top of the app's own policy (a <meta> in index.html, apps/web/vite.config.ts), what
       // only a header can say; browsers enforce both.
       .header('content-security-policy', APP_CSP)
-      .header('referrer-policy', 'strict-origin-when-cross-origin')
+      // Images and links of other sites (avatars, site icons, a page's links) don't tell them
+      // this server's address; embeds that need one set their own (embedFrame).
+      .header('referrer-policy', 'no-referrer')
       .sendFile('index.html', { cacheControl: false });
   app.get('/', (_request, reply) => page(reply));
   app.setNotFoundHandler((request, reply) => {

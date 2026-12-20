@@ -115,7 +115,7 @@ async function turnOn(page: Page, name: string) {
   const apps = page.getByTestId('integrations');
   await apps
     .getByTestId('integration-directory')
-    .getByRole('button', { name: `Turn on ${name}` })
+    .getByRole('button', { name: `Turn on ${name}`, exact: true })
     .click();
   const form = apps.getByTestId('turn-on-app');
   await expect(form).toContainText('/api/mail/oauth/callback');
