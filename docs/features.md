@@ -409,9 +409,12 @@ No AI is built in: nothing is sent to an AI service unless you connect one. The
 
 ## Integrations
 
-- **A directory of apps,** like ChatGPT's and Claude's connectors: GitHub, Slack, Google Drive,
-  Linear, Notion, Jira & Confluence, Asana, Sentry and another Workspace, each with its MCP
-  address filled in, or any other MCP server by its address. Owners and admins turn an app on,
+- **A directory of apps,** like ChatGPT's and Claude's connectors, grouped and searchable:
+  **Google Workspace** (Drive, Gmail, Docs, Sheets, Slides, Calendar, Chat, Tasks), **Microsoft
+  365** (Outlook, OneDrive, SharePoint, Teams, Outlook Calendar, To Do, OneNote, over Microsoft
+  Graph) and **more apps** (GitHub, GitLab, Slack, Linear, Notion, Jira & Confluence, Asana,
+  Sentry, Dropbox, Box, ClickUp, monday.com, Airtable, HubSpot, Hugging Face, another Workspace),
+  each with its MCP address filled in, or any other MCP server by its address. Owners and admins turn an app on,
   choose who may use it (members, or owners and admins), and turn off tools they don't want used.
   Slack needs a client ID and secret registered with it once; anyone can bring their own OAuth
   app under Advanced.
@@ -431,8 +434,9 @@ No AI is built in: nothing is sent to an AI service unless you connect one. The
 - **`/` From your apps** (and `@`): a small search box with a pill per app, every app searched
   at once, results grouped by app (icon, title, one line); Enter inserts a chip.
 - **Drill down, level by level** (like Google Chat's smart chips): `@github` → a repository →
-  Branches → `main`; Drive folders → files; Notion pages → databases → rows; Gmail and Outlook
-  accounts → labels → threads → messages. → or Tab opens, ← or Backspace goes back, and Enter
+  Branches → `main`; Drive and OneDrive folders → files; Notion pages → databases → rows; Gmail
+  and Outlook accounts → labels → threads → messages; Slack channels → threads; Sheets → tabs;
+  Teams → channels; every other app, a custom MCP server too, from its own list tools. → or Tab opens, ← or Backspace goes back, and Enter
   tags at any level; the chip shows the path (`AReX-Drone › main`)
   ([guide](integrations.md#drill-down-into-an-app)).
 - **AI context:** Shift+Enter in that box pins the thing above the page instead; AI apps read

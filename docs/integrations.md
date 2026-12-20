@@ -2,8 +2,11 @@
 
 Integrations work like ChatGPT's or Claude's connectors, in both directions:
 
-- **Apps Workspace connects to.** GitHub, Slack, Google Drive, Linear, Notion, Jira and
-  Confluence, Asana, Sentry, another Workspace, or any app with an MCP server. Owners and admins
+- **Apps Workspace connects to.** Google Workspace (Drive, Docs, Sheets, Slides, Calendar, Chat,
+  Tasks), Microsoft 365 (OneDrive, SharePoint, Teams, Outlook Calendar, To Do, OneNote), GitHub,
+  GitLab, Slack, Linear, Notion, Jira and Confluence, Asana, Sentry, Dropbox, Box, ClickUp,
+  monday.com, Airtable, HubSpot, Hugging Face, another Workspace, or any app with an MCP server
+  ([the list](#apps-in-the-directory)). Owners and admins
   turn an app on; then **each person connects their own account**, most of them with one
   **Sign in with …** button. Connected apps work inside Workspace in five places: chips for
   their links, `/` and `@` insert, AI context, Quick find, and buttons and automations.
@@ -20,19 +23,22 @@ works from the web app on any computer. You don't need the desktop app or an SSH
 
 ## Turn on an app (owners and admins)
 
-Settings → **Integrations** → _Turn on more apps_ lists the directory. Press **Turn on** on an app.
-Each one comes with its vendor's MCP address, which you can change under its settings, as vendors
-sometimes move them.
+Settings → **Integrations** → _Turn on more apps_ lists the directory, under **Google Workspace**,
+**Microsoft 365** and **More apps**; the search box above it finds an app by name. Press **Turn on**
+on an app. Each one comes with its vendor's MCP address, which you can change under its settings,
+as vendors sometimes move them.
 
 How an app signs people in decides what you do when you turn it on:
 
-| Apps                                                     | Signs in with                     | When you turn it on                                                                    |
-| -------------------------------------------------------- | --------------------------------- | -------------------------------------------------------------------------------------- |
-| Linear, Notion, Jira & Confluence, Asana, Sentry         | Its own sign-in (OAuth)           | Nothing more: Workspace registers itself with the app when someone first connects      |
-| GitHub, Google Drive, Gmail, Outlook                     | **Sign in with browser**          | Nothing more, with Workspace's built-in sign-in ([below](#sign-in-with-browser))       |
-| Slack                                                    | Its own sign-in, with your client | Register Workspace with Slack once, and paste its **client ID and secret** (see below) |
-| Another Workspace                                        | Its own sign-in (OAuth)           | Give that server's MCP address (`https://<its address>/mcp`)                           |
-| **Add an app by its MCP address** (any other MCP server) | OAuth, a token, or nothing        | A name, its address, how people connect, and optionally an OAuth client you registered |
+| Apps                                                                                             | Signs in with                              | When you turn it on                                                                      |
+| ------------------------------------------------------------------------------------------------ | ------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| Linear, Notion, Jira & Confluence, Asana, Sentry, GitLab, Dropbox, ClickUp, monday.com, Airtable | Its own sign-in (OAuth)                    | Nothing more: Workspace registers itself with the app when someone first connects        |
+| GitHub, Gmail, Outlook, Google Drive, Docs, Sheets, Slides, Calendar, Chat, Tasks                | **Sign in with browser**                   | Nothing more, with Workspace's built-in sign-in ([below](#sign-in-with-browser))         |
+| Microsoft 365: OneDrive, SharePoint, Teams, Outlook Calendar, To Do, OneNote                     | **Sign in with Microsoft** (built-in only) | Nothing more; it needs the server's built-in Microsoft sign-in ([below](#microsoft-365)) |
+| Slack, Box, HubSpot                                                                              | Its own sign-in, with your client          | Register Workspace with the app once, and paste its **client ID and secret** (see below) |
+| Hugging Face                                                                                     | A token                                    | Each person pastes a read token                                                          |
+| Another Workspace                                                                                | Its own sign-in (OAuth)                    | Give that server's MCP address (`https://<its address>/mcp`)                             |
+| **Add an app by its MCP address** (any other MCP server)                                         | OAuth, a token, or nothing                 | A name, its address, how people connect, and optionally an OAuth client you registered   |
 
 For each app turned on, **Settings** (the sliders button) has:
 
@@ -79,6 +85,39 @@ with the built-in sign-in turned off, or to use your organization's own app:
 The redirect address is shown next to the fields: `https://<your server>/api/plugins/oauth/callback`.
 The client secret is stored sealed on the server and never shown again; leave it empty to keep it
 when changing other settings. Your own client always wins over the built-in one.
+
+## Apps in the directory
+
+| Family           | Apps                                                                                                                                                           | How Workspace reaches it                                                                             |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Google Workspace | Google Drive, Gmail, Google Docs, Google Sheets, Google Slides, Google Calendar, Google Chat, Google Tasks                                                     | Google's own MCP server for each app (Gmail: its mail API), each asking only for its read-only scope |
+| Microsoft 365    | Outlook, OneDrive, SharePoint, Microsoft Teams, Outlook Calendar, Microsoft To Do, OneNote                                                                     | Microsoft Graph, by the server itself ([below](#microsoft-365))                                      |
+| More apps        | GitHub, GitLab, Slack, Linear, Notion, Jira & Confluence, Asana, Sentry, Dropbox, Box, ClickUp, monday.com, Airtable, HubSpot, Hugging Face, another Workspace | The vendor's remote MCP server                                                                       |
+
+**Google Docs, Sheets and Slides** read a file, but Google's servers for them can't list files: they
+list your files through your **Google Drive** connection, so connect Drive too.
+
+### Microsoft 365
+
+Microsoft's own MCP servers are a preview for Copilot customers, so Workspace serves the Microsoft
+365 apps' tools itself, calling Microsoft Graph as you. They work like any other app: chips for
+their links, `/` and `@` insert, drill-down, AI context, Quick find, buttons and automations.
+Every tool only reads, and each app asks only for its own permission, none of which needs an
+admin's consent:
+
+| App              | Permission (besides `User.Read`, `offline_access`)         | What you get                                                                  |
+| ---------------- | ---------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| OneDrive         | `Files.Read.All`                                           | My files, Shared with me, folders, search; Word, Excel and PowerPoint as text |
+| SharePoint       | `Sites.Read.All`                                           | Sites you follow (or search), their libraries and folders, their pages' text  |
+| Microsoft Teams  | `Team.ReadBasic.All`, `Channel.ReadBasic.All`, `Chat.Read` | Your teams and their channels (as links), your chats and their messages       |
+| Outlook Calendar | `Calendars.Read`                                           | Your calendars, the next two weeks' events, search, an event's notes          |
+| Microsoft To Do  | `Tasks.Read`                                               | Your lists and their open tasks                                               |
+| OneNote          | `Notes.Read`                                               | Notebooks, sections, pages and their text                                     |
+
+Teams channel messages need `ChannelMessage.Read.All`, which an admin must consent to, so they
+aren't read: a channel goes in as a link. The Microsoft 365 apps sign in **only** with the server's
+built-in Microsoft sign-in; a server without one shows them as _Needs this server's Microsoft
+sign-in_ ([for self-hosters](#for-self-hosters)).
 
 ## Connect your account (everyone)
 
@@ -219,7 +258,7 @@ people, pages and dates.
 
 ### Drill down into an app
 
-Some apps can be opened level by level, the way Google Chat's smart chips work. Choose an app's
+Every app can be opened level by level, the way Google Chat's smart chips work. Choose an app's
 pill (or type `@` and its name, such as `@github`, and pick **GitHub ›**) and the box shows its
 first level. Then:
 
@@ -234,13 +273,34 @@ first level. Then:
 
 <img src="images/integration-drilldown.png" alt="The insert box opened from @github, at GitHub › AReX-Drone › Branches: main, pid-tuning and gps-failsafe, each with a › to open it, and the keys below" width="720">
 
-| App             | Levels                                                                                                                |
-| --------------- | --------------------------------------------------------------------------------------------------------------------- |
-| GitHub          | Your repositories → Branches, Issues, Pull requests, Commits, Files → a branch's commits and files → folders → a file |
-| Google Drive    | My Drive, Shared with me → folders → files                                                                            |
-| Notion          | Pages → child pages and databases → a database's rows                                                                 |
-| Gmail / Outlook | Accounts (when you have more than one) → labels or folders → threads → messages                                       |
-| Other apps      | Search only                                                                                                           |
+| App                                | Levels                                                                                                                |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| GitHub                             | Your repositories → Branches, Issues, Pull requests, Commits, Files → a branch's commits and files → folders → a file |
+| Google Drive                       | My Drive, Shared with me → folders → files                                                                            |
+| Notion                             | Pages → child pages and databases → a database's rows                                                                 |
+| Gmail / Outlook                    | Accounts (when you have more than one) → labels or folders → threads → messages                                       |
+| Google Docs / Sheets / Slides      | Documents, spreadsheets or presentations (from Drive) → a spreadsheet's sheets, a presentation's slides               |
+| Google Calendar / Outlook Calendar | Calendars → upcoming events                                                                                           |
+| Google Chat                        | Spaces and chats → messages                                                                                           |
+| Google Tasks / Microsoft To Do     | Lists → tasks                                                                                                         |
+| OneDrive                           | My files, Shared with me → folders, as deep as they go → files                                                        |
+| SharePoint                         | Sites → libraries → folders → files; pages                                                                            |
+| Microsoft Teams                    | Teams → channels; chats → messages                                                                                    |
+| OneNote                            | Notebooks → sections → pages                                                                                          |
+| Slack                              | Channels → messages → a thread's replies                                                                              |
+| Jira & Confluence                  | Sites → Jira projects → issues; Confluence spaces → pages → pages inside, as deep as they go                          |
+| Airtable                           | Bases → tables → records                                                                                              |
+| Dropbox                            | Folders, as deep as they go → files                                                                                   |
+| Another Workspace                  | Pages → pages and databases inside → a database's rows                                                                |
+| Any other app                      | From its own tools (below)                                                                                            |
+
+**Any other app**, including one added by its MCP address, is opened from its tools alone. Its
+read-only tools that list things and need nothing (`list_teams`, `list_projects`) are its first
+level. A thing you open shows the lists its fields fill: a team's `id` fills `list_issues`'s
+`teamId`, so a team opens into _Issues_. A page opens into the pages inside it (`parent_id`), but an
+issue doesn't open into its team's other issues. A thing is read for AI context with a
+`get_<thing>` tool. The directory's apps add hints where their tools are known, and if an app
+renames its tools, this takes over.
 
 A drilled-to chip shows what it's in (`AReX-Drone › main`), and its hover card shows the whole
 path. An AI app reading the page's AI context gets the path too, and contents that suit the level:
@@ -340,7 +400,8 @@ can't change anything in the other app. Only buttons and automations can call to
 
   For MCP servers on your own network, set `PLUGIN_ALLOW_PRIVATE=true`, and `PLUGIN_ALLOW_HTTP=true`
   for plain http. The directory's apps need your server to reach their hosts
-  (`mcp.linear.app`, `mcp.notion.com`, `api.githubcopilot.com`…).
+  (`mcp.linear.app`, `mcp.notion.com`, `api.githubcopilot.com`, `*mcp.googleapis.com`,
+  `graph.microsoft.com`…).
 
 - **Stored sign-ins.** Tokens, OAuth tokens and OAuth clients are stored on the server, always
   sealed with AES-256-GCM. The key is `SECRETS_KEY` (at least 32 characters, for example from
@@ -352,6 +413,12 @@ can't change anything in the other app. Only buttons and automations can call to
   `BUILTIN_OAUTH_<GOOGLE|MICROSOFT|GITHUB>_CLIENT_ID` and `_CLIENT_SECRET` to use your own
   desktop-type apps instead, or `BUILTIN_OAUTH=off` to turn the built-in sign-in off (people then
   need an app's own sign-in or your OAuth client). See [OAuth apps](oauth-apps.md).
+  - **Google Workspace apps** need their MCP service turned on in the Google Cloud project of the
+    OAuth client they sign in with: `docsmcp`, `sheetsmcp`, `slidesmcp`, `calendarmcp`, `chatmcp`
+    and `tasksmcp.googleapis.com`, besides `drivemcp` for Drive.
+  - **Microsoft 365 apps** sign in only with the built-in Microsoft sign-in. With your own
+    `BUILTIN_OAUTH_MICROSOFT_*` app, add the delegated permissions in the table
+    [above](#microsoft-365) to it.
 - **OAuth.** The server follows the MCP authorization spec as a client: protected-resource and
   authorization-server discovery, dynamic client registration (or the client an admin gave),
   PKCE, and refresh.

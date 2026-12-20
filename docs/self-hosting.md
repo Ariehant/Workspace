@@ -382,7 +382,11 @@ OAuth apps, built into the release image: nothing to register. They come back to
 the web app when the server is on the same computer. To use your own desktop-type apps instead,
 set `BUILTIN_OAUTH_GITHUB_CLIENT_ID` and `BUILTIN_OAUTH_GITHUB_CLIENT_SECRET` (and the same for
 `GOOGLE` and `MICROSOFT`); `BUILTIN_OAUTH=off` turns the built-in sign-in off. How to register
-them: [OAuth apps](oauth-apps.md).
+them: [OAuth apps](oauth-apps.md). The Microsoft 365 apps (OneDrive, SharePoint, Teams, Outlook
+Calendar, To Do, OneNote) sign in only this way, so without a Microsoft client they can't be
+turned on; with your own, give it [their permissions](integrations.md#microsoft-365). The Google
+Workspace apps need their MCP services turned on in your Google client's project
+([details](integrations.md#for-self-hosters)).
 
 Your own OAuth clients (Settings → Integrations → an app's settings → **Bring your own OAuth
 app**) come back to `https://<DOMAIN>/api/plugins/oauth/callback`, so `DOMAIN` must be the

@@ -278,7 +278,9 @@ export function pluginRoutes(app: FastifyInstance, ctx: ServerContext) {
       );
     }
     const own =
-      plugin.auth === 'oauth' ? await ctx.plugins.oauthClient(workspaceId, plugin.id) : null;
+      plugin.auth === 'oauth' && app?.signIn !== 'builtin'
+        ? await ctx.plugins.oauthClient(workspaceId, plugin.id)
+        : null;
     if (builtin && !own?.supplied) {
       const redirect = loopbackRedirect(config, CALLBACK_PATH, port);
       if (!redirect) {
