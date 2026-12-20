@@ -19,7 +19,10 @@ napi-rs (desktop, hub), WASM (web), or as a process (the SSH gateway).
 | `crates/ws-sync` | Rust, no `unsafe` | The sync hub of main's `packages/sync` (`SyncHub`), over plain Yjs or sealed updates for a blind server; a bounded Yjs update validator in front of `yrs` | ✅ 17 hub tests, Yjs vectors from main's `yjs` (3,500 cases), a fuzz target; blind-server policy |
 | `crates/ws-hub` | Rust, no `unsafe` | The local hub as a daemon on 127.0.0.1 (axum): sync, attachments, `hub.json`/`hub.lock`, idle exit; its log and attachments in the encrypted store | ✅ token + `Host` checks, encryption-at-rest and shutdown tests; E2E "Sync now" through a blind server, with removal, forgery and bad-Yjs tests |
 | `go/sshgate` | Go | The SSH gateway and VPS relay on `x/crypto/ssh`, as an unprivileged process; asks the server about keys and invites over a MACed Unix-socket API | ✅ refusals (shell, exec, other destinations, reverse forwards), invite once, revocation cuts tunnels, rate limits; real OpenSSH `sshd` as the VPS and `ssh` as a client |
-| `crates/ws-ffi` | Rust → C ABI | One header for Go, C++, Node (napi-rs) and WASM | Phase 5 |
+| `crates/ws-ffi` | Rust → C ABI | One header, `include/ws.h` (cbindgen): devices, scope keys, keyrings, envelopes, sealed updates, bundles, protocol checks; opaque handles, zeroized buffers, status codes, no unwinding into C | ✅ ABI tests under Miri; C11, C++20 (gcc, clang) under ASan + UBSan; header checked current in CI |
+| `go/wsffi` | Go (cgo) | ws.h for Go, with locks so a closed handle is never passed to Rust | ✅ `-race` tests incl. concurrent close |
+| `crates/ws-node` | Rust (napi-rs) | The same crypto as a Node addon, how the desktop and hub would load it | ✅ Node tests |
+| `crates/ws-wasm` | Rust (wasm-bindgen) | The same crypto and protocol checks for the web app (~330 KB) | ✅ Node tests of the WASM build |
 
 ## Build and test
 
@@ -51,6 +54,21 @@ go vet ./... && go test -race ./...
 go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
 go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 go build ./cmd/sshgate   # then: sshgate --listen :2222 --host-key … --upstream 127.0.0.1:PORT --auth-socket … < secret.hex
+```
+
+The C ABI and its callers (`cbindgen 0.29.4` and `wasm-bindgen-cli 0.2.130` from `cargo
+install`):
+
+```sh
+cd crates/ws-ffi && cbindgen --config cbindgen.toml --output include/ws.h && cd ../..
+cargo build -p ws-ffi && g++ -std=c++20 -fsanitize=address,undefined -I crates/ws-ffi/include \
+  crates/ws-ffi/examples/cpp/roundtrip.cpp target/debug/libws_ffi.a -lpthread -ldl -lm && ./a.out
+cargo build -p ws-ffi --release && (cd go/wsffi && go test -race ./...)
+cargo build -p ws-node --release && cp target/release/libws_node.so target/release/ws_node.node
+WS_NODE_ADDON=target/release/ws_node.node node --test crates/ws-node/test/*.test.mjs
+cargo build -p ws-wasm --target wasm32-unknown-unknown --release
+wasm-bindgen --target nodejs --out-dir target/ws-wasm-pkg target/wasm32-unknown-unknown/release/ws_wasm.wasm
+WS_WASM_PKG=target/ws-wasm-pkg node --test crates/ws-wasm/test/*.test.mjs
 ```
 
 The C/C++ side builds with CMake presets (`release` clang, `gcc`, `sanitize` ASan+UBSan,
@@ -97,8 +115,10 @@ Two other C candidates from the plan were not added:
 
 ## Rules for code on this branch
 
-- No `unsafe` outside `ws-ffi` and `ws-fast`'s `cpp` feature. Each crate says
-  `#![forbid(unsafe_code)]`, and every `unsafe` block that is allowed has a `// SAFETY:` note.
+- No `unsafe` outside `ws-ffi` (all pointer access in its `src/raw.rs`) and `ws-fast`'s `cpp`
+  feature. Each other crate says `#![forbid(unsafe_code)]`, and every `unsafe` block that is
+  allowed has a `// SAFETY:` note. `ws-node` and `ws-wasm` have none of their own; their
+  binding macros generate the glue (CI greps their sources).
 - Decoders never panic and never trust a length: clippy denies `unwrap`, `expect`, indexing and
   unchecked arithmetic in library code. Release builds keep overflow checks on and abort on
   panic.

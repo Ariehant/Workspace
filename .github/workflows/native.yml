@@ -49,6 +49,10 @@ jobs:
       - run: cargo +nightly miri test -p ws-crypto --test e2e keyring
         env:
           MIRIFLAGS: -Zmiri-disable-isolation
+      - name: ws-ffi (every pointer the C ABI reads or writes)
+        run: cargo +nightly miri test -p ws-ffi --test abi
+        env:
+          MIRIFLAGS: -Zmiri-disable-isolation
 
   fuzz:
     name: Fuzz (60 s, ${{ matrix.target }})
@@ -182,3 +186,67 @@ jobs:
       - run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
       - run: go test -race -count=1 ./...
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+  ffi:
+    name: C ABI (ws.h current; C, C++ under ASan + UBSan; Go via cgo)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: ws.h is what cbindgen makes from the source
+        run: |
+          cargo install cbindgen --version 0.29.4 --locked
+          cd crates/ws-ffi
+          cbindgen --config cbindgen.toml --output include/ws.h
+          git diff --exit-code -- include/ws.h
+      - name: The bindings' own code has no unsafe (only the generated glue does)
+        run: |
+          if grep -rn "unsafe" crates/ws-node/src crates/ws-wasm/src; then
+            echo "unsafe in ws-node or ws-wasm"; exit 1
+          fi
+      - run: cargo build -p ws-ffi --locked
+      - name: C11 (pedantic) and C++20 (g++ and clang++), under ASan + UBSan
+        run: |
+          flags="-Wall -Wextra -Werror -g -fsanitize=address,undefined -fno-sanitize-recover=all -I crates/ws-ffi/include"
+          libs="target/debug/libws_ffi.a -lpthread -ldl -lm"
+          gcc -std=c11 -pedantic $flags crates/ws-ffi/examples/c/smoke.c $libs -o smoke && ./smoke
+          g++ -std=c++20 $flags crates/ws-ffi/examples/cpp/roundtrip.cpp $libs -o roundtrip-gcc && ./roundtrip-gcc
+          clang++ -std=c++20 $flags crates/ws-ffi/examples/cpp/roundtrip.cpp $libs -o roundtrip-clang && ./roundtrip-clang
+      - run: cargo build -p ws-ffi --release --locked
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          check-latest: true
+          cache: false
+      - name: Go (cgo over ws.h)
+        working-directory: go/wsffi
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then echo "$unformatted"; exit 1; fi
+          go vet ./...
+          go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+          go test -race -count=1 ./...
+          go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+  node-wasm:
+    name: Node addon (napi-rs) and WASM (wasm-bindgen)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - run: rustup toolchain install stable --profile minimal --component clippy --target wasm32-unknown-unknown && rustup default stable
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+      - name: Node addon
+        run: |
+          cargo build -p ws-node --release --locked
+          cp target/release/libws_node.so target/release/ws_node.node
+          WS_NODE_ADDON=target/release/ws_node.node node --test crates/ws-node/test/*.test.mjs
+      - name: WASM
+        run: |
+          cargo clippy -p ws-wasm --target wasm32-unknown-unknown --locked -- -D warnings
+          cargo build -p ws-wasm --target wasm32-unknown-unknown --release --locked
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          wasm-bindgen --target nodejs --out-dir target/ws-wasm-pkg target/wasm32-unknown-unknown/release/ws_wasm.wasm
+          ls -l target/ws-wasm-pkg/ws_wasm_bg.wasm
+          WS_WASM_PKG=target/ws-wasm-pkg node --test crates/ws-wasm/test/*.test.mjs

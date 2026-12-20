@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/ws-proto", "crates/ws-crypto", "crates/ws-store", "crates/ws-fast", "crates/ws-sync", "crates/ws-hub"]
+members = ["crates/ws-proto", "crates/ws-crypto", "crates/ws-store", "crates/ws-fast", "crates/ws-sync", "crates/ws-hub", "crates/ws-ffi", "crates/ws-node", "crates/ws-wasm"]
 exclude = ["crates/ws-proto/fuzz", "crates/ws-sync/fuzz"]
 
 [workspace.package]

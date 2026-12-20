@@ -86,6 +86,13 @@ are on this branch; none of them is in the app yet (see the README's status tabl
   offering its key; on the VPS both keys are `restrict`ed to one loopback port, so the VPS
   passes along only ciphertext and can't sign anyone in. Tested against OpenSSH: its `sshd`
   as the VPS (the restrictions hold) and its `ssh` client against the gateway.
+- **ws-ffi and the bindings** (`ws.h`, Go, Node, WASM) hand out no raw scope keys: a scope
+  key leaves only sealed in an envelope, and secrets live in opaque handles that are zeroized
+  when freed, as is every buffer the library returns. Every pointer is read in one module that
+  checks NULL, alignment and impossible lengths; strings must be UTF-8; nothing unwinds across
+  the boundary; and Miri runs the ABI tests. What C can still do wrong (a dangling or wrongly
+  typed pointer, a double free) is the caller's to avoid; the Go wrapper locks each handle so
+  Go code can't, and the Node and WASM bindings check types at the boundary.
 - **fast/ and ws-fast**: C/C++ is built hardened, fuzzed with libFuzzer, and run under ASan and
   UBSan in CI. Its Rust wrapper passes exact lengths and clamps what comes back, and property
   tests check it gives the same answers as the pure-Rust code. It is off by default (see the
