@@ -113,16 +113,23 @@ test('several pages at once: pick, move, trash, then restore from the trash', as
   await newPage(window, 'Draft two');
   await newPage(window, 'Draft three');
 
-  // Ctrl+click picks; Shift+click picks the range; Esc lets go.
-  await sidebarRow(window, 'Draft one').click({ modifiers: ['Control'] });
+  // Shift+click picks, Shift+click again picks the range; Esc lets go.
+  await sidebarRow(window, 'Draft one').click({ modifiers: ['Shift'] });
   await sidebarRow(window, 'Draft three').click({ modifiers: ['Shift'] });
   const bar = window.getByTestId('bulk-bar');
   await expect(bar.getByTestId('bulk-count')).toHaveText('3 selected');
   await window.keyboard.press('Escape');
   await expect(bar).toBeHidden();
 
-  // Move two into Archive.
-  await sidebarRow(window, 'Draft one').click({ modifiers: ['Control'] });
+  // With nothing picked, Ctrl+click still opens a page in a new tab.
+  await sidebarRow(window, 'Archive').click({ modifiers: ['Control'] });
+  await expect(bar).toBeHidden();
+  await expect(
+    window.getByTestId('tab-bar').getByTestId('tab-title').filter({ hasText: 'Archive' }),
+  ).toHaveCount(1);
+
+  // Move two into Archive (once picking, Ctrl+click adds one).
+  await sidebarRow(window, 'Draft one').click({ modifiers: ['Shift'] });
   await sidebarRow(window, 'Draft two').click({ modifiers: ['Control'] });
   await expect(bar.getByTestId('bulk-count')).toHaveText('2 selected');
   await bar.getByRole('button', { name: 'Move' }).click();
@@ -133,7 +140,7 @@ test('several pages at once: pick, move, trash, then restore from the trash', as
   await expect(archive.getByRole('treeitem')).toHaveCount(2);
 
   // Trash two at once, then restore both from the trash.
-  await sidebarRow(window, 'Archive').click({ modifiers: ['Control'] });
+  await sidebarRow(window, 'Archive').click({ modifiers: ['Shift'] });
   await sidebarRow(window, 'Draft three').click({ modifiers: ['Control'] });
   await bar.getByRole('button', { name: 'Trash' }).click();
   await expect(sidebarTitles(window)).not.toContainText(['Archive']);
