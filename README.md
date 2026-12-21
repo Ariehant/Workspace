@@ -60,6 +60,16 @@ Over 20 property types, Notion's formula language, relations and rollups, sub-it
 dependencies, filters, sorts and groups, templates (repeating ones too) and automations that
 run when a page is added, a property changes or on a schedule.
 
+**My tasks** gathers the rows assigned to you from every database, by due date. Search inside a
+page and its sub-pages, and move, tag or trash several pages at once.
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/my-tasks.png" alt="My tasks: rows assigned to you, grouped Overdue, Today, Next 7 days, Later and No date"><br><b>My tasks</b> from every database</td>
+<td width="50%"><img src="docs/images/search-in-page.png" alt="Quick find limited to a page and its sub-pages"><br><b>Search in this page</b> and its sub-pages</td>
+</tr>
+</table>
+
 <table>
 <tr>
 <td width="50%"><img src="docs/images/board.png" alt="A board view grouped by status"><br><b>Boards</b>, grouped by status</td>

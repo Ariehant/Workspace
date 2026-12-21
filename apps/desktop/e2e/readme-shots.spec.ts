@@ -531,3 +531,81 @@ test('README screenshots: a Notion workspace moved across', async ({ dataDir }) 
     await new Promise<void>((done) => server.close(() => done()));
   }
 });
+
+test('README screenshots: My tasks, search in a page, several pages at once', async ({
+  launch,
+}) => {
+  test.setTimeout(180_000);
+  const { app, window } = await launch();
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900));
+  const { addProperty, addRow, cell, newDatabase, popover } = await import('./db');
+  const day = (offset: number) => {
+    const d = new Date();
+    d.setDate(d.getDate() + offset);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  };
+  const tasks: [string, number | null][] = [
+    ['Order spare servos', -2],
+    ['Calibrate the elbow joint', 0],
+    ['Wire the gripper', 3],
+    ['Write the test plan', 12],
+    ['Clean the lab bench', null],
+  ];
+  await newDatabase(window, 'Rover build');
+  for (const [title] of tasks) await addRow(window, title);
+  await addProperty(window, 'Person', 'Owner');
+  await addProperty(window, 'Date', 'Due');
+  await addProperty(window, 'Status', 'Status');
+  for (const [title, offset] of tasks) {
+    await (await cell(window, title, 'Owner')).click();
+    await popover(window).getByRole('button').first().click();
+    await window.keyboard.press('Escape');
+    if (offset === null) continue;
+    await (await cell(window, title, 'Due')).click();
+    await popover(window).getByLabel('Start date').fill(day(offset));
+    await window.keyboard.press('Escape');
+  }
+  await (await cell(window, 'Calibrate the elbow joint', 'Status')).click();
+  await popover(window).getByTestId('option-choice').filter({ hasText: 'In progress' }).click();
+
+  const sidebar = window.getByRole('navigation', { name: 'Sidebar' });
+  await sidebar.getByRole('button', { name: 'My tasks' }).click();
+  await expect(window.getByTestId('my-task')).toHaveCount(5, { timeout: 15_000 });
+  await shot(window, 'my-tasks');
+
+  // Search in a page: a page with sub-pages.
+  await window.getByRole('button', { name: 'New page' }).click();
+  await window.getByLabel('Page title').fill('Rover');
+  await window.getByLabel('Page title').press('Enter');
+  await window.keyboard.type('Drive train torque budget and wheel choice.');
+  for (const [title, text] of [
+    ['Drive train', 'Motor torque at stall, gear ratio 1:50.'],
+    ['Arm', 'Elbow torque limit and gripper force.'],
+  ]) {
+    const row = window
+      .getByTestId('sidebar-row')
+      .filter({ has: window.getByTestId('sidebar-page-title').getByText('Rover', { exact: true }) })
+      .first();
+    await row.hover();
+    await row.getByRole('button', { name: 'Add a page inside' }).click();
+    await window.getByLabel('Page title').fill(title!);
+    await window.getByLabel('Page title').press('Enter');
+    await window.keyboard.type(text!);
+  }
+  await window.waitForTimeout(1500);
+  await open(window, 'Rover');
+  await window.keyboard.press('Control+Shift+F');
+  await window.getByTestId('quick-find').getByLabel('Search pages').fill('torque');
+  await expect(window.getByTestId('quick-find-result')).toHaveCount(3, { timeout: 10_000 });
+  await shot(window, 'search-in-page');
+  await window.keyboard.press('Escape');
+
+  // Several pages picked in the sidebar.
+  const row = (title: string) =>
+    sidebar.getByTestId('sidebar-row').filter({ hasText: title }).first();
+  await row('Drive train').click({ modifiers: ['Control'] });
+  await row('Arm').click({ modifiers: ['Control'] });
+  await expect(window.getByTestId('bulk-bar')).toBeVisible();
+  await shot(window, 'bulk-pages');
+});

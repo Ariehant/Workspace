@@ -150,6 +150,13 @@ Database" on an empty page).
   shows the next three. **New meeting note** adds a row, dated at the next half hour, with an
   Agenda, Notes and Action items template, to a 📅 Meetings database (Date, Attendees, Type,
   and a calendar view), made the first time.
+- **My tasks** (sidebar → My tasks): the rows assigned to you in every database (a Person
+  property includes you), grouped by their first date: Overdue, Today, Next 7 days, Later and
+  No date, each with its status and database. Done ones (a status in Complete, or a ticked
+  checkbox named Done) show with **Show done**. It reads a small index kept as databases change,
+  so no database is opened to list them. On a server, rows and fields hidden from you by row
+  and field rules aren't listed or shown. A Notion import makes your own Notion user you, so
+  what was assigned to you there is yours here.
 - **People** (sidebar → People): everyone in the workspace, with email and role on a server
   (guests see names only) and its groups. Select someone to see the pages they made.
 - **Sidebar:** a page tree with drag and drop to reorder or nest, favorites and a resizable
@@ -157,6 +164,10 @@ Database" on an empty page).
   mouse at the window's left edge to peek at it over the page, and pin it open from there. It
   slides open and closed (not with reduced motion). On a server workspace: sections for teamspaces, pages shared with you and your private
   pages.
+- **Several pages at once:** Ctrl+click pages in the sidebar to pick them, Shift+click to pick
+  the ones in between; a bar at the bottom moves them (under one page or the top level), tags,
+  duplicates or trashes them together. A page inside another picked one goes with it. `Esc`
+  or a plain click lets go.
 - **Tags** on pages, the workspace's own (Research, Robotics…), each with a color. Put them on
   from a page's ••• menu in the sidebar (**Tags**), several at once, or make one there. The
   filter above the pages shows **All pages**, only **Private** or **Shared** (on a server), or
@@ -170,6 +181,9 @@ Database" on an empty page).
   and, on a server, who created it. It sorts by best match, last edited or created; with a
   filter and nothing typed, it lists what the filter lets through. Pages made before Phase 8
   N4 don't record who created them (database rows always did).
+- **Search in this page** (a page's ••• menu, or `Ctrl+Shift+F`): Quick find limited to the page
+  and everything inside it, at any depth, rows of databases in it included, shown as
+  "In: <page> and sub-pages" (× searches everywhere again). `Ctrl+F` still finds in the page.
 - **Tabs and windows:** `Ctrl+T`, `Ctrl+W`, `Ctrl+Tab`; Ctrl+click or middle-click opens in a new
   tab; drag tabs to reorder them or out of the window. Several windows stay in sync live
   (`Ctrl+Shift+N`). Tabs and their history come back after a restart.
@@ -184,7 +198,8 @@ Database" on an empty page).
   While locked, nothing of the workspace is on screen, in the tray or in notifications.
 - **`workspace://page/…` links** open pages and blocks, including from other apps.
 - **Backlinks** under every page title, and **page history** with preview and restore.
-- **Trash:** restore or delete permanently; pages are deleted after 30 days.
+- **Trash:** restore or delete permanently, one page or several picked with their checkboxes;
+  pages are deleted after 30 days.
 - **Templates gallery:** built-in templates for personal use, projects, engineering and a
   robotics lab, with previews. "Save as template" adds your own.
 - **Settings** (`Ctrl+,`, or the workspace menu): one window with a section each for your

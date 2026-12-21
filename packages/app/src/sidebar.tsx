@@ -1254,9 +1254,14 @@ function BulkBar(props: {
       data-testid="bulk-bar"
       className="mx-1 mb-1 flex flex-wrap items-center gap-0.5 rounded-lg border border-line bg-surface p-1 shadow-sm"
     >
-      <span className="flex-1 px-1.5 text-xs font-medium" data-testid="bulk-count">
-        {props.count} selected
-      </span>
+      <div className="flex basis-full items-center">
+        <span className="flex-1 px-1.5 text-xs font-medium" data-testid="bulk-count">
+          {props.count} selected
+        </span>
+        <IconButton label="Clear selection (Esc)" size="sm" onClick={props.onClear}>
+          <X size={14} />
+        </IconButton>
+      </div>
       <button type="button" className={button} disabled={none} onClick={props.onMove}>
         <CornerUpRight size={14} /> Move
       </button>
@@ -1291,9 +1296,6 @@ function BulkBar(props: {
       >
         <Trash2 size={14} /> Trash
       </button>
-      <IconButton label="Clear selection (Esc)" size="sm" onClick={props.onClear}>
-        <X size={14} />
-      </IconButton>
     </div>
   );
 }
