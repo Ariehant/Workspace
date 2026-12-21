@@ -119,7 +119,7 @@ export interface SidebarProps {
   onTrash(id: PageId): void;
   onDuplicate(id: PageId): void;
   onMove(id: PageId): void;
-  /** Several pages picked (Ctrl/Shift+click): what can be done to them all. */
+  /** Several pages picked (Shift+click, then Ctrl+click too): what can be done to them all. */
   bulk?: {
     move(ids: PageId[]): void;
     duplicate(ids: PageId[]): void;
@@ -207,7 +207,8 @@ export function Sidebar(props: SidebarProps) {
   const { workspace, sections, favorites, width, onCreate, onCollapse, onSelect, onSearch } = props;
   const { theme, onThemeChange, fileUrl, account } = props;
   const [drag, setDrag] = useState<DragState | null>(null);
-  // Pages picked with Ctrl/Shift+click (the bulk bar acts on them); Esc lets them go.
+  // Pages picked with Shift+click, then Ctrl+click too (the bulk bar acts on them); Esc lets
+  // them go. Ctrl+click with nothing picked still opens a page in a new tab.
   const [picked, setPicked] = useState<ReadonlySet<PageId>>(new Set());
   const anchor = useRef<PageId | null>(null);
   const navRef = useRef<HTMLElement>(null);
@@ -220,7 +221,7 @@ export function Sidebar(props: SidebarProps) {
     return () => window.removeEventListener('keydown', onKey);
   }, [picked]);
   const pick = (id: PageId, range: boolean) => {
-    if (range && anchor.current) {
+    if (range && anchor.current && picked.size > 0) {
       // In the order shown (the sidebar's rows, top to bottom).
       const order = [
         ...new Set(
@@ -685,7 +686,7 @@ function ZoomItems({ zoom, factor }: { zoom: ZoomPlatform; factor: number }) {
 interface SectionProps extends SidebarProps {
   /** Pages picked for the bulk bar. */
   picked: ReadonlySet<PageId>;
-  /** Ctrl+click (toggle) or Shift+click (`range`) a page; missing where pages can't be picked. */
+  /** Shift+click (`range`), or Ctrl+click while picking (toggle); missing where pages can't be picked. */
   onPick?(id: PageId, range: boolean): void;
   onClearPicked(): void;
   section: SidebarSection;
@@ -849,7 +850,7 @@ function ResizeHandle({ width, onResize }: { width: number; onResize(width: numb
 interface TreeItemProps extends SidebarProps {
   /** Pages picked for the bulk bar. */
   picked: ReadonlySet<PageId>;
-  /** Ctrl+click (toggle) or Shift+click (`range`) a page; missing where pages can't be picked. */
+  /** Shift+click (`range`), or Ctrl+click while picking (toggle); missing where pages can't be picked. */
   onPick?(id: PageId, range: boolean): void;
   onClearPicked(): void;
   node: PageTreeNode;
@@ -990,7 +991,10 @@ function TreeItem(props: TreeItemProps) {
         style={{ paddingLeft: 8 + depth * 12 }}
         data-picked={isPicked || undefined}
         onClick={(event) => {
-          if (props.onPick && (event.ctrlKey || event.metaKey || event.shiftKey)) {
+          // Shift+click picks (a range from the last one picked); once some are picked,
+          // Ctrl+click adds or removes one. Otherwise Ctrl+click opens a new tab, as before.
+          const toggle = (event.ctrlKey || event.metaKey) && props.picked.size > 0;
+          if (props.onPick && (event.shiftKey || toggle)) {
             event.preventDefault();
             props.onPick(page.id, event.shiftKey);
             return;

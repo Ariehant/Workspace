@@ -612,7 +612,7 @@ test('README screenshots: My tasks, search in a page, several pages at once', as
   // Several pages picked in the sidebar.
   const row = (title: string) =>
     sidebar.getByTestId('sidebar-row').filter({ hasText: title }).first();
-  await row('Drive train').click({ modifiers: ['Control'] });
+  await row('Drive train').click({ modifiers: ['Shift'] });
   await row('Arm').click({ modifiers: ['Control'] });
   await expect(window.getByTestId('bulk-bar')).toBeVisible();
   await shot(window, 'bulk-pages');

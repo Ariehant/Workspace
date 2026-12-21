@@ -171,8 +171,9 @@ Database" on an empty page).
   mouse at the window's left edge to peek at it over the page, and pin it open from there. It
   slides open and closed (not with reduced motion). On a server workspace: sections for teamspaces, pages shared with you and your private
   pages.
-- **Several pages at once:** Ctrl+click pages in the sidebar to pick them, Shift+click to pick
-  the ones in between; a bar at the bottom moves them (under one page or the top level), tags,
+- **Several pages at once:** Shift+click pages in the sidebar to pick them (Shift+click again
+  picks the ones in between, Ctrl+click adds or removes one; with nothing picked, Ctrl+click
+  still opens a page in a new tab); a bar at the bottom moves them (under one page or the top level), tags,
   duplicates or trashes them together. A page inside another picked one goes with it. `Esc`
   or a plain click lets go.
 - **Tags** on pages, the workspace's own (Research, Robotics…), each with a color. Put them on
