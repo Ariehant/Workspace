@@ -25,6 +25,7 @@
     "@workspace/database": "workspace:*",
     "@workspace/editor": "workspace:*",
     "@workspace/exporters": "workspace:*",
+    "@workspace/importers": "workspace:*",
     "@workspace/mail": "workspace:*",
     "@workspace/mcp": "workspace:*",
     "@workspace/storage-remote": "workspace:*",

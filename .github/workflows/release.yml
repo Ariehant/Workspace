@@ -124,6 +124,8 @@ jobs:
           cd apps/desktop && pnpm exec electron-builder --linux deb AppImage snap flatpak --publish never
       - name: 'Workspace Calendar: .deb and AppImage'
         run: pnpm --filter @workspace/calendar package:linux
+      - name: 'Workspace Clipper: the browser extension (Chrome, Firefox)'
+        run: pnpm --filter @workspace/clipper build
       - name: The AppImages and the installed .debs update themselves (from this version to the next)
         run: |
           bash scripts/test-appimage-update.sh desktop
@@ -137,6 +139,7 @@ jobs:
             apps/desktop/dist/*.flatpak apps/desktop/dist/latest-linux.yml packages/
           cp apps/calendar/dist/*.deb apps/calendar/dist/*.AppImage \
             apps/calendar/dist/calendar-linux.yml packages/
+          cp apps/clipper/dist/workspace-clipper-*.zip packages/
           ls -l packages
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -397,7 +400,7 @@ jobs:
       - name: Checksums and signatures
         working-directory: packages
         run: |
-          sha256sum *.deb *.AppImage *.snap *.flatpak *.exe > SHA256SUMS
+          sha256sum *.deb *.AppImage *.snap *.flatpak *.exe workspace-clipper-*.zip > SHA256SUMS
           gpg --batch --yes --default-key "${{ steps.key.outputs.id }}" -abs -o SHA256SUMS.asc SHA256SUMS
           for f in *.deb *.AppImage *.exe; do
             gpg --batch --yes --default-key "${{ steps.key.outputs.id }}" -abs -o "$f.asc" "$f"
