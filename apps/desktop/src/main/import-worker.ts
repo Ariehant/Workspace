@@ -39,7 +39,7 @@ export interface ImportJob {
    * Move a Notion workspace across through Notion's API instead of reading files. The token
    * lives only in this job (memory): it isn't stored anywhere.
    */
-  notion?: { token: string; base?: string };
+  notion?: { token: string; base?: string; self?: string };
 }
 
 export type ImportWorkerMessage =
@@ -102,7 +102,11 @@ async function run(): Promise<void> {
       ? await importNotionApi(
           new NotionClient({ token: job.notion.token, base: job.notion.base }),
           target,
-          { ...options, maxFileBytes: IMPORT_LIMITS.entryBytes },
+          {
+            ...options,
+            maxFileBytes: IMPORT_LIMITS.entryBytes,
+            ...(job.notion.self ? { self: { id: job.notion.self } } : {}),
+          },
         )
       : importFiles(readFiles(job.paths), target, options);
     const fileStore = new FileStore(job.dataDir, store);

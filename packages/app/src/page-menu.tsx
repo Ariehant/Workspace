@@ -37,6 +37,7 @@ import {
   MoreHorizontal,
   PenLine,
   Presentation,
+  Search,
   Plug,
   Trash2,
 } from 'lucide-react';
@@ -59,6 +60,8 @@ export interface PageMenuProps {
   /** Omitted where pages can't be moved (database rows). */
   onMove?(): void;
   onCopyLink(): void;
+  /** Search in this page and its sub-pages (Ctrl+Shift+F). */
+  onSearchIn?(): void;
   /** Integrations connected to the page (a server workspace): opens Share → Connections. */
   onConnections?(): void;
   /** Omitted for database rows. */
@@ -130,6 +133,7 @@ export function PageMenu({
   onDuplicate,
   onMove,
   onCopyLink,
+  onSearchIn,
   onConnections,
   onSaveAsTemplate,
   onExport,
@@ -345,6 +349,16 @@ export function PageMenu({
               data-testid="page-menu-connections"
             >
               Connections
+            </MenuItem>
+          )}
+          {onSearchIn && (
+            <MenuItem
+              icon={<Search size={14} />}
+              onSelect={onSearchIn}
+              data-testid="page-menu-search-in"
+            >
+              <span className="flex-1">Search in this page</span>
+              <kbd className="font-sans text-xs text-faint">Ctrl+Shift+F</kbd>
             </MenuItem>
           )}
           <MenuItem icon={<Link2 size={14} />} onSelect={onCopyLink}>

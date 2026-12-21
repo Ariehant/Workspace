@@ -158,6 +158,10 @@ describe('search index', () => {
     );
     const [hit] = await s.search(ws.id, 'arm');
     expect([hit!.createdAt, hit!.updatedAt]).toEqual([10, 500]);
+    // In a page: the ids the client sent (the page and what's inside it); rows by database.
+    expect(await sorted('spec', { under: 'a', underIds: ['a', 'db'] })).toEqual(['a', 'r1']);
+    expect(await sorted('spec', { under: 'c', underIds: ['c'] })).toEqual(['c']);
+    expect(await ids('', { under: 'db', underIds: ['db'] })).toEqual(['r1', 'db']);
   });
 
   it('tracks how far into the log the index is', async () => {

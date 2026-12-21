@@ -20,6 +20,8 @@ export interface OtherWorkspaces {
 export interface MoveDialogProps {
   workspace: PageTree;
   pageId: PageId;
+  /** More pages moved with it (several picked in the sidebar). */
+  alsoMoving?: readonly PageId[];
   fileUrl(id: string): string;
   onMove(parentId: PageId | null): void;
   onClose(): void;
@@ -30,6 +32,7 @@ export interface MoveDialogProps {
 export function MoveDialog({
   workspace,
   pageId,
+  alsoMoving = [],
   fileUrl,
   onMove,
   onClose,
@@ -40,7 +43,9 @@ export function MoveDialog({
   const [elsewhere, setElsewhere] = useState<{ id: string; name: string } | null>(null);
 
   const targets = useMemo(() => {
-    const excluded = new Set([pageId, ...getDescendantIds(workspace, pageId)]);
+    const excluded = new Set(
+      [pageId, ...alsoMoving].flatMap((id) => [id, ...getDescendantIds(workspace, id)]),
+    );
     const q = query.trim().toLowerCase();
     const pages = listPages(workspace)
       .filter((p) => !excluded.has(p.id) && !isInTrash(workspace, p.id))
@@ -49,7 +54,7 @@ export function MoveDialog({
       .slice(0, 50)
       .map((p) => ({ id: p.id as PageId | null, title: p.title || 'Untitled', icon: p.icon }));
     return q ? pages : [{ id: null, title: 'Top level', icon: null }, ...pages];
-  }, [workspace, pageId, query]);
+  }, [workspace, pageId, alsoMoving, query]);
 
   const choose = (index: number) => {
     const target = targets[index];

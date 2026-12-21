@@ -297,3 +297,74 @@ describe('row dates (Meetings)', () => {
     reopened.close();
   });
 });
+
+describe('row tasks (My tasks)', () => {
+  it('lists the rows assigned to someone, dated first, following edits, done and the trash', () => {
+    const { store, manager, db, dbId } = setup();
+    const owner = addProperty(db, { name: 'Owner', type: 'person' });
+    const due = addProperty(db, { name: 'Due', type: 'date' });
+    const done = addProperty(db, { name: 'Done', type: 'checkbox' });
+    const spec = addRow(db, {
+      actor: null,
+      title: 'Write spec',
+      values: { [owner]: ['ada'], [due]: { start: '2026-12-22' } },
+    });
+    const ship = addRow(db, {
+      actor: null,
+      title: 'Ship',
+      values: { [owner]: ['ada', 'lin'], [due]: { start: '2026-12-20' } },
+    });
+    addRow(db, { actor: null, title: 'Undated', values: { [owner]: ['ada'] } });
+    addRow(db, { actor: null, title: 'Not mine', values: { [owner]: ['lin'] } });
+    manager.flush();
+
+    const titles = (userId: string, includeDone = false) =>
+      store.myTasks(userId, includeDone, 50).map((t) => t.title);
+    expect(titles('ada')).toEqual(['Ship', 'Write spec', 'Undated']);
+    expect(titles('lin')).toEqual(['Ship', 'Not mine']);
+    expect(store.myTasks('ada', false, 50)[1]).toEqual({
+      rowId: spec,
+      title: 'Write spec',
+      icon: null,
+      databaseId: dbId,
+      databaseTitle: 'Parts',
+      due: '2026-12-22',
+      done: false,
+      status: null,
+    });
+
+    // Done: left out unless asked for. Unassigned, then trashed.
+    setCell(db, ship, done, true, null);
+    setCell(db, spec, owner, ['lin'], null);
+    manager.flush();
+    expect(titles('ada')).toEqual(['Undated']);
+    expect(titles('ada', true)).toEqual(['Ship', 'Undated']);
+    expect(titles('lin')).toEqual(['Write spec', 'Not mine']);
+    trashRow(db, spec);
+    manager.flush();
+    expect(titles('lin')).toEqual(['Not mine']);
+    manager.close();
+    store.close();
+  });
+
+  it('indexes the assignments of databases indexed before (a first pass, once)', () => {
+    const { store, manager, db } = setup();
+    const owner = addProperty(db, { name: 'Owner', type: 'person' });
+    addRow(db, { actor: null, title: 'Review', values: { [owner]: ['ada'] } });
+    manager.flush();
+    manager.close();
+    // As a workspace from before My tasks: the index is empty.
+    store.db.exec('DELETE FROM row_tasks');
+    store.deleteSetting('index.rowTasks');
+    store.close();
+
+    const reopened = new SqliteStore(dbPath);
+    const again = new DocManager(reopened);
+    expect(reopened.myTasks('ada', false, 10)).toEqual([]);
+    again.indexRowDatesOnce();
+    expect(reopened.myTasks('ada', false, 10).map((t) => t.title)).toEqual(['Review']);
+    expect(reopened.hasRowTasksIndex()).toBe(true);
+    again.close();
+    reopened.close();
+  });
+});

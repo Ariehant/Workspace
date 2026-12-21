@@ -669,6 +669,7 @@ the computer's sign-in or the PIN.
 | `Ctrl+=` / `Ctrl+-`                    | Zoom in / out (also `Ctrl` + mouse wheel)                 |
 | `Ctrl+0`                               | Actual size (100%)                                        |
 | `Ctrl+F`                               | Find and replace in the page                              |
+| `Ctrl+Shift+F`                         | Search in this page and its sub-pages                     |
 | `Ctrl+?`                               | List the keyboard shortcuts                               |
 | `/`                                    | Insert a block, or a command (`/red`, `/turn into h2`, …) |
 | `@`                                    | Mention a page, a person or a date                        |

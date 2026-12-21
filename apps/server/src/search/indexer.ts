@@ -21,6 +21,7 @@ import {
   hiddenProperties,
   isDatabaseDoc,
   readDatabase,
+  readRowTasks,
   rowPropertiesText,
 } from '@workspace/database';
 import type { PgStore } from '@workspace/storage-remote';
@@ -174,6 +175,24 @@ export class Indexer {
             createdBy: row.createdBy,
             props: rowPropertiesText(row, searchable, { users: names }),
           })),
+        );
+        // My tasks: who each row is assigned to (the route hides what row rules hide).
+        await search.setRowTasks(
+          workspaceId,
+          docId,
+          readRowTasks(db).flatMap((task) =>
+            task.people.map(({ userId, propertyId }) => ({
+              rowId: task.rowId,
+              userId,
+              personProperty: propertyId,
+              due: task.due,
+              dueProperty: task.dueProperty,
+              done: task.done,
+              doneProperty: task.doneProperty,
+              status: task.status,
+              statusProperty: task.statusProperty,
+            })),
+          ),
         );
       } else if (!isCommentsDocId(docId)) {
         await search.setBody(workspaceId, docId, pageText(doc));

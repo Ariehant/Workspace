@@ -1,7 +1,9 @@
 import {
   EDITED_RANGES,
   catalogApp,
+  getDescendantIds,
   getPage,
+  MAX_UNDER_IDS,
   editedSince,
   hasSearchFilters,
   listPages,
@@ -42,6 +44,8 @@ export interface QuickFindProps {
   sections?: readonly SidebarSection[];
   /** A server workspace: "Created by" is offered (pages there record who made them). */
   shared?: boolean;
+  /** Search in this page and what's inside it (removable, shown as "In: …"). */
+  under?: PageId | null;
   onOpen(id: PageId): void;
   onOpenInWindow(id: PageId): void;
   onClose(): void;
@@ -65,6 +69,8 @@ interface Filters {
   edited: EditedRange | null;
   createdBy: string | null;
   sort: SearchSort;
+  /** A page: only it and what's inside it. */
+  under: PageId | null;
 }
 
 const NO_FILTERS: Filters = {
@@ -73,6 +79,7 @@ const NO_FILTERS: Filters = {
   edited: null,
   createdBy: null,
   sort: 'relevance',
+  under: null,
 };
 
 const EDITED_LABELS: Record<EditedRange, string> = {
@@ -129,13 +136,14 @@ export function QuickFind({
   recent,
   sections = [],
   shared = false,
+  under = null,
   onOpen,
   onOpenInWindow,
   onClose,
 }: QuickFindProps) {
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState(0);
-  const [filters, setFilters] = useState<Filters>(NO_FILTERS);
+  const [filters, setFilters] = useState<Filters>({ ...NO_FILTERS, under });
   const [found, setFound] = useState<{ key: string; hits: SearchHit[] } | null>(null);
   const q = query.trim();
   const { pages, databases, team } = useApp();
@@ -149,8 +157,18 @@ export function QuickFind({
       ...(filters.edited && { editedAfter: editedSince(filters.edited) }),
       ...(filters.createdBy && { createdBy: filters.createdBy }),
       ...(filters.sort !== 'relevance' && { sort: filters.sort }),
+      ...(filters.under && {
+        under: filters.under,
+        // A server doesn't keep the tree's shape: it's sent what's inside the page.
+        ...(platform.searchUnderByIds && {
+          underIds: [filters.under, ...getDescendantIds(workspace, filters.under)].slice(
+            0,
+            MAX_UNDER_IDS,
+          ),
+        }),
+      }),
     };
-  }, [filters, sections]);
+  }, [filters, sections, platform, workspace]);
   const filtering = hasSearchFilters(options);
   const apps = useAppHits(team, filtering ? '' : q);
   const key = JSON.stringify([q, options]);
@@ -287,6 +305,24 @@ export function QuickFind({
             className="h-full flex-1 bg-transparent text-base outline-none"
           />
         </div>
+        {filters.under && (
+          <div className="flex items-center gap-2 border-b border-line px-4 py-1.5 text-xs">
+            <span
+              className="flex items-center gap-1 rounded-full bg-active px-2 py-0.5 text-fg"
+              data-testid="quick-find-under"
+            >
+              In: {pages.get(filters.under)?.title || 'Untitled'} and sub-pages
+              <button
+                type="button"
+                aria-label="Search everywhere"
+                className="ml-1 text-muted hover:text-fg"
+                onClick={() => pick({ under: null })}
+              >
+                ×
+              </button>
+            </span>
+          </div>
+        )}
         <FilterBar
           filters={filters}
           sections={sections.length > 1 ? sections : []}

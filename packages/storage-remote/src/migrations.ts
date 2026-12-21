@@ -849,6 +849,28 @@ export const MIGRATIONS: string[] = [
     PRIMARY KEY (workspace_id, device_id, database_id)
   );
   `,
+  // My tasks: who each database row is assigned to (a Person property), with its first
+  // date, whether it's done and its status (and which properties those are, for row rules).
+  `
+  CREATE TABLE row_tasks (
+    workspace_id uuid NOT NULL REFERENCES workspaces ON DELETE CASCADE,
+    row_id text NOT NULL,
+    user_id text NOT NULL,
+    database_id text NOT NULL,
+    person_property text NOT NULL,
+    due text,
+    due_property text,
+    done boolean NOT NULL,
+    done_property text,
+    status text,
+    status_property text,
+    PRIMARY KEY (workspace_id, row_id, user_id)
+  );
+  CREATE INDEX row_tasks_user ON row_tasks (workspace_id, user_id, done);
+  CREATE INDEX row_tasks_database ON row_tasks (workspace_id, database_id);
+  -- Index every workspace again (once) so existing databases' assignments are listed.
+  DELETE FROM search_state;
+  `,
 ];
 
 /** Bring the schema up to date. Safe with several servers starting at once (a lock). */

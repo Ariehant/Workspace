@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { UpcomingEvent } from '@workspace/storage-local';
+import type { MyTask, UpcomingEvent } from '@workspace/storage-local';
 import type { LinkedFileRef, LinkedFileStatus, SearchOptions } from '@workspace/core';
 import {
   IPC,
@@ -160,6 +160,8 @@ const api = {
     > => ipcRenderer.invoke(IPC.remindersUpcoming),
     events: (from: string, to: string): Promise<UpcomingEvent[]> =>
       ipcRenderer.invoke(IPC.eventsUpcoming, from, to),
+    myTasks: (userId: string, includeDone: boolean): Promise<MyTask[]> =>
+      ipcRenderer.invoke(IPC.tasksMine, userId, includeDone),
     syncedPlaces: (syncedId: string): Promise<number> =>
       ipcRenderer.invoke(IPC.syncedPlaces, syncedId),
   },

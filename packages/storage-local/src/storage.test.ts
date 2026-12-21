@@ -185,12 +185,13 @@ describe('DocManager', () => {
       updatedAt: 100,
       ...extra,
     });
-    store.syncPageIndex([
+    const pages = [
       page('a', 'Arm spec', { treeId: 't1', createdBy: 'ada', createdAt: 10, updatedAt: 500 }),
       page('b', 'Notes', { treeId: 't2', createdBy: 'bob', createdAt: 30, updatedAt: 300 }),
       page('c', 'Old spec', { treeId: 't2', createdAt: 20, updatedAt: 50 }),
       page('db', 'Parts', { treeId: 't1', createdBy: 'ada' }),
-    ]);
+    ];
+    store.syncPageIndex(pages);
     store.setPageBody('b', 'the spec of the gripper');
     store.syncRowIndex('db', [
       {
@@ -222,6 +223,17 @@ describe('DocManager', () => {
     expect(ids('')).toEqual([]);
     const hit = store.search('arm')[0]!;
     expect([hit.createdAt, hit.updatedAt]).toEqual([10, 500]);
+
+    // In a page: it, its sub-pages all the way down, and the rows of databases in it.
+    store.syncPageIndex([
+      ...pages.map((p) => (p.id === 'db' ? { ...p, parentId: 'e' } : p)),
+      page('d', 'Spec draft', { treeId: 't1', parentId: 'a' }),
+      page('e', 'Deeper', { treeId: 't1', parentId: 'd' }),
+    ]);
+    expect(ids('spec', { under: 'a' }).sort()).toEqual(['a', 'd', 'r1']);
+    expect(ids('spec', { under: 'e' }).sort()).toEqual(['r1']);
+    expect(ids('spec', { under: 'b' })).toEqual(['b']);
+    expect(ids('', { under: 'd', sort: 'edited' }).sort()).toEqual(['d', 'db', 'e', 'r1']);
     store.close();
   });
 

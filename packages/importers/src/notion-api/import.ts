@@ -88,6 +88,12 @@ export interface NotionImportOptions extends ImportOptions {
   maxBlocks?: number;
   /** Stop early (the import was cancelled). */
   signal?: AbortSignal;
+  /**
+   * The person importing (ours): their own Notion user becomes them, so what was assigned to
+   * them in Notion is theirs here (My tasks). Found as who connected the integration, else
+   * by `self.email`.
+   */
+  self?: { id: string; email?: string | null };
 }
 
 /** What a token can see, before importing (for "N pages, M databases found"). */
@@ -174,9 +180,31 @@ export async function importNotionApi(
   // --- 1. Find everything ----------------------------------------------------------
 
   const users = new Map<string, string>();
+  // Who connected the integration (a public one's owner): the person importing.
+  let selfNotionId: string | null = null;
+  if (options.self) {
+    try {
+      const me = await client.get<{ bot?: { owner?: { type?: string; user?: { id?: string } } } }>(
+        'users/me',
+      );
+      selfNotionId = me.bot?.owner?.type === 'user' ? (me.bot.owner.user?.id ?? null) : null;
+    } catch (error) {
+      if (!(error instanceof NotionApiError)) throw error;
+    }
+  }
+  if (selfNotionId) users.set(selfNotionId, options.self!.id);
+  const selfEmail = options.self?.email?.trim().toLowerCase() || null;
   try {
     const list = await client.all<NotionUser>('GET', 'users');
     for (const u of list) {
+      const isSelf =
+        options.self &&
+        (u.id === selfNotionId ||
+          (selfNotionId === null && selfEmail && u.person?.email?.toLowerCase() === selfEmail));
+      if (isSelf) {
+        users.set(u.id, options.self!.id);
+        continue;
+      }
       const id = newId();
       users.set(u.id, id);
       if (ws instanceof Y.Doc) upsertUser(ws, { id, name: u.name || u.person?.email || 'Someone' });

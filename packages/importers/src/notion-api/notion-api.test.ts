@@ -3,6 +3,7 @@ import {
   getUsersMap,
   listCustomEmoji,
   listPages,
+  listUsers,
   readThreads,
 } from '@workspace/core';
 import { readDatabase } from '@workspace/database';
@@ -14,7 +15,7 @@ import { blocks, type BlockContext } from './blocks';
 import { NotionApiError, NotionClient } from './client';
 import { importNotionApi, previewNotion } from './import';
 import { formulaSource, planProperty } from './properties';
-import { COURSES, block, fakeNotionAnswer, nid, sources, text } from './fixture';
+import { ALICE, COURSES, block, fakeNotionAnswer, nid, sources, text } from './fixture';
 import type { NotionPropertySchema } from './types';
 
 const json = (data: unknown, status = 200, headers: Record<string, string> = {}) =>
@@ -24,7 +25,9 @@ const json = (data: unknown, status = 200, headers: Record<string, string> = {})
   });
 
 /** The fixture's Notion, through a fake fetch. */
-function fakeNotion(options: { usersForbidden?: boolean; viewsForbidden?: boolean } = {}) {
+function fakeNotion(
+  options: { usersForbidden?: boolean; viewsForbidden?: boolean; owner?: string } = {},
+) {
   const base = 'https://notion.test';
   const fetchFn = (async (input: string | URL | Request) => {
     const url = new URL(String(input));
@@ -375,6 +378,19 @@ describe('Notion API import', () => {
     const report = await importNotionApi(client, t, { title: 'Notion' });
     expect(report.rows).toBe(3);
     expect(report.warnings.join('\n')).toMatch(/People weren't imported/);
+  });
+
+  it('makes the person importing their own Notion user (what was theirs stays theirs)', async () => {
+    const { client } = fakeNotion({ owner: ALICE });
+    const { t, workspace, docs, page } = target();
+    await importNotionApi(client, t, { title: 'Notion', self: { id: 'me-local' } });
+    const db = readDatabase(docs.get(page('Courses').id)!);
+    const teacher = db.properties.find((p) => p.name === 'Teacher')!;
+    const robotics = db.rows.find((r) => r.title === 'Robotics')!;
+    expect(robotics.values[teacher.id]).toEqual(['me-local']);
+    expect(robotics.createdBy).toBe('me-local');
+    // No second "Alice" is made: they're themselves.
+    expect(listUsers(workspace).map((u) => u.name)).not.toContain('Alice');
   });
 
   it('stops when cancelled', async () => {

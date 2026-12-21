@@ -1,5 +1,5 @@
-import type { FastifyInstance } from 'fastify';
-import { searchOptionsFromQuery } from '@workspace/core';
+import type { FastifyInstance, FastifyReply } from 'fastify';
+import { cleanSearchOptions, searchOptionsFromQuery, type SearchOptions } from '@workspace/core';
 import { fail, requireUser } from './auth/context';
 import type { ServerContext } from './context';
 
@@ -111,23 +111,123 @@ export function workspaceRoutes(app: FastifyInstance, ctx: ServerContext) {
         },
       },
     },
+    async (request, reply) =>
+      quickFind(
+        request.params.id,
+        request.auth!.user.id,
+        request.query.q,
+        searchOptionsFromQuery(request.query),
+        reply,
+      ),
+  );
+
+  // The same, with the filters in the body: "Search in this page" sends the ids of the page
+  // and everything inside it (the server doesn't keep the tree's shape), too many for a URL.
+  app.post<{ Params: { id: string }; Body: { q: string; options?: unknown } }>(
+    '/api/workspaces/:id/search',
+    {
+      preHandler: signedIn,
+      bodyLimit: 512 * 1024,
+      schema: {
+        params: idParams,
+        body: {
+          type: 'object',
+          required: ['q'],
+          properties: { q: { type: 'string', maxLength: 200 }, options: { type: 'object' } },
+        },
+      },
+    },
+    async (request, reply) =>
+      quickFind(
+        request.params.id,
+        request.auth!.user.id,
+        request.body.q,
+        cleanSearchOptions(request.body.options),
+        reply,
+      ),
+  );
+
+  async function quickFind(
+    workspaceId: string,
+    userId: string,
+    q: string,
+    options: SearchOptions,
+    reply: FastifyReply,
+  ) {
+    if (!(await store.roleOf(workspaceId, userId))) {
+      return fail(reply, 404, 'not_found', 'No such workspace.');
+    }
+    const limit = options.limit ?? 20;
+    const access = await ctx.access.workspace(workspaceId);
+    const roles = access.roles(userId);
+    const found = await store.search.search(
+      workspaceId,
+      q,
+      // Rows hidden from them by row rules are left out below: room for others.
+      access.restrictions.ruled().length > 0 ? Math.min(limit * 2, 100) : limit,
+      await ctx.access.readableScopes(workspaceId, userId),
+      options,
+    );
+    const results = found.filter((r) => access.canRead(roles, r.id)).slice(0, limit);
+    return { results };
+  }
+
+  // My tasks: rows from every database where a Person property includes them, from the
+  // index (no database is loaded). Rows and properties row rules hide from them are left out.
+  app.get<{ Params: { id: string }; Querystring: { done?: string } }>(
+    '/api/workspaces/:id/my-tasks',
+    {
+      preHandler: signedIn,
+      schema: {
+        params: { type: 'object', properties: { id: { type: 'string', format: 'uuid' } } },
+        querystring: {
+          type: 'object',
+          properties: { done: { type: 'string', enum: ['0', '1', 'true', 'false'] } },
+        },
+      },
+    },
     async (request, reply) => {
-      if (!(await store.roleOf(request.params.id, request.auth!.user.id))) {
+      const userId = request.auth!.user.id;
+      if (!(await store.roleOf(request.params.id, userId))) {
         return fail(reply, 404, 'not_found', 'No such workspace.');
       }
-      const limit = request.query.limit ?? 20;
       const access = await ctx.access.workspace(request.params.id);
-      const roles = access.roles(request.auth!.user.id);
-      const found = await store.search.search(
-        request.params.id,
-        request.query.q,
-        // Rows hidden from them by row rules are left out below: room for others.
-        access.restrictions.ruled().length > 0 ? Math.min(limit * 2, 100) : limit,
-        await ctx.access.readableScopes(request.params.id, request.auth!.user.id),
-        searchOptionsFromQuery(request.query),
-      );
-      const results = found.filter((r) => access.canRead(roles, r.id)).slice(0, limit);
-      return { results };
+      const roles = access.roles(userId);
+      const includeDone = request.query.done === '1' || request.query.done === 'true';
+      // Done ones are fetched too when a rule might hide what says "done" (then they show).
+      const ruled = access.restrictions.ruled().length > 0;
+      const found = await store.search.myTasks(request.params.id, userId, {
+        includeDone: includeDone || ruled,
+        scopes: await ctx.access.readableScopes(request.params.id, userId),
+        limit: 500,
+      });
+      const tasks = [];
+      for (const task of found) {
+        if (!access.canReadDatabase(roles, task.databaseId)) continue;
+        if (!access.canRead(roles, task.rowId)) continue;
+        const hidden = access.databaseRules(userId, task.databaseId)
+          ? access.hiddenFields(task.databaseId)
+          : null;
+        // Assigned through a property hidden from them: not theirs to know about.
+        if (hidden?.has(task.personProperty)) continue;
+        const dueHidden = task.dueProperty !== null && hidden?.has(task.dueProperty) === true;
+        const statusHidden =
+          task.statusProperty !== null && hidden?.has(task.statusProperty) === true;
+        const doneHidden = task.doneProperty !== null && hidden?.has(task.doneProperty) === true;
+        const done = doneHidden ? false : task.done;
+        if (done && !includeDone) continue;
+        tasks.push({
+          rowId: task.rowId,
+          title: task.title,
+          icon: task.icon,
+          databaseId: task.databaseId,
+          databaseTitle: task.databaseTitle,
+          due: dueHidden ? null : task.due,
+          done,
+          status: statusHidden ? null : task.status,
+        });
+      }
+      return { tasks };
     },
   );
 

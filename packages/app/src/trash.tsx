@@ -46,7 +46,10 @@ export interface TrashProps {
 export function Trash({ workspace, fileUrl, onOpen, children }: TrashProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const [confirming, setConfirming] = useState<PageId | null>(null);
+  // One page to delete, or every picked one ('picked').
+  const [confirming, setConfirming] = useState<PageId | 'picked' | null>(null);
+  // Picked with their checkboxes: restored or deleted together.
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const { databases } = useApp();
   useRegistryVersion();
 
@@ -86,7 +89,24 @@ export function Trash({ workspace, fileUrl, onOpen, children }: TrashProps) {
 
   const q = query.trim().toLowerCase();
   const pages = open ? items.filter((p) => (p.title || 'untitled').toLowerCase().includes(q)) : [];
-  const confirmPage = confirming ? items.find((i) => i.id === confirming) : null;
+  const confirmPage =
+    confirming && confirming !== 'picked' ? items.find((i) => i.id === confirming) : null;
+  const pickedItems = items.filter((i) => picked.has(i.id));
+  const togglePicked = (id: string) => {
+    const next = new Set(picked);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setPicked(next);
+  };
+  // A page inside another picked one goes with it (deleting both would delete it twice).
+  const each = (act: (item: TrashItem) => void) => {
+    const ids = new Set(pickedItems.map((i) => i.id));
+    for (const item of pickedItems) {
+      const inside = getAncestorIds(workspace, item.id).some((a) => ids.has(a));
+      if (!inside) act(item);
+    }
+    setPicked(new Set());
+  };
 
   return (
     <>
@@ -94,7 +114,10 @@ export function Trash({ workspace, fileUrl, onOpen, children }: TrashProps) {
         open={open}
         onOpenChange={(next) => {
           setOpen(next);
-          if (!next) setQuery('');
+          if (!next) {
+            setQuery('');
+            setPicked(new Set());
+          }
         }}
       >
         <PopoverTrigger asChild>{children}</PopoverTrigger>
@@ -115,6 +138,23 @@ export function Trash({ workspace, fileUrl, onOpen, children }: TrashProps) {
               className="h-8 w-full rounded-md border border-line bg-surface px-2 outline-none focus:border-accent"
             />
           </div>
+          {pickedItems.length > 0 && (
+            <div
+              className="flex items-center gap-1 border-b border-line px-2 py-1 text-xs"
+              data-testid="trash-bulk"
+            >
+              <span className="flex-1 font-medium">{pickedItems.length} selected</span>
+              <Button className="h-7 px-2 text-xs" onClick={() => each((item) => item.restore())}>
+                <Undo2 size={14} /> Restore
+              </Button>
+              <Button
+                className="h-7 px-2 text-xs hover:text-danger"
+                onClick={() => setConfirming('picked')}
+              >
+                <Trash2 size={14} /> Delete forever
+              </Button>
+            </div>
+          )}
           <ul aria-label="Trashed pages" className="max-h-80 overflow-y-auto p-1">
             {pages.length === 0 && (
               <li className="px-3 py-6 text-center text-muted">
@@ -133,6 +173,17 @@ export function Trash({ workspace, fileUrl, onOpen, children }: TrashProps) {
                     setOpen(false);
                   }}
                 >
+                  <input
+                    type="checkbox"
+                    aria-label={`Select ${page.title || 'Untitled'}`}
+                    checked={picked.has(page.id)}
+                    onClick={(event) => event.stopPropagation()}
+                    onChange={() => togglePicked(page.id)}
+                    className={
+                      picked.size > 0 ? 'shrink-0' : 'shrink-0 opacity-0 group-hover:opacity-100'
+                    }
+                    data-testid="trash-pick"
+                  />
                   <span className="flex size-5 items-center justify-center text-muted">
                     <PageIcon icon={page.icon} size={16} fileUrl={fileUrl} />
                   </span>
@@ -172,6 +223,33 @@ export function Trash({ workspace, fileUrl, onOpen, children }: TrashProps) {
         </PopoverContent>
       </Popover>
 
+      {confirming === 'picked' && pickedItems.length > 0 && (
+        <Dialog open onOpenChange={(next) => !next && setConfirming(null)}>
+          <DialogContent
+            title={`Delete ${pickedItems.length} pages permanently?`}
+            className="w-[min(360px,calc(100vw-32px))] text-center"
+            data-testid="confirm-delete"
+          >
+            <p className="px-4 pt-2 text-muted">
+              They and their sub-pages will be deleted. This can’t be undone.
+            </p>
+            <div className="flex flex-col gap-2 p-4">
+              <Button
+                className="justify-center bg-danger text-danger-fg hover:bg-danger/90 hover:text-danger-fg"
+                onClick={() => {
+                  each((item) => item.remove());
+                  setConfirming(null);
+                }}
+              >
+                Delete permanently
+              </Button>
+              <Button className="justify-center" onClick={() => setConfirming(null)}>
+                Cancel
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
       {confirmPage && (
         <Dialog open onOpenChange={(next) => !next && setConfirming(null)}>
           <DialogContent
