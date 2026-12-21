@@ -27,6 +27,7 @@ import {
   listPages,
   readThreads,
   type PageMeta,
+  isProjectionDocId,
 } from '@workspace/core';
 import { isDatabaseDoc, readDatabase, type Property, type Row } from '@workspace/database';
 import type { IntegrationWebhook, Job, LoggedUpdate, NewJob } from '@workspace/storage-remote';
@@ -309,16 +310,29 @@ export class WebhookEvents {
       !access.isBot(p.integrationId) ||
       !integration.capabilities[capability] ||
       access.placementOf(p.docId) === undefined ||
-      !access.canRead(access.roles(p.integrationId), p.docId)
+      !access.mayKnow(p.integrationId, p.docId, p.event.entity.id)
     ) {
       return { skipped: 'no access' };
+    }
+    // A database whose rules restrict it: its rows only (checked above), and not a word
+    // of the fields hidden from it.
+    let event = p.event;
+    const rules = access.canRead(access.roles(p.integrationId), p.docId)
+      ? null
+      : access.databaseRules(p.integrationId, p.docId);
+    const updated = event.data.updated_properties as string[] | undefined;
+    if (rules && updated) {
+      const hidden = access.hiddenFields(p.docId);
+      const kept = updated.filter((id) => !hidden.has(id));
+      if (kept.length === 0) return { skipped: 'no access' };
+      event = { ...event, data: { ...event.data, updated_properties: kept } };
     }
     const { rows } = await store.pool.query<{ name: string }>(
       'SELECT name FROM workspaces WHERE id = $1',
       [workspaceId],
     );
     const body = {
-      ...p.event,
+      ...event,
       workspace_id: workspaceId,
       workspace_name: rows[0]?.name ?? '',
       subscription_id: p.integrationId,
@@ -403,7 +417,7 @@ class Pass {
   async run(rows: LoggedUpdate[]): Promise<Found[]> {
     const byDoc = new Map<string, LoggedUpdate[]>();
     for (const row of rows) {
-      if (row.docId === MEMBERS_DOC_ID) continue;
+      if (row.docId === MEMBERS_DOC_ID || isProjectionDocId(row.docId)) continue;
       const list = byDoc.get(row.docId);
       if (list) list.push(row);
       else byDoc.set(row.docId, [row]);

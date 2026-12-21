@@ -125,6 +125,7 @@ import { TimelineView } from './timeline';
 import { NewButton } from './templates-menu';
 import { FormView } from './form-view';
 import { AutomationsDialog, automationsHost } from './automations-dialog';
+import { PermissionsDialog, rulesSummary, useDatabaseRules } from './permissions-dialog';
 
 // recharts is large: load it when a chart is shown.
 const ChartView = lazy(() => import('./chart'));
@@ -236,6 +237,9 @@ export function DatabaseView({
   const [editingDescription, setEditingDescription] = useState(false);
   const [automationsOpen, setAutomationsOpen] = useState(false);
   const automations = useMemo(() => automationsHost(team, platform), [team, platform]);
+  // Row and field rules (a server's): who sees which rows and fields.
+  const rules = useDatabaseRules(team, databaseId);
+  const [permissionsOpen, setPermissionsOpen] = useState(false);
 
   const views = snapshot ? viewsOf(snapshot, viewSet) : [];
   const saved = views.find((v) => v.id === activeId) ?? views[0];
@@ -603,11 +607,21 @@ export function DatabaseView({
             onClose={() => setAutomationsOpen(false)}
           />
         )}
+        {permissionsOpen && team && (
+          <PermissionsDialog
+            databaseId={databaseId}
+            properties={properties}
+            team={team}
+            onClose={() => setPermissionsOpen(false)}
+            onSaved={rules.reload}
+          />
+        )}
         {structureEditable && (
           <DatabaseOptions
             handle={handle}
             meta={snapshot.meta}
             onEditDescription={() => setEditingDescription(true)}
+            onPermissions={rules.state?.canManage ? () => setPermissionsOpen(true) : undefined}
           />
         )}
         {canAddRows && !isForm && (
@@ -621,6 +635,26 @@ export function DatabaseView({
           />
         )}
       </div>
+
+      {/* Row and field rules: who sees what */}
+      {rules.state?.restricted && (
+        <p
+          className="flex items-center gap-1.5 border-b border-line py-1.5 text-xs text-muted"
+          data-testid="restricted-banner"
+        >
+          <EyeOff size={13} /> You see only the rows and fields shared with you.
+        </p>
+      )}
+      {rules.state?.canManage && rules.state.rules && (
+        <button
+          type="button"
+          onClick={() => setPermissionsOpen(true)}
+          className="flex items-center gap-1.5 border-b border-line py-1.5 text-xs text-muted hover:text-fg"
+          data-testid="rules-summary"
+        >
+          <EyeOff size={13} /> Others: {rulesSummary(rules.state.rules, properties)}
+        </button>
+      )}
 
       {/* Sorts and filters in effect */}
       {showBar && !isForm && (
@@ -759,10 +793,13 @@ function DatabaseOptions({
   handle,
   meta,
   onEditDescription,
+  onPermissions,
 }: {
   handle: DatabaseHandle;
   meta: DatabaseMeta;
   onEditDescription(): void;
+  /** Row and field rules (server workspaces, for those who manage them). */
+  onPermissions?: () => void;
 }) {
   const toggle = (key: 'lockViews' | 'lockProperties', label: string) => (
     <MenuItem
@@ -789,6 +826,11 @@ function DatabaseOptions({
       <MenuContent align="end" className="w-64" data-testid="database-options">
         {toggle('lockViews', 'Lock views')}
         {toggle('lockProperties', 'Lock properties')}
+        {onPermissions && (
+          <MenuItem icon={<EyeOff size={14} />} onSelect={onPermissions}>
+            Permissions…
+          </MenuItem>
+        )}
         <MenuSeparator />
         <MenuItem icon={<AlignLeft size={14} />} onSelect={onEditDescription}>
           {meta.description ? 'Edit description' : 'Add description'}

@@ -1,6 +1,7 @@
 import { unsplashRoutes } from './unsplash-routes';
 import { exportRoutes } from './export-routes';
 import { moveRoutes } from './move-routes';
+import { rulesRoutes } from './rules-routes';
 import { duplicateRoutes } from './publish/duplicate';
 import { VERSION } from './version';
 import cookie from '@fastify/cookie';
@@ -162,7 +163,10 @@ export function buildServer({
       live().hub.appendFromServer(workspaceId, updates, userId),
     disconnect: (workspaceId, userId, removed) => live().disconnect(workspaceId, userId, removed),
   };
-  const access = new AccessService(store);
+  const access = new AccessService(store, {
+    onError: (error, workspaceId) =>
+      app.log.error({ err: error, workspaceId }, 'row and field rules failed'),
+  });
   // Made once the context exists (it lines up emails for notifications).
   let digests: EmailDigests | null = null;
   const notifier = new Notifier(store, access, {
@@ -339,6 +343,7 @@ export function buildServer({
     emailRoutes(scope, ctx);
     exportRoutes(scope, ctx);
     moveRoutes(scope, ctx);
+    rulesRoutes(scope, ctx);
     duplicateRoutes(scope, ctx);
     unsplashRoutes(scope, ctx);
   });

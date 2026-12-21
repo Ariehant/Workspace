@@ -31,8 +31,8 @@ export function notificationRoutes(app: FastifyInstance, ctx: ServerContext) {
   /** Can the person read the doc a notification is about (now)? */
   async function readable(workspaceId: string, userId: string) {
     const access = await ctx.access.workspace(workspaceId);
-    const roles = access.roles(userId);
-    return (docId: string | null) => !docId || access.canRead(roles, docId);
+    return (docId: string | null, pageId: string | null = null, blockId: string | null = null) =>
+      access.mayKnow(userId, docId, pageId, blockId);
   }
 
   app.get<{
@@ -64,9 +64,13 @@ export function notificationRoutes(app: FastifyInstance, ctx: ServerContext) {
         before: request.query.before,
         limit: request.query.limit ?? 50,
       });
-      const unread = (await notifications.unread(id, userId)).filter((n) => ok(n.docId)).length;
+      const unread = (await notifications.unread(id, userId)).filter((n) =>
+        ok(n.docId, n.pageId, n.blockId),
+      ).length;
       // Pages the person can no longer read: their notifications aren't shown.
-      const shown: NotificationData[] = list.filter((n) => ok(n.docId)).map(toData);
+      const shown: NotificationData[] = list
+        .filter((n) => ok(n.docId, n.pageId, n.blockId))
+        .map(toData);
       return { notifications: shown, unread, more: list.length === (request.query.limit ?? 50) };
     },
   );

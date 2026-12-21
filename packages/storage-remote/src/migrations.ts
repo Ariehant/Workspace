@@ -830,6 +830,25 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX connected_events_workspace ON connected_events (workspace_id, at DESC);
   `,
+  // Row and field rules of databases (who sees which rows and properties).
+  `
+  CREATE TABLE database_rules (
+    workspace_id uuid NOT NULL REFERENCES workspaces ON DELETE CASCADE,
+    database_id text NOT NULL,
+    rules jsonb NOT NULL,
+    updated_by uuid REFERENCES users ON DELETE SET NULL,
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (workspace_id, database_id)
+  );
+  -- The form each device was last sent a ruled database in (a projection, or whole).
+  CREATE TABLE database_rules_devices (
+    workspace_id uuid NOT NULL REFERENCES workspaces ON DELETE CASCADE,
+    device_id text NOT NULL,
+    database_id text NOT NULL,
+    projected boolean NOT NULL,
+    PRIMARY KEY (workspace_id, device_id, database_id)
+  );
+  `,
 ];
 
 /** Bring the schema up to date. Safe with several servers starting at once (a lock). */

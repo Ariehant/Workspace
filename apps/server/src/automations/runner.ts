@@ -17,7 +17,13 @@
  *   when one fails for good.
  */
 import { createHash } from 'node:crypto';
-import { MEMBERS_DOC_ID, copyPageContent, isCommentsDocId, isTreeDocId } from '@workspace/core';
+import {
+  MEMBERS_DOC_ID,
+  copyPageContent,
+  isCommentsDocId,
+  isTreeDocId,
+  isProjectionDocId,
+} from '@workspace/core';
 import {
   addRow,
   addRowFromTemplate,
@@ -198,7 +204,12 @@ export class Automations {
       if (rows.length === 0) return;
       const byDoc = new Map<string, LoggedUpdate[]>();
       for (const row of rows) {
-        if (isTreeDocId(row.docId) || isCommentsDocId(row.docId) || row.docId === MEMBERS_DOC_ID) {
+        if (
+          isTreeDocId(row.docId) ||
+          isCommentsDocId(row.docId) ||
+          isProjectionDocId(row.docId) ||
+          row.docId === MEMBERS_DOC_ID
+        ) {
           continue;
         }
         const list = byDoc.get(row.docId);

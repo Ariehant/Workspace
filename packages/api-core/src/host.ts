@@ -5,6 +5,7 @@
  */
 import type { FileLinks, UploadedFile } from '@workspace/api-model';
 import type * as Y from 'yjs';
+import type { DatabaseRules } from '@workspace/database';
 
 /** A role in a scope, lowest first (the server's `ScopeRole`). */
 export type ApiRole = 'view' | 'comment' | 'create' | 'content' | 'edit' | 'full';
@@ -58,6 +59,13 @@ export interface ApiAccess {
   /** The database a row belongs to, if known. */
   databaseOfRow(rowId: string): string | undefined;
   isMember(userId: string): boolean;
+  /**
+   * The row and field rules a database's rules restrict `userId` by (null: none, or they
+   * may see everything). The API then reads the database as `projectSnapshot` shows it.
+   */
+  databaseRules?(userId: string, databaseId: string): DatabaseRules | null;
+  /** May `userId` read this doc as the rules go? A hidden row's page or comments: no. */
+  allowedByRules?(userId: string, docId: string): boolean;
 }
 
 export interface ApiPerson {

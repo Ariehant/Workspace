@@ -27,3 +27,5 @@ export * from './check';
 export * from './forms';
 export * from './automations';
 export * from './rich-text';
+export * from './rules';
+export * from './projection';

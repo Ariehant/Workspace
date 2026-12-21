@@ -12,6 +12,7 @@ import { MailAccounts } from './mail';
 import { Integrations } from './integrations';
 import { IntegrationWebhooks } from './webhooks';
 import { SshKeys } from './ssh-keys';
+import { DatabaseRulesStore } from './database-rules';
 import { Jobs } from './jobs';
 import { migrate } from './migrations';
 import { SearchIndex } from './search';
@@ -107,6 +108,8 @@ export class PgStore {
   readonly fileUploads: FileUploads;
   readonly integrationWebhooks: IntegrationWebhooks;
   readonly sshKeys: SshKeys;
+  /** Row and field rules of databases. */
+  readonly databaseRules: DatabaseRulesStore;
 
   constructor(connectionString: string, options: { max?: number } = {}) {
     this.pool = new pg.Pool({ connectionString, max: options.max ?? 10 });
@@ -131,6 +134,7 @@ export class PgStore {
     this.fileUploads = new FileUploads(this.pool);
     this.integrationWebhooks = new IntegrationWebhooks(this.pool);
     this.sshKeys = new SshKeys(this.pool);
+    this.databaseRules = new DatabaseRulesStore(this.pool);
   }
 
   migrate(): Promise<number> {
@@ -367,6 +371,25 @@ export class PgStore {
     );
     if (rows.length === 0) return null;
     return Y.mergeUpdates(rows.map((r) => toBytes(r.data)));
+  }
+
+  /** Forget docs entirely (their updates go from the log). Returns how many rows went. */
+  async deleteDocs(workspaceId: string, docIds: readonly string[]): Promise<number> {
+    if (docIds.length === 0) return 0;
+    const { rowCount } = await this.pool.query(
+      'DELETE FROM doc_updates WHERE workspace_id = $1 AND doc_id = ANY($2::text[])',
+      [workspaceId, docIds],
+    );
+    return rowCount ?? 0;
+  }
+
+  /** Stored docs whose ids start with `prefix`. */
+  async docIdsWithPrefix(workspaceId: string, prefix: string): Promise<string[]> {
+    const { rows } = await this.pool.query<{ doc_id: string }>(
+      `SELECT DISTINCT doc_id FROM doc_updates WHERE workspace_id = $1 AND starts_with(doc_id, $2)`,
+      [workspaceId, prefix],
+    );
+    return rows.map((r) => r.doc_id);
   }
 
   /** Docs with more than `threshold` stored updates (candidates for compaction). */

@@ -45,10 +45,11 @@ export function pageRoutes(
   ) {
     const userId = request.auth!.user.id;
     const access = await ctx.access.workspace(request.params.id);
-    const role = access.isMember(userId)
-      ? access.roles(userId).get(access.placementOf(doc) ?? '')
-      : undefined;
-    if (!atLeast(role, 'view')) {
+    const roles = access.isMember(userId) ? access.roles(userId) : null;
+    const role = roles?.get(access.placementOf(doc) ?? '');
+    // Row and field rules too: a ruled database's history (whole snapshots) is for those
+    // who see all of it, a row's only for those who see the row.
+    if (!roles || !atLeast(role, 'view') || !access.canRead(roles, doc)) {
       void fail(reply, 404, 'not_found', 'No such page.');
       return null;
     }

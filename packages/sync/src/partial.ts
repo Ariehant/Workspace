@@ -31,6 +31,11 @@ export interface PartialClientOptions extends PresenceHooks {
   onReset?: (docId: string, state: Uint8Array) => void;
   /** Open docs the user may no longer read. */
   onRevoked?: (docIds: string[]) => void;
+  /**
+   * Docs taken away, open or not: copies kept offline must go (the user may no longer
+   * read them, or may only read another form of them).
+   */
+  onForget?: (docIds: string[]) => void;
   /** The user's scopes and roles (after connecting, and when they change). */
   onAccess?: (scopes: AccessScope[]) => void;
   /** The scope to place a doc in, if the server hasn't seen it. */
@@ -86,6 +91,7 @@ export class PartialClient {
       | 'onError'
       | 'onReset'
       | 'onRevoked'
+      | 'onForget'
       | 'onAccess'
       | 'scopeOf'
       | 'onNotify'
@@ -264,6 +270,8 @@ export class PartialClient {
         return;
       }
       case 'revoke': {
+        // Copies of them kept here (offline) go too, open or not.
+        if (message.docIds.length) this.o.onForget?.(message.docIds);
         const lost = message.docIds.filter((id) => this.docs.has(id));
         for (const id of lost) {
           const doc = this.docs.get(id)!;

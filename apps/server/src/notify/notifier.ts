@@ -29,6 +29,7 @@ import {
   reminderTime,
   userNames,
   type NotificationData,
+  isProjectionDocId,
 } from '@workspace/core';
 import { isDatabaseDoc, readDatabase, readDateReminders } from '@workspace/database';
 import type {
@@ -183,7 +184,7 @@ export class Notifier {
   private async notify(access: WorkspaceAccess, n: NewNotification): Promise<void> {
     // Integrations' bots aren't told anything (they have no inbox).
     if (!access.isMember(n.userId) || access.isBot(n.userId)) return;
-    if (n.docId && !access.canRead(access.roles(n.userId), n.docId)) return;
+    if (!access.mayKnow(n.userId, n.docId ?? null, n.pageId, n.blockId ?? null)) return;
     const stored = await this.store.notifications.add(n);
     if (stored) {
       this.options.deliver?.(n.workspaceId, n.userId, toData(stored));
@@ -341,7 +342,10 @@ export class Notifier {
       if (rows.length === 0) return;
       const byDoc = new Map<string, LoggedUpdate[]>();
       for (const row of rows) {
-        if (isTreeDoc(row.docId) || row.docId === MEMBERS_DOC_ID) continue;
+        // Projections are copies: their changes are told from the database's own.
+        if (isTreeDoc(row.docId) || row.docId === MEMBERS_DOC_ID || isProjectionDocId(row.docId)) {
+          continue;
+        }
         const list = byDoc.get(row.docId);
         if (list) list.push(row);
         else byDoc.set(row.docId, [row]);

@@ -4,6 +4,7 @@
  */
 import type { MemberAccess, PluginCall, WorkspaceRole, WorkspaceSeat } from '@workspace/core';
 import type { LinkPreview } from '@workspace/editor';
+import type { DatabaseRules } from '@workspace/database';
 import { useMemo } from 'react';
 import type { AutomationRun, Platform, SyncInfo, TeamPlatform } from './platform';
 
@@ -506,6 +507,14 @@ export function teamApi(team: TeamPlatform) {
       r<{ link: string | null }>('PUT', `forms/${databaseId}/${viewId}/link`),
     removeFormLink: (databaseId: string, viewId: string) =>
       r<{ link: string | null }>('DELETE', `forms/${databaseId}/${viewId}/link`),
+    // Row and field rules of a database: kept and enforced by the server.
+    databaseRules: (databaseId: string) =>
+      r<{ rules: DatabaseRules | null; restricted: boolean; canManage: boolean }>(
+        'GET',
+        `databases/${databaseId}/rules`,
+      ),
+    setDatabaseRules: (databaseId: string, rules: DatabaseRules) =>
+      r<{ rules: DatabaseRules | null }>('PUT', `databases/${databaseId}/rules`, rules),
     // Automations (Phase 6 M3): recent runs, and the webhook signing secret.
     automationRuns: (databaseId: string, automationId: string) =>
       r<{ runs: AutomationRun[] }>('GET', `automations/${databaseId}/${automationId}/runs`),

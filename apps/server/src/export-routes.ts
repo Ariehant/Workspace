@@ -11,6 +11,7 @@ import {
   localTree,
   userNames,
 } from '@workspace/core';
+import { isDatabaseDoc, writeProjection } from '@workspace/database';
 import { exportPages, mermaidSources, type ExportOptions } from '@workspace/exporters';
 import { Zip, ZipDeflate, ZipPassThrough } from 'fflate';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -48,15 +49,25 @@ export function exportRoutes(app: FastifyInstance, ctx: ServerContext) {
     const userId = request.auth!.user.id;
     if (!access.isMember(userId)) return null;
     const roles = access.roles(userId);
+    // A database whose rules restrict them is exported as they see it (their rows, the
+    // fields they may see); a hidden row's page isn't readable at all.
+    const rulesOf = (doc: string) => access.databaseRules(userId, doc);
     const readable = (doc: string) =>
-      access.canRead(roles, doc) && access.placementOf(doc) !== undefined;
+      (access.canRead(roles, doc) ||
+        (rulesOf(doc) !== null && access.canReadDatabase(roles, doc))) &&
+      access.placementOf(doc) !== undefined;
 
     const load = async (id: string): Promise<Y.Doc | null> => {
       const state = await ctx.store.docState(workspaceId, id);
       if (!state) return null;
       const doc = new Y.Doc();
       Y.applyUpdate(doc, state);
-      return doc;
+      const rules = rulesOf(id);
+      if (!rules || !isDatabaseDoc(doc)) return doc;
+      const shown = new Y.Doc();
+      writeProjection(doc, shown, rules, userId);
+      doc.destroy();
+      return shown;
     };
     const trees = [];
     for (const treeDoc of access.treeDocs()) {

@@ -284,6 +284,45 @@ describe('SyncHub', () => {
     expect((await store.since(WS, 0, 10)).map((r) => r.docId)).toEqual(['ro', 'p']);
   });
 
+  it('a doc stored elsewhere for one connection (a projection) is shown under its own id', async () => {
+    const { store, open } = setup();
+    await store.append(WS, [
+      { docId: 'db', data: edit('everything'), deviceId: null },
+      { docId: 'view:db', data: edit('only mine'), deviceId: null },
+    ]);
+    const accepted: string[] = [];
+    // Lin is restricted: her "db" is kept as "view:db"; she never reads the real one.
+    const policy: DocPolicy = {
+      canRead: (docId) => docId !== 'db',
+      canWrite: () => true,
+      storedAs: (docId) => (docId === 'db' ? 'view:db' : docId),
+      shownAs: (stored) => (stored === 'view:db' ? 'db' : null),
+      accepted: (items) => {
+        accepted.push(...items.map((i) => i.docId));
+      },
+    };
+    const lin = open({ policy, userId: 'lin' });
+    lin.hello(0, 'L');
+    await until(() => ofType(lin.received, 'caught-up').length > 0);
+    const docs = ofType(lin.received, 'updates').flatMap((m) => m.items.map((i) => i.docId));
+    expect(docs).toEqual(['db']);
+    const sent = ofType(lin.received, 'updates').flatMap((m) => m.items);
+    expect(contentsOf(sent[0]!.update).t).toBe('only mine');
+    // Her edits go to the stored doc; the real one is left to the host.
+    lin.send({ type: 'push', items: [{ localId: 1, docId: 'db', update: edit('x') }] });
+    await until(() => ofType(lin.received, 'ack').length > 0);
+    expect((await store.since(WS, 2, 10)).map((r) => r.docId)).toEqual(['view:db']);
+    expect(accepted).toEqual(['view:db']);
+    // A web client opening "db" gets the stored doc.
+    const web = open({ policy, userId: 'lin' });
+    web.hello(0, 'W', 'partial');
+    web.send({ type: 'open', docId: 'db' });
+    await until(() => ofType(web.received, 'state').length > 0);
+    const [state] = ofType(web.received, 'state');
+    expect(state!.docId).toBe('db');
+    expect(contentsOf(state!.update).t).not.toContain('everything');
+  });
+
   it('a doc compacted in the store (not through the hub) still reaches a connection behind', async () => {
     const { store, hub, open } = setup();
     const a = open();
