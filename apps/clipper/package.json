@@ -1,0 +1,20 @@
+{
+  "name": "@workspace/clipper",
+  "version": "1.0.0-rc.1",
+  "private": true,
+  "description": "The web clipper: a browser extension (Chrome, Firefox) that saves pages into a Workspace database",
+  "type": "module",
+  "exports": {
+    "./clip-page": "./src/clip-page.ts"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.0",
+    "esbuild": "^0.28.2",
+    "fflate": "^0.8.3"
+  }
+}

@@ -41,6 +41,7 @@ import { formRoutes } from './forms/routes';
 import { automationRoutes } from './automations/routes';
 import { buttonRoutes } from './buttons/routes';
 import { agentRoutes, type AgentOptions } from './agents/routes';
+import { clipRoutes } from './clip/routes';
 import { apiRoutes, type ApiOptions } from './api/plugin';
 import { integrationRoutes } from './integrations/routes';
 import { PluginClients } from './plugins/client';
@@ -350,6 +351,7 @@ export function buildServer({
   apiRoutes(app, ctx, apiOptions);
   // AI agents over MCP, with OAuth sign-in (form bodies are parsed in this scope only).
   void app.register(async (scope) => agentRoutes(scope, ctx, agentOptions));
+  void app.register(async (scope) => clipRoutes(scope, ctx));
   webApp(app, config.webDir);
   endpoint = syncEndpoint(app, ctx, sync);
 

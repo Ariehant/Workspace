@@ -119,6 +119,18 @@ importers:
         specifier: ^7.3.8
         version: 7.3.8(@types/node@26.6.4)(jiti@2.7.0)(lightningcss@1.33.0)
 
+  apps/clipper:
+    devDependencies:
+      '@types/node':
+        specifier: ^24.19.0
+        version: 24.19.0
+      esbuild:
+        specifier: ^0.28.2
+        version: 0.28.2
+      fflate:
+        specifier: ^0.8.3
+        version: 0.8.3
+
   apps/desktop:
     devDependencies:
       '@axe-core/playwright':
@@ -259,6 +271,9 @@ importers:
       '@workspace/exporters':
         specifier: workspace:*
         version: link:../../packages/exporters
+      '@workspace/importers':
+        specifier: workspace:*
+        version: link:../../packages/importers
       '@workspace/mail':
         specifier: workspace:*
         version: link:../../packages/mail

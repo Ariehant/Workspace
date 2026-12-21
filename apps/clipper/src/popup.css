@@ -1,0 +1,136 @@
+:root {
+  color-scheme: light dark;
+  --text: #1f2328;
+  --muted: #59636e;
+  --line: #d0d7de;
+  --bg: #ffffff;
+  --field: #f6f8fa;
+  --accent: #1f2328;
+  --accent-text: #ffffff;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --text: #e6edf3;
+    --muted: #9198a1;
+    --line: #3d444d;
+    --bg: #151b23;
+    --field: #0d1117;
+    --accent: #e6edf3;
+    --accent-text: #151b23;
+  }
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  width: 340px;
+  font:
+    13px/1.45 system-ui,
+    sans-serif;
+  color: var(--text);
+  background: var(--bg);
+}
+main {
+  padding: 12px 14px 14px;
+}
+h1 {
+  font-size: 15px;
+  margin: 0 0 4px;
+}
+header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+label,
+.label {
+  display: block;
+  margin: 8px 0 3px;
+  color: var(--muted);
+  font-size: 12px;
+}
+input[type='text'],
+input[type='number'],
+input[type='date'],
+select {
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  padding: 5px 7px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--field);
+}
+.modes {
+  display: flex;
+  gap: 6px;
+  margin: 10px 0 2px;
+}
+.mode,
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+.mode:has(input:disabled) {
+  opacity: 0.45;
+  cursor: default;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.field.check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+.field.check label {
+  margin: 0;
+}
+button.primary {
+  width: 100%;
+  margin-top: 12px;
+  padding: 7px 10px;
+  font: inherit;
+  font-weight: 600;
+  color: var(--accent-text);
+  background: var(--accent);
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+button.primary:disabled {
+  opacity: 0.6;
+}
+button.link {
+  font: inherit;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  text-decoration: underline;
+}
+.hint {
+  color: var(--muted);
+  margin: 6px 0 0;
+}
+.status {
+  margin: 10px 0 0;
+  min-height: 1em;
+}
+a {
+  color: inherit;
+}
