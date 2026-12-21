@@ -104,7 +104,7 @@ milestones below; the others wait for a decision, by number.
 | --- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------ | ---------------------------------------- |
 | 45  | **Windows and macOS desktop apps**                                     | Use the app on non-Linux computers. Electron builds them; needs testing, signing and (for macOS) a paid Apple developer account. | M      | 🤔                                       |
 | 46  | **Mobile apps (Android, iOS)**                                         | Phone access. Today the web app works in a phone browser (not optimised). A real app is a large project.                         | L      | 🤔 (start with a phone-friendly web app) |
-| 47  | **Web clipper** (browser extension to save a web page into a database) | Save articles/research in one click.                                                                                             | M      | 🤔                                       |
+| 47  | **Web clipper** (browser extension to save a web page into a database) | Save articles/research in one click.                                                                                             | M      | ✅ done (see below)                      |
 
 Not now (2026-11-21, the owner's decision): the phone-friendly web app for #46. Parked instead,
 to come back to: [the desktop app as a native productivity app](ideas/desktop-integration.md)
@@ -1209,3 +1209,145 @@ nothing on the dashboard; "Open" goes to the Board tab; after a restart it's all
 `a11y.spec.ts` adds the dashboard to the layouts it checks, in both themes. The view menu helpers
 in `a11y`, `dated` and `layouts` now find "Board" exactly (the add-view menu also has
 "Dashboard").
+
+## Web clipper (#47) and Android capture (#46)
+
+The owner asked for both (2026-12-21): save an article or a selection straight into a chosen
+database, not just as a bookmark. The browser clipper is built now; Android capture is **planned,
+to be added**.
+
+### The browser clipper (built)
+
+`apps/clipper`, an extension for Chrome and Firefox (Manifest V3), and `/api/clip` on the server.
+The [guide](clipper.md) covers installing and using it.
+
+**Memory and size:**
+
+- no framework and no background page: the popup runs only while it's open;
+- the popup's script is about 12 KB, the zip about 11 KB;
+- on the server, the HTML reader (parse5) loads only when a clip has content;
+- listing databases reads page trees only, not database docs;
+- one database is opened when its properties are asked for.
+
+**Sign-in:**
+
+- It reuses the AI apps' OAuth 2.1:
+  - dynamic registration;
+  - PKCE;
+  - `chrome.identity.launchWebAuthFlow`, with the redirect at `https://<id>.chromiumapp.org/`
+    (Firefox's is under `extensions.allizom.org`, also https).
+- A second resource, `<server>/api/clip`:
+  - codes and tokens carry it;
+  - `/mcp` refuses clip tokens, and the clip routes refuse MCP tokens;
+  - the consent page says what the clipper may do, with no Read/Edit choice (it always adds
+    rows, and can do nothing else);
+  - it isn't counted as an AI app, so "AI apps off" doesn't block it.
+- A CORS preflight (`OPTIONS`) no longer needs the CSRF header. It changes nothing.
+
+**Saving a clip:**
+
+- The row is made through the `/v1` page route, as the person, so roles, "can create pages" and
+  the row and field rules all apply.
+- The content goes in with `appendBlocks`, from `htmlBlocks` (the importers' HTML reader, now
+  exported as `@workspace/importers/html`).
+- Only existing options are taken: a guest with "can create pages" can't change the
+  database's structure.
+
+**The article heuristic** (`clip-page.ts`): one self-contained function, because the browser
+injects its source into the page.
+
+- Each paragraph adds to its parent's score, and half to its grandparent's:
+  - 1, plus its commas;
+  - plus up to 3 for its length.
+- Paragraphs inside nav, aside, footer, header, form, or boilerplate-named blocks (comments,
+  share, sidebar, ads…) don't count.
+- Scores are scaled by `1 − link density`. Content-named blocks, and article and main elements,
+  get ×1.25.
+- The best block is cleaned:
+  - scripts, frames, forms, hidden parts and named boilerplate under 30% of the text go;
+  - event, style and `data-` attributes go;
+  - addresses are made absolute.
+- It's cut at a block to 500 KB.
+- Without paragraphs, it takes the page's `article` or `main` element.
+
+**Tests:**
+
+- `clip.test.ts` (server, Postgres):
+  - Gus, a guest with "can create pages" on Reading list and view on Ideas, signs in;
+  - only Reading list is listed, and its properties come with their options and people;
+  - a clip makes the row (title, Source URL, select, person, made by Gus) and its content
+    (heading, bold, list, image);
+  - plain text becomes paragraphs;
+  - once Ada hides "Kind", it isn't offered;
+  - refused:
+    - other databases (404);
+    - an unknown option, a `javascript:` URL, too much HTML (400);
+    - a web page's origin (403, no CORS header);
+    - MCP and session tokens (401);
+    - the clip token at `/mcp` (401).
+  - A Firefox origin's preflight is allowed.
+- `auth.test.ts` (clipper): server addresses, RFC 7636's PKCE example, the authorize URL, the
+  callback's state check, form values.
+- `clipper.spec.ts` (web E2E):
+  - the heuristic on a news page keeps the article (with absolute links and images) and drops
+    the nav, sidebar, comments, footer, scripts and share bar;
+  - a selection is just that;
+  - a page of links gives its main part;
+  - a long page is cut at a paragraph under the limit;
+  - then Chromium with the extension (a test build that may read 127.0.0.1 without a click):
+    - Ada signs up and makes Reading list (Source, To read), and connects the clipper in its
+      sign-in window (Allow);
+    - she saves a selection, then the article with "To read" checked;
+    - both rows are in the table with the address;
+    - the article's row page has its text, without the comments or sidebar;
+    - Sign out goes back to the server field.
+
+**CI and release:**
+
+- The check job builds the zip and keeps it as the `workspace-clipper` artifact.
+- The release attaches `workspace-clipper-<version>.zip`, with the checksums.
+- `scripts/version.mjs` versions the clipper with the apps. The manifest takes `1.0.0`, with
+  `version_name` `1.0.0-rc.1`.
+
+### Android capture (planned, to be added)
+
+**Status: Planned, to be added.** Nothing of this is built yet.
+
+The aim: in any Android app (Chrome, a news app, YouTube…), **Share → Workspace**, choose a
+database, and the link, title and shared text become a row, as the clipper makes it. It costs
+almost nothing to run, because it reuses the web app and `/api/clip`.
+
+1. **Installable web app:** a `manifest.webmanifest` for the web app (name, icons, `display:
+standalone`, `start_url`), with the `share_target` entry:
+
+   ```json
+   "share_target": {
+     "action": "/capture",
+     "method": "GET",
+     "params": { "title": "title", "text": "text", "url": "url" }
+   }
+   ```
+
+   Chrome on Android then lists Workspace in the share sheet once it's installed ("Add to Home
+   screen"). The service worker (`sw.js`) is there already.
+
+2. **A small `/capture` page, outside the main bundle:**
+   - it reads `title`, `text` and `url` (apps often put the link in `text`, so the first URL
+     there counts as the address);
+   - it shows a phone-sized form based on Quick capture's (`packages/app/src/quick-capture.tsx`):
+     the database (remembered), the title, the same simple properties as the clipper, and Save;
+   - it loads no editor and no sync.
+3. **Saving:**
+   - It uses the web session the phone is signed in with. `/api/clip` would take that session
+     too, alongside the clipper's token: same-origin, with the CSRF header.
+   - For a link, the server may fetch the page and keep its article, with the same heuristic run
+     server-side on parse5. That's off by default, because it makes the server fetch addresses
+     people send.
+4. **Offline:** a capture made without a connection waits in the service worker (IndexedDB)
+   and is sent when the phone is back online.
+5. **Tests:** a Playwright test in Chrome's Android emulation opens
+   `/capture?title=…&text=…&url=…` and saves a row. The server tests add `/api/clip` with a web
+   session.
+
+iOS has no web share target. A Shortcut that calls `/api/clip` with a token would be the way
+there, later.

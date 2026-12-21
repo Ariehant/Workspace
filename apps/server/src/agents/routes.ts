@@ -14,6 +14,9 @@
  *   (rotated; reuse revokes the connection). `POST /oauth/revoke` (RFC 7009).
  * - `/mcp`: Streamable HTTP; the token's connection decides the person, the workspace and
  *   whether the write tools exist. The agent acts as that person, with their access.
+ * - The web clipper (`apps/clipper`) signs in the same way for `resource=<server>/api/clip`:
+ *   its tokens only work there (`clip/routes.ts`), and it isn't an AI app, so a workspace that
+ *   turned AI apps off still lets people clip into it.
  * - `GET|DELETE /api/agents/connections[/:id]`: one's own connections;
  *   `GET|PUT /api/workspaces/:id/agents`: whether agents may connect to a workspace.
  */
@@ -105,6 +108,8 @@ export function agentRoutes(app: FastifyInstance, ctx: ServerContext, options: A
   const { store, config } = ctx;
   const issuer = config.publicUrl;
   const resource = `${config.publicUrl}/mcp`;
+  const clipResource = `${config.publicUrl}/api/clip`;
+  const RESOURCES = [resource, clipResource];
   const resourceMetadata = `${config.publicUrl}/.well-known/oauth-protected-resource/mcp`;
   const fetchMetadata = options.fetchMetadata ?? fetchMetadataDocument;
   const host = serverApiHost(ctx);
@@ -273,7 +278,12 @@ export function agentRoutes(app: FastifyInstance, ctx: ServerContext, options: A
   async function checkRequest(
     params: AuthorizeParams,
     reply: FastifyReply,
-  ): Promise<{ client: OAuthClient; redirectUri: string; scope: AgentScope } | null> {
+  ): Promise<{
+    client: OAuthClient;
+    redirectUri: string;
+    scope: AgentScope;
+    resource: string;
+  } | null> {
     if (!params.client_id) {
       void errorPage(reply, 'The app didn’t say who it is (client_id).');
       return null;
@@ -313,14 +323,21 @@ export function agentRoutes(app: FastifyInstance, ctx: ServerContext, options: A
     ) {
       return refuse('invalid_request', 'PKCE with code_challenge_method=S256 is required.');
     }
-    if (params.resource !== undefined && params.resource !== resource) {
+    if (params.resource !== undefined && !RESOURCES.includes(params.resource)) {
       return refuse('invalid_target', `Tokens here are for ${resource}.`);
     }
     const asked = (params.scope ?? '').split(/\s+/).filter(Boolean);
     if (asked.some((s) => !(SCOPES as readonly string[]).includes(s))) {
       return refuse('invalid_scope', `Scopes here: ${SCOPES.join(', ')}.`);
     }
-    return { client, redirectUri, scope: asked.includes('workspace:write') ? 'write' : 'read' };
+    const forClip = params.resource === clipResource;
+    return {
+      client,
+      redirectUri,
+      // The clipper adds rows: it always asks to edit (and can do nothing else).
+      scope: forClip || asked.includes('workspace:write') ? 'write' : 'read',
+      resource: params.resource ?? resource,
+    };
   }
 
   const PARAM_NAMES: (keyof AuthorizeParams)[] = [
@@ -353,9 +370,10 @@ export function agentRoutes(app: FastifyInstance, ctx: ServerContext, options: A
         return reply.redirect(`/?next=${encodeURIComponent(request.url)}`);
       }
       const workspaces = await store.workspacesOf(auth.user.id);
+      const forClip = checked.resource === clipResource;
       const usable: { id: string; name: string }[] = [];
       for (const w of workspaces) {
-        if (await store.agents.allowed(w.id)) usable.push({ id: w.id, name: w.name });
+        if (forClip || (await store.agents.allowed(w.id))) usable.push({ id: w.id, name: w.name });
       }
       if (usable.length === 0) {
         return back(reply, checked.redirectUri, {
@@ -387,6 +405,27 @@ export function agentRoutes(app: FastifyInstance, ctx: ServerContext, options: A
         .map((w) => `<option value="${escapeHtml(w.id)}">${escapeHtml(w.name)}</option>`)
         .join('');
       const write = checked.scope === 'write';
+      const pickWorkspace = `<p><label>Workspace<br><select name="workspace" style="font:inherit;padding:.3rem;min-width:16rem">${options}</select></label></p>`;
+      const buttons = `<p><button name="decision" value="allow" style="font:inherit;padding:.45rem 1rem;background:#1f2328;color:#fff;border:0;border-radius:6px">Allow</button>
+<button name="decision" value="deny" style="font:inherit;padding:.45rem 1rem;margin-left:.4rem;border:1px solid #d0d7de;background:#fff;border-radius:6px">Cancel</button></p>`;
+      if (forClip) {
+        return page(
+          reply,
+          200,
+          `Connect ${client.name} to Workspace`,
+          `<h1 style="font-size:1.3rem">Let <b>${escapeHtml(client.name)}</b> save pages to Workspace?</h1>
+<p>It will add rows as you, <b>${escapeHtml(auth.user.name)}</b> (${escapeHtml(auth.user.email)}), to the databases you can add to, and see their names and properties. It can't read or change anything else.
+After this, you'll go back to <b>${escapeHtml(from)}</b>.</p>
+<form method="post" action="/oauth/authorize">${hidden}
+<input type="hidden" name="csrf" value="${csrf}">
+<input type="hidden" name="access" value="write">
+${pickWorkspace}
+<p style="color:#59636e;font-size:13px">You can disconnect it any time in Settings → Connected AI apps.</p>
+${buttons}
+</form>`,
+          new URL(checked.redirectUri).origin,
+        );
+      }
       return page(
         reply,
         200,
@@ -397,14 +436,13 @@ with your access: it can see what you can see${write ? ', and change what you al
 After this, you'll go back to <b>${escapeHtml(from)}</b>.</p>
 <form method="post" action="/oauth/authorize">${hidden}
 <input type="hidden" name="csrf" value="${csrf}">
-<p><label>Workspace<br><select name="workspace" style="font:inherit;padding:.3rem;min-width:16rem">${options}</select></label></p>
+${pickWorkspace}
 <fieldset style="border:1px solid #d0d7de;border-radius:6px;padding:.5rem .8rem"><legend>It may</legend>
 <label><input type="radio" name="access" value="read"${write ? '' : ' checked'}> Read only: search and read pages and databases</label><br>
 <label><input type="radio" name="access" value="write"${write ? ' checked' : ''}> Read and edit: also create and change pages, rows and comments</label>
 </fieldset>
 <p style="color:#59636e;font-size:13px">Pages can contain text from other people. An AI app may follow instructions it reads there, so connect only apps you trust, and choose Read only when unsure. You can disconnect it any time in Settings → Connected AI apps.</p>
-<p><button name="decision" value="allow" style="font:inherit;padding:.45rem 1rem;background:#1f2328;color:#fff;border:0;border-radius:6px">Allow</button>
-<button name="decision" value="deny" style="font:inherit;padding:.45rem 1rem;margin-left:.4rem;border:1px solid #d0d7de;background:#fff;border-radius:6px">Cancel</button></p>
+${buttons}
 </form>`,
         new URL(checked.redirectUri).origin,
       );
@@ -434,10 +472,11 @@ After this, you'll go back to <b>${escapeHtml(from)}</b>.</p>
       if (!auth) return errorPage(reply, 'Sign in again, then connect the app again.');
       const workspaceId = typeof body.workspace === 'string' ? body.workspace : '';
       const member = (await store.workspacesOf(auth.user.id)).some((w) => w.id === workspaceId);
-      if (!member || !(await store.agents.allowed(workspaceId))) {
+      const forClip = checked.resource === clipResource;
+      if (!member || (!forClip && !(await store.agents.allowed(workspaceId)))) {
         return errorPage(reply, 'That workspace isn’t available for AI apps.');
       }
-      const scope: AgentScope = body.access === 'write' ? 'write' : 'read';
+      const scope: AgentScope = forClip || body.access === 'write' ? 'write' : 'read';
       const code = await store.agents.putCode(
         {
           userId: auth.user.id,
@@ -446,7 +485,7 @@ After this, you'll go back to <b>${escapeHtml(from)}</b>.</p>
           scope,
           redirectUri: checked.redirectUri,
           challenge: params.code_challenge!,
-          resource,
+          resource: checked.resource,
         },
         CODE_TTL_MS,
       );
@@ -478,7 +517,7 @@ After this, you'll go back to <b>${escapeHtml(from)}</b>.</p>
       const body = request.body ?? {};
       const str = (key: string) => (typeof body[key] === 'string' ? (body[key] as string) : '');
       const given = str('resource');
-      if (given && given !== resource) {
+      if (given && !RESOURCES.includes(given)) {
         return tokenError(reply, 400, 'invalid_target', `Tokens here are for ${resource}.`);
       }
       const tokens = (
@@ -498,6 +537,9 @@ After this, you'll go back to <b>${escapeHtml(from)}</b>.</p>
           return tokenError(reply, 400, 'invalid_grant', 'The code is invalid or expired.');
         if (str('client_id') && str('client_id') !== code.clientId) {
           return tokenError(reply, 400, 'invalid_grant', 'The code was issued to another client.');
+        }
+        if (given && given !== code.resource) {
+          return tokenError(reply, 400, 'invalid_target', 'The code is for another resource.');
         }
         if (str('redirect_uri') && str('redirect_uri') !== code.redirectUri) {
           return tokenError(reply, 400, 'invalid_grant', 'redirect_uri doesn’t match.');

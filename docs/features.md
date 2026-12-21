@@ -424,6 +424,22 @@ These need the [self-hosted server](self-hosting.md).
 
 The [API guide](api.md) has the details.
 
+## Web clipper
+
+- **A browser extension for Chrome and Firefox** (`apps/clipper`, a few KB, no framework): save
+  the **selection**, the page's **article** (its main text without menus, sidebars, comments or
+  ads, the way reader modes find it) or just the **link**, into a database you can add rows to,
+  as a new row with its title.
+- **Properties in the popup:** select, status, tags, date, person, checkbox, text and number,
+  with their options; the first URL property gets the page's address. Field rules apply.
+- **Signs in once** with your server's OAuth (PKCE). Its token can only list databases and add
+  rows (`/api/clip`), and works nowhere else. It reads a page only when you click it
+  (`activeTab`), and sends to your server only.
+- Built by CI and attached to each release as `workspace-clipper-<version>.zip`.
+
+The [clipper guide](clipper.md) has the details. Android capture (Share → Workspace) is planned,
+[not built yet](PHASE8.md#web-clipper-47-and-android-capture-46).
+
 ## AI apps
 
 - **Over MCP, at `/mcp` on the server:** ChatGPT, Claude, Gemini, Grok and other MCP apps

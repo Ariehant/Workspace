@@ -12,7 +12,8 @@
     "./notion-api/fixture": "./src/notion-api/fixture.ts",
     "./notion-api/fixture-templates": "./src/notion-api/fixture-templates.ts",
     "./sources": "./src/sources.ts",
-    "./report": "./src/report.ts"
+    "./report": "./src/report.ts",
+    "./html": "./src/html.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",

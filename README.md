@@ -154,6 +154,16 @@ shows what was read, and Disconnect revokes access at the app.
 </tr>
 </table>
 
+### Clip from the web
+
+The **web clipper** for Chrome and Firefox saves an article, or just the text you selected, into
+the database you choose. You get a new row with the page's address, its text without the menus
+and comments, and a status, tags, a date or a person if you set them. It signs in to your server
+once, reads a page only when you click it, and sends what you save to your server only.
+[How to install it](docs/clipper.md).
+
+<img src="docs/images/clipper-popup.png" width="340" alt="The clipper's popup: Reading list chosen, the title, Selection, Article or Link only, a To read checkbox, and Save to Workspace">
+
 ### Made for your computer
 
 - **In the tray:** today's events and reminders, a summary of the day, and it can start at login.

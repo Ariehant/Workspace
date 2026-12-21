@@ -87,7 +87,9 @@ export function requireAdmin(ctx: ServerContext) {
  * with a bearer token (which browsers never attach on their own).
  */
 export function csrfGuard(request: FastifyRequest, reply: FastifyReply, done: () => void) {
-  const safe = request.method === 'GET' || request.method === 'HEAD';
+  // (A CORS preflight changes nothing; the clipper's is answered by its routes.)
+  const safe =
+    request.method === 'GET' || request.method === 'HEAD' || request.method === 'OPTIONS';
   if (!safe && request.url.startsWith('/api/') && !bearer(request)) {
     if (!request.headers[CLIENT_HEADER]) {
       void fail(reply, 403, 'csrf', `Requests must carry the ${CLIENT_HEADER} header.`);

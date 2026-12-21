@@ -46,6 +46,13 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
+      # The browser extension, as a release would attach it.
+      - run: pnpm --filter @workspace/clipper build
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: workspace-clipper
+          path: apps/clipper/dist/workspace-clipper-*.zip
+          if-no-files-found: error
 
   e2e:
     name: End-to-end (Electron)
