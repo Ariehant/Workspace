@@ -146,3 +146,75 @@ test('dashboard: starter widgets, a sum, a view widget, its filter, rearranged, 
   await expect(widget(window, 'Total points').getByTestId('widget-number')).toHaveText('15');
   await expect(table(window)).toHaveCount(0);
 });
+
+/** Assign row `title` to me (the only person here) in Person column `column`. */
+async function assignToMe(window: Page, title: string, column: string) {
+  await (await cell(window, title, column)).click();
+  await popover(window).getByRole('button').first().click();
+  await window.keyboard.press('Escape');
+}
+
+test('dashboard: tasks and issues on one dashboard, with a filter shared by every widget', async ({
+  launch,
+}) => {
+  test.setTimeout(120_000);
+  const { window } = await launch();
+  // Issues: one assigned to me, one not.
+  await newDatabase(window, 'Issues');
+  await addRow(window, 'Crash on save');
+  await addRow(window, 'Slow search');
+  await addProperty(window, 'Person', 'Assignee');
+  await addProperty(window, 'Checkbox', 'Done');
+  await assignToMe(window, 'Crash on save', 'Assignee');
+
+  // Tasks: two assigned to me, one of them done; and a due date (which Issues lacks).
+  await newDatabase(window, 'Tasks');
+  for (const title of ['Write spec', 'Ship it', 'Plan offsite']) await addRow(window, title);
+  await addProperty(window, 'Person', 'Assignee');
+  await addProperty(window, 'Checkbox', 'Done');
+  await addProperty(window, 'Date', 'Due');
+  await assignToMe(window, 'Write spec', 'Assignee');
+  await assignToMe(window, 'Ship it', 'Assignee');
+  await (await cell(window, 'Ship it', 'Done')).getByRole('checkbox').click();
+  await window.keyboard.press('Escape');
+
+  await addView(window, 'Dashboard');
+  await expect(widget(window, 'Pages').getByTestId('widget-number')).toHaveText('3');
+
+  // A widget of the other database: its own rows, named with it.
+  await addWidget(window, 'Another database', 'Issues');
+  const issues = widgets(window).filter({ has: window.getByTestId('widget-database') });
+  await expect(issues.getByTestId('widget-database')).toHaveText('Issues');
+  await expect(issues.getByTestId('row-title')).toHaveText(['Crash on save', 'Slow search']);
+
+  // One filter over both: assigned to me, then not done (matched by property name).
+  const shared = dashboard(window).getByTestId('dashboard-shared');
+  const addShared = async (name: string) => {
+    await shared.getByTestId('dashboard-shared-add').click();
+    await window.getByRole('menuitem', { name, exact: true }).click();
+  };
+  await addShared('Assigned to me');
+  await expect(shared.getByTestId('dashboard-shared-chip')).toHaveText(/Assigned to me · Assignee/);
+  await expect(widget(window, 'Pages').getByTestId('widget-number')).toHaveText('2');
+  await expect(issues.getByTestId('row-title')).toHaveText(['Crash on save']);
+  await addShared('Not done');
+  await expect(widget(window, 'Pages').getByTestId('widget-number')).toHaveText('1');
+  await expect(issues.getByTestId('row-title')).toHaveText(['Crash on save']);
+
+  // A condition a database can't take is said, not silently skipped.
+  await addShared('Due soon');
+  await expect(widget(window, 'Pages').getByTestId('widget-number')).toHaveText('0');
+  await expect(issues.getByTestId('widget-filter-missing')).toHaveText(
+    'Filter not applied: no ‘Due’ here',
+  );
+  await expect(issues.getByTestId('row-title')).toHaveText(['Crash on save']);
+  await shared.getByRole('button', { name: /^Remove filter: Due within 7 days/ }).click();
+  await expect(issues.getByTestId('widget-filter-missing')).toHaveCount(0);
+  await expect(widget(window, 'Pages').getByTestId('widget-number')).toHaveText('1');
+
+  // Kept with the dashboard.
+  await db(window).getByRole('tab', { name: 'Table' }).click();
+  await db(window).getByRole('tab', { name: 'Dashboard' }).click();
+  await expect(shared.getByTestId('dashboard-shared-chip')).toHaveCount(2);
+  await expect(issues.getByTestId('row-title')).toHaveText(['Crash on save']);
+});

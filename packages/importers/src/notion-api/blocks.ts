@@ -4,6 +4,7 @@
  * on the page, and a line in the report; nothing throws.
  */
 import type { JSONContent } from '@workspace/editor';
+import type { ImportIssueKind } from '../report';
 import { notionId, plainText, type NotionBlockTree, type NotionRichText } from './types';
 
 export interface BlockContext {
@@ -15,7 +16,8 @@ export interface BlockContext {
   file(url: string, name: string, hosted: boolean): Promise<string | null>;
   /** A database block on this page (`child_database`): the node to put there. */
   database(blockId: string): JSONContent | null;
-  warn(message: string): void;
+  /** A line in the report, about this page (of a kind: content, unless said). */
+  warn(message: string, kind?: ImportIssueKind): void;
   /**
    * A synced block's shared content (by the original block's id): its id, kept the first
    * time and reused for the copies. Absent: the content goes in place.
@@ -77,6 +79,12 @@ function marksOf(r: NotionRichText, href: string | null): Marks | undefined {
   return marks.length ? marks : undefined;
 }
 
+/** A mention type, for the report ("template_mention" → "Template"). */
+const mentionName = (type: string | undefined) => {
+  const name = (type ?? 'other').replace(/_mention$/, '').replace(/_/g, ' ');
+  return name[0]!.toUpperCase() + name.slice(1);
+};
+
 /** A link to a Notion page (notion.so/…-<id>): the id. */
 const NOTION_LINK =
   /^https?:\/\/(?:www\.)?notion\.(?:so|site)\/(?:[^?#]*?)([0-9a-f]{32})(?:[?#].*)?$/i;
@@ -101,19 +109,28 @@ export function richText(rich: NotionRichText[] | undefined, ctx: BlockContext):
       if ((m.type === 'page' || m.type === 'database') && target) {
         const id = ctx.idOf(notionId(target));
         if (id) out.push({ type: 'mention', attrs: { kind: 'page', pageId: id } });
-        else text(r.plain_text ?? '', marksOf(r, null));
+        else {
+          text(r.plain_text ?? '', marksOf(r, null));
+          ctx.warn('Mentions of pages that weren’t imported became plain text', 'link');
+        }
         continue;
       }
       if (m.type === 'user' && m.user) {
         const id = ctx.userOf(m.user.id);
         if (id) out.push({ type: 'mention', attrs: { kind: 'person', userId: id } });
-        else text(r.plain_text ?? '', marksOf(r, null));
+        else {
+          text(r.plain_text ?? '', marksOf(r, null));
+          ctx.warn('Mentions of people who weren’t imported became plain text');
+        }
         continue;
       }
       if (m.type === 'custom_emoji' && m.custom_emoji) {
         const emoji = ctx.customEmoji?.(m.custom_emoji.id) ?? null;
         if (emoji) out.push({ type: 'customEmoji', attrs: emoji });
-        else text(r.plain_text ?? `:${m.custom_emoji.name ?? 'emoji'}:`, marksOf(r, null));
+        else {
+          text(r.plain_text ?? `:${m.custom_emoji.name ?? 'emoji'}:`, marksOf(r, null));
+          ctx.warn('Custom emoji that weren’t imported became their names');
+        }
         continue;
       }
       if (m.type === 'date' && m.date && /^\d{4}-\d{2}-\d{2}/.test(m.date.start)) {
@@ -136,6 +153,9 @@ export function richText(rich: NotionRichText[] | undefined, ctx: BlockContext):
       }
       const href = m.link_preview?.url ?? r.href ?? null;
       text(r.plain_text ?? '', marksOf(r, href && /^https?:/.test(href) ? href : null));
+      if (!m.link_preview?.url) {
+        ctx.warn(`${mentionName(m.type)} mentions became plain text`);
+      }
       continue;
     }
     const content = r.text?.content ?? r.plain_text ?? '';
@@ -206,6 +226,7 @@ export async function blocks(
       case 'heading_3':
       case 'heading_4': {
         const level = Math.min(3, Number(type.slice(-1)));
+        if (type === 'heading_4') ctx.warn('Level 4 headings became level 3 headings');
         if (value.is_toggleable) {
           const inner = await kids();
           out.push({
@@ -296,6 +317,9 @@ export async function blocks(
         const header = value.has_column_header === true;
         const rows = (block.children ?? []).filter((r) => r.type === 'table_row');
         if (!rows.length) break;
+        if (value.has_row_header === true) {
+          ctx.warn('A table’s row headers became ordinary cells (only column headers are kept)');
+        }
         out.push({
           type: 'table',
           content: rows.map((row, n) => ({
@@ -327,6 +351,12 @@ export async function blocks(
       case 'child_page': {
         const id = ctx.idOf(notionId(block.id));
         if (id) out.push({ type: 'pageLink', attrs: { pageId: id } });
+        else {
+          ctx.warn(
+            `Sub-pages that aren’t shared with the integration were left out (“${String(value.title ?? 'Untitled')}”)`,
+            'access',
+          );
+        }
         break;
       }
       case 'child_database': {
@@ -335,6 +365,7 @@ export async function blocks(
         else {
           ctx.warn(
             `A database on “${ctx.where}” (“${String(value.title ?? '')}”) isn't shared with the integration, so it was left out`,
+            'access',
           );
         }
         break;
@@ -343,6 +374,7 @@ export async function blocks(
         const target = (value.page_id ?? value.database_id) as string | undefined;
         const id = target ? ctx.idOf(notionId(target)) : null;
         if (id) out.push({ type: 'pageLink', attrs: { pageId: id } });
+        else if (target) ctx.warn('Links to pages that weren’t imported were left out', 'link');
         break;
       }
       case 'breadcrumb':
@@ -374,19 +406,26 @@ export async function blocks(
         } else if (!src.hosted) {
           out.push({ type, attrs: { src: src.url, name, ...(caption ? { caption } : {}) } });
         } else {
-          ctx.warn(`A file on “${ctx.where}” couldn't be downloaded from Notion: ${name}`);
+          ctx.warn(`A file on “${ctx.where}” couldn't be downloaded from Notion: ${name}`, 'file');
         }
+        if (caption && type === 'file' && fileId) ctx.warn('Captions of files weren’t kept');
         break;
       }
       case 'bookmark':
       case 'link_preview': {
         const url = String(value.url ?? '');
         if (/^https?:\/\//.test(url)) out.push({ type: 'bookmark', attrs: { url, title: '' } });
+        if (plainText(value.caption as NotionRichText[] | undefined)) {
+          ctx.warn('Captions of bookmarks weren’t kept');
+        }
         break;
       }
       case 'embed': {
         const url = String(value.url ?? '');
         if (/^https?:\/\//.test(url)) out.push({ type: 'embed', attrs: { url } });
+        if (plainText(value.caption as NotionRichText[] | undefined)) {
+          ctx.warn('Captions of embeds weren’t kept');
+        }
         break;
       }
       case 'synced_block': {
@@ -410,11 +449,15 @@ export async function blocks(
             { type: 'detailsContent', content: inner.length ? inner : [paragraph([])] },
           ],
         });
-        ctx.warn(`A template button on “${ctx.where}” came across as a toggle of its blocks`);
+        ctx.warn(
+          `A template button on “${ctx.where}” came across as a toggle of its blocks`,
+          'template',
+        );
         break;
       }
       case 'tab':
         out.push(...(await kids()));
+        ctx.warn('Tabs were laid out one after another');
         break;
       default: {
         const kind =
@@ -442,6 +485,7 @@ export async function blocks(
           kind === 'button'
             ? `“${ctx.where}” had buttons: Notion doesn't share what they do, so they need making again (a note marks each)`
             : `“${ctx.where}” had a ${kind.replace(/_/g, ' ')} block Notion doesn't share (a note marks it)`,
+          kind === 'button' ? 'template' : 'block',
         );
         out.push(...(await kids()));
       }

@@ -280,7 +280,16 @@ export interface ValueContext {
   rowOf(notionPageId: string): string | null;
   userOf(notionUserId: string): string | null;
   file(url: string, name: string, hosted: boolean): Promise<string | null>;
+  /** Part of a value didn't come across (for the report). */
+  lost?(what: LostValue, property: Property): void;
 }
+
+/** What of a value can be left out: related pages or people not imported, files, time zones. */
+export type LostValue = 'relation' | 'person' | 'file' | 'timeZone';
+
+/** A Notion date with its own time zone, or a time that isn't UTC: the zone is dropped. */
+const hasZone = (d: { start?: string; time_zone?: string | null }) =>
+  !!d.time_zone || (!!d.start && d.start.length > 10 && !/(Z|[+-]00:00)$/.test(d.start));
 
 /** Rich text → our text cell's formatting. */
 export function richSpans(rich: NotionRichText[] | undefined): RichSpan[] {
@@ -338,8 +347,9 @@ export async function cellValue(
     case 'multiSelect':
       return optionValue(p, v as NotionOption[], true);
     case 'date': {
-      const d = v as { start?: string; end?: string | null };
+      const d = v as { start?: string; end?: string | null; time_zone?: string | null };
       if (!d.start) return null;
+      if (hasZone(d)) ctx.lost?.('timeZone', p);
       const value: DateValue = { start: dateString(d.start) };
       if (d.end) value.end = dateString(d.end);
       return { value };
@@ -365,12 +375,14 @@ export async function cellValue(
         const id = await ctx.file(url, name, !!hosted);
         if (id) files.push({ id, name });
         else if (!hosted) files.push({ url, name });
+        else ctx.lost?.('file', p);
       }
       return files.length ? { value: files } : null;
     }
     case 'person': {
       const ids = (v as { id: string }[]).flatMap((u) => {
         const id = ctx.userOf(u.id);
+        if (!id) ctx.lost?.('person', p);
         return id ? [id] : [];
       });
       return ids.length ? { value: [...new Set(ids)] } : null;
@@ -378,6 +390,7 @@ export async function cellValue(
     case 'relation': {
       const ids = (v as { id: string }[]).flatMap((r) => {
         const id = ctx.rowOf(notionId(r.id));
+        if (!id) ctx.lost?.('relation', p);
         return id ? [id] : [];
       });
       return ids.length ? { value: [...new Set(ids)] } : null;

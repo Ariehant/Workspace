@@ -7,6 +7,7 @@ import {
   type PageId,
   type PageTree,
 } from '@workspace/core';
+import type { ImportIssue } from './report';
 import {
   OPTION_COLORS,
   TITLE_PROPERTY_ID,
@@ -82,6 +83,10 @@ export interface ImportReport {
   emoji?: number;
   /** What couldn't be brought over exactly (deduplicated). */
   warnings: string[];
+  /** The same, each with its kind and page, for the import report (Notion, connected). */
+  issues?: ImportIssue[];
+  /** Where it came from ("Notion"), for the report. */
+  source?: string;
 }
 
 type Kind = 'page' | 'database' | 'row';

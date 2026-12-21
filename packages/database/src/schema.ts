@@ -1,5 +1,6 @@
 import type { ButtonConfig } from '@workspace/core';
 import type { PageCover, PageFont } from '@workspace/core';
+import type { SharedCondition } from './shared-filter';
 
 /**
  * Layout of a *database doc* (guid = the database page's id):
@@ -335,11 +336,18 @@ export interface DashboardWidget {
   chart?: ChartConfig;
   /** View: which of the database's views it shows. */
   viewId?: string;
+  /**
+   * Another database it shows (unset: the dashboard's own). Its rows are that database's,
+   * all of them (the dashboard view's own filter is this database's), then the shared filter.
+   */
+  databaseId?: string;
 }
 
-/** Dashboard view settings: its widgets, in order. */
+/** Dashboard view settings: its widgets, in order, and a filter over every one of them. */
 export interface DashboardConfig {
   widgets: DashboardWidget[];
+  /** Conditions matched in each widget's database by property name (see `sharedFilter`). */
+  shared?: SharedCondition[];
 }
 
 /** What a board or gallery card shows above its title. */

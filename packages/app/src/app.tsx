@@ -407,6 +407,9 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
   });
   const [templates, setTemplates] = useState(false);
   const [importing, setImporting] = useState(false);
+  // Showing the last import's report again (from Import).
+  const [lastReport, setLastReport] = useState(false);
+  const hideLastReport = useCallback(() => setLastReport(false), []);
   // The export dialog: for a page, or (null) the whole workspace.
   const [exporting, setExporting] = useState<PageId | null | undefined>(undefined);
   useDiagramProvider(platform);
@@ -1358,9 +1361,10 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
         )}
         <ButtonEditorHost />
         <ExportProgress />
-        <ImportProgress onOpen={navigate} />
+        <ImportProgress onOpen={navigate} showLast={lastReport} onCloseLast={hideLastReport} />
         {importing && (
           <ImportStartDialog
+            onLastReport={() => setLastReport(true)}
             startImport={(tree, source) => platform.startImport(tree, source)}
             {...(platform.notion ? { notion: platform.notion } : {})}
             tree={workspace.primary?.info.id}

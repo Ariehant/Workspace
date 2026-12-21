@@ -102,8 +102,15 @@ Database" on an empty page).
   not; a status as a checkbox, ticked when it's in the Complete group (ticking sets the first
   Complete option, unticking the first To-do one).
 - **Views:** table, board, list, gallery, feed, calendar, timeline, chart (bar, line, pie,
-  donut), form and dashboard (numbers, charts and other views of the database in one grid). Each view has its own filters (simple chips or nested AND/OR), sorts, grouping and
+  donut), form and dashboard (numbers, charts and other views in one grid). Each view has its own filters (simple chips or nested AND/OR), sorts, grouping and
   sub-grouping, column calculations, visible properties, card preview and size, and a search.
+- **Dashboards over several databases:** a widget can show another database (Add a widget →
+  Another database, or a widget's ••• → Database), so tasks and issues sit on one dashboard.
+  A **filter for every widget** sits above them: Assigned to me, Not done, Due soon, Title
+  contains, each matched in every widget's database by property name ("Assignee", "Done").
+  A widget whose database has no such property says "Filter not applied: no ‘Due’ here"
+  instead of quietly showing everything. Someone who can't change the dashboard can still
+  filter it for themselves. Only the databases a dashboard shows are opened.
 - **Table:** edit cells in place, keyboard navigation, copy and paste, undo; rename, retype,
   hide, resize, reorder, duplicate and delete columns; drag rows to reorder. "Freeze up to this
   column" keeps the first columns in place when the table scrolls sideways. Large tables only
@@ -230,7 +237,14 @@ Database" on an empty page).
   Notion's default; synced blocks; comments; custom emoji; and people. Notion's gallery
   templates (Projects & Tasks, habit trackers, finance, meeting notes…) come across whole and
   work once filled in. Buttons, which Notion doesn't describe, are marked to be made again;
-  map and form views become tables. See the [desktop guide](desktop.md#from-notion-connected).
+  map and form views become tables. A dashboard showing views of other databases keeps them.
+  People and related pages past Notion's 25 per value are fetched too. See the
+  [desktop guide](desktop.md#from-notion-connected).
+- **The import report** says exactly what didn't come across, by kind (not shared, links to
+  pages that weren't imported, content that changed, properties, values left out, files,
+  views, templates and buttons, archived items skipped), each with the page it was on, here
+  and in Notion. It's kept as a **Notion import report** page under the import, can be
+  **downloaded as Markdown**, and Import → **Last import's report** opens it again.
 - **Import a Notion export** (Import → Notion → From an export): the zip (Markdown & CSV, or HTML), and Markdown,
   HTML, CSV and text files. Pages, databases with inferred types and relations, links and
   attachments come across.

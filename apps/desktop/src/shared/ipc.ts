@@ -1,3 +1,4 @@
+import type { ImportIssue } from '@workspace/importers/report';
 /** IPC channel names shared by the main process and the preload script. */
 export const IPC = {
   docOpen: 'doc:open',
@@ -485,6 +486,9 @@ export interface ImportReportInfo {
   rows: number;
   files: number;
   warnings: string[];
+  /** Each with its kind and page (Notion, connected): the import report. */
+  issues?: ImportIssue[];
+  source?: string;
 }
 
 /** What a Notion token can see, before importing (or why it can't be used). */

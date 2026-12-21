@@ -61,12 +61,18 @@ dependencies, filters, sorts and groups, templates (repeating ones too) and auto
 run when a page is added, a property changes or on a schedule.
 
 **My tasks** gathers the rows assigned to you from every database, by due date. Search inside a
-page and its sub-pages, and move, tag or trash several pages at once.
+page and its sub-pages, and move, tag or trash several pages at once. A **dashboard** can show
+several databases, tasks and issues together, under one filter ("Assigned to me", "Not done")
+matched in each by property name.
 
 <table>
 <tr>
 <td width="50%"><img src="docs/images/my-tasks.png" alt="My tasks: rows assigned to you, grouped Overdue, Today, Next 7 days, Later and No date"><br><b>My tasks</b> from every database</td>
 <td width="50%"><img src="docs/images/search-in-page.png" alt="Quick find limited to a page and its sub-pages"><br><b>Search in this page</b> and its sub-pages</td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/images/dashboard-shared.png" alt="A dashboard of Tasks with a count, a chart and a widget of the Issues database, all under one filter: Assigned to me, Not done"><br>One <b>dashboard</b> over tasks and issues, one filter</td>
+<td width="50%"></td>
 </tr>
 </table>
 
@@ -173,7 +179,8 @@ Every feature, block by block, is in [the feature list](docs/features.md).
 integration's secret and it brings pages, databases with their formulas, relations and rollups,
 every view (dashboards and linked views too), templates, synced blocks, comments, custom emoji
 and people. Notion's gallery templates come across ready to fill in. A report says exactly what
-couldn't come across, such as what a button did.
+couldn't come across, such as what a button did, page by page with a link to each in Notion; it's
+kept as a page under the import, and downloads as Markdown.
 
 Word and Google Docs files, Evernote, Trello, Asana, Jira, monday.com and Confluence exports,
 Markdown, HTML and CSV come in too. Integrations written for Notion's API can point at your
@@ -182,7 +189,11 @@ server instead: Notion's own SDK works against it unchanged.
 <table>
 <tr>
 <td width="50%"><img src="docs/images/notion-dashboard.png" alt="A Notion dashboard moved across: its button note, links, and a gallery of ongoing courses with a cover"><br>A <b>Notion dashboard</b>, moved across</td>
-<td width="50%"><img src="docs/images/notion-report.png" alt="The Notion import report: pages, databases, rows, files, views, templates, comments and custom emoji, and what didn't come across exactly"><br>The <b>import report</b></td>
+<td width="50%"><img src="docs/images/notion-report.png" alt="The Notion import report: pages, databases, rows, files, views, templates, comments and custom emoji, and what didn't come across exactly, by kind"><br>The <b>import report</b></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/images/notion-import-report.png" alt="The Notion import report page under the import: what didn't come across, by kind, each with a link to its page here and in Notion"><br>Kept as a <b>page</b>, linked to each page here and in Notion</td>
+<td width="50%"></td>
 </tr>
 </table>
 

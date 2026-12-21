@@ -1,7 +1,8 @@
 import { IMPORT_SOURCES, type ImportSource } from '@workspace/importers/sources';
 import { Button, Dialog, DialogContent, cn } from '@workspace/ui';
-import { ArrowLeft, ChevronRight, Loader2 } from 'lucide-react';
+import { ArrowLeft, ChevronRight, FileText, Loader2 } from 'lucide-react';
 import { useState } from 'react';
+import { useLastImportReport } from './import-dialog';
 import type { NotionCheck, NotionImportPlatform } from './platform';
 
 const field =
@@ -21,7 +22,10 @@ export function ImportStartDialog({
   notion,
   tree,
   onClose,
+  onLastReport,
 }: {
+  /** Show the last import's report again (there's a button when one was kept). */
+  onLastReport?(): void;
   /** Ask for the files of `source` and import them; false if none were picked. */
   startImport(tree: string | undefined, source: string): Promise<boolean>;
   /** Notion's API (the desktop); without it, Notion is its export only. */
@@ -30,6 +34,7 @@ export function ImportStartDialog({
   onClose(): void;
 }) {
   const [source, setSource] = useState<ImportSource | null>(null);
+  const last = useLastImportReport();
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -62,6 +67,20 @@ export function ImportStartDialog({
                   </li>
                 ))}
               </ul>
+              {last && onLastReport && (
+                <button
+                  type="button"
+                  data-testid="import-last-report"
+                  onClick={() => {
+                    onClose();
+                    onLastReport();
+                  }}
+                  className="flex w-fit items-center gap-1 rounded px-1 text-xs text-muted hover:bg-hover"
+                >
+                  <FileText size={14} /> Last import’s report ({last.report.source ?? 'files'},{' '}
+                  {new Date(last.at).toLocaleDateString()})
+                </button>
+              )}
             </>
           ) : (
             <>

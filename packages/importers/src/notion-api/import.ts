@@ -54,6 +54,7 @@ import {
 import { appendContent, type JSONContent } from '@workspace/editor';
 import * as Y from 'yjs';
 import type { ImportOptions, ImportReport, ImportTarget } from '../import';
+import { IssueLog, reportContent, type ImportIssueKind } from '../report';
 import { mimeOf } from '../paths';
 import { blocks, type BlockContext } from './blocks';
 import { NotionApiError, type NotionClient } from './client';
@@ -65,6 +66,7 @@ import {
   planProperty,
   rollupCalculation,
   textOf,
+  type LostValue,
   type PlannedProperty,
 } from './properties';
 import {
@@ -163,7 +165,20 @@ export async function importNotionApi(
   const maxFile = options.maxFileBytes ?? 100 * 1024 * 1024;
   const maxBlocks = options.maxBlocks ?? 20_000;
   const warnings = new Set<string>();
-  const warn = (m: string) => warnings.add(m);
+  const issues = new IssueLog();
+  /** A line in the report: of a kind, on a page (ours) when it was about one. */
+  const warn = (m: string, kind: ImportIssueKind = 'other', pageId?: string) => {
+    warnings.add(m);
+    issues.add(kind, m, pageId ? pageRef(pageId) : undefined);
+  };
+  /** Our page's title and its Notion address, for the report. */
+  const pageRef = (pageId: string) => ({
+    pageId,
+    title: titles.get(pageId),
+    sourceUrl: notionUrls.get(pageId),
+  });
+  const titles = new Map<string, string>();
+  const notionUrls = new Map<string, string>();
   const stopped = () => {
     if (options.signal?.aborted) throw new NotionApiError('cancelled', 'The import was cancelled.');
   };
@@ -213,6 +228,7 @@ export async function importNotionApi(
     if (!(error instanceof NotionApiError) || error.status !== 403) throw error;
     warn(
       "People weren't imported: give the integration “Read user information” to bring them across",
+      'access',
     );
   }
   const userOf = (id: string) => users.get(id) ?? null;
@@ -225,6 +241,13 @@ export async function importNotionApi(
   }>('POST', 'search');
   stopped();
   const live = found.filter((o) => !o.in_trash && !o.archived);
+  const skipped = found.length - live.length;
+  if (skipped > 0) {
+    warn(
+      `${skipped} archived or trashed ${skipped === 1 ? 'page or database was' : 'pages and databases were'} skipped`,
+      'archived',
+    );
+  }
   const pagesById = new Map<string, NotionPage>();
   const sources = new Map<string, DataSourceItem>();
   const databasesById = new Map<string, NotionDatabase>();
@@ -296,6 +319,21 @@ export async function importNotionApi(
   }
   for (const id of pagesById.keys()) ids.set(id, newId());
   const idOf = (id: string) => ids.get(id) ?? null;
+  // For the report: each page's, row's and database's title and Notion address.
+  const notionAddress = (id: string) => `https://www.notion.so/${id.replace(/-/g, '')}`;
+  for (const [key, page] of pagesById) {
+    titles.set(ids.get(key)!, titleOf(page) || 'Untitled');
+    notionUrls.set(ids.get(key)!, page.url ?? notionAddress(key));
+  }
+  for (const item of sources.values()) {
+    titles.set(item.id, item.title);
+    notionUrls.set(item.id, notionAddress(notionId(item.database?.id ?? item.source.id)));
+    for (const row of item.rows) {
+      const id = ids.get(notionId(row.id))!;
+      titles.set(id, titleOf(row) || 'Untitled');
+      notionUrls.set(id, row.url ?? notionAddress(notionId(row.id)));
+    }
+  }
 
   // --- Helpers -----------------------------------------------------------------------
 
@@ -359,7 +397,7 @@ export async function importNotionApi(
       }
     }
     if (budget.n > maxBlocks)
-      warn(`A page had more than ${maxBlocks} blocks: the rest were left out`);
+      warn(`A page had more than ${maxBlocks} blocks: the rest were left out`, 'block');
     return list;
   };
 
@@ -395,7 +433,10 @@ export async function importNotionApi(
       } catch (error) {
         if (!(error instanceof NotionApiError) || (error.status ?? 500) >= 500) throw error;
         viewsUnreadable = true;
-        warn("Notion didn't share its database views, so each database came across with a table");
+        warn(
+          "Notion didn't share its database views, so each database came across with a table",
+          'access',
+        );
       }
     }
     viewLists.set(key, list);
@@ -434,7 +475,7 @@ export async function importNotionApi(
   const write = (id: string, content: JSONContent[]) => {
     if (!content.length) return;
     for (const type of appendContent(target.doc(id), content)) {
-      warn(`Some “${type}” blocks couldn't be imported`);
+      warn(`Some “${type}” blocks couldn't be imported`, 'block', id);
     }
   };
 
@@ -457,7 +498,7 @@ export async function importNotionApi(
       }
       return id;
     },
-    warn,
+    warn: (m, kind) => warn(m, kind ?? 'block', pageId),
     where,
   });
 
@@ -513,7 +554,10 @@ export async function importNotionApi(
     } catch (error) {
       if (!(error instanceof NotionApiError) || (error.status ?? 500) >= 500) throw error;
       commentsUnreadable = true;
-      warn("Comments weren't imported: give the integration “Read comments” to bring them across");
+      warn(
+        "Comments weren't imported: give the integration “Read comments” to bring them across",
+        'access',
+      );
       return;
     }
     if (!list.length) return;
@@ -603,6 +647,8 @@ export async function importNotionApi(
     if (items.length > 1) {
       warn(
         `“${plainText(items[0]!.database?.title) || items[0]!.title}” has ${items.length} data sources: each came across as its own database`,
+        'view',
+        items[0]!.id,
       );
     }
   };
@@ -674,7 +720,7 @@ export async function importNotionApi(
         if (p.id !== TITLE_PROPERTY_ID) deleteProperty(doc, p.id);
       }
       for (const schema of Object.values(item.source.properties ?? {})) {
-        const planned = planProperty(schema, warn, item.title);
+        const planned = planProperty(schema, (m) => warn(m, 'property', item.id), item.title);
         if (planned.type === 'title') {
           renameProperty(doc, TITLE_PROPERTY_ID, planned.name);
           item.props.set(schema.id, { id: TITLE_PROPERTY_ID, mode: 'value', planned });
@@ -697,7 +743,7 @@ export async function importNotionApi(
   const asText = (item: DataSourceItem, planned: PlannedProperty, why: string) => {
     const id = addProperty(item.doc!, { name: planned.name, type: 'text', config: {} });
     item.props.set(planned.notionId, { id, mode: 'text', planned });
-    warn(`“${planned.name}” in “${item.title}” came across as text: ${why}`);
+    warn(`“${planned.name}” in “${item.title}” came across as text: ${why}`, 'property', item.id);
   };
 
   // Relations: both sides exist now; two-way ones are paired after.
@@ -779,6 +825,8 @@ export async function importNotionApi(
     if (!calculation) {
       warn(
         `The rollup “${planned.name}” in “${item.title}” (${String(raw.function)}) shows the related values instead`,
+        'property',
+        item.id,
       );
       calculation = 'showOriginal';
     }
@@ -928,16 +976,40 @@ export async function importNotionApi(
           [...sources.values()].flatMap((s) => s.rows).find((r) => notionId(r.id) === page);
         return found ? titleOf(found) || 'Untitled' : null;
       },
-      warn,
+      warn: (m, kind) => warn(m, kind ?? 'view', item.id),
       where,
     };
+  };
+  /** Every database's own views (not linked blocks'), by Notion view id: for dashboards. */
+  const databaseViews = new Map<string, { viewId: string; databaseId: string }>();
+  /** Dashboards, filled in once every database's views are in (they may show others'). */
+  const dashboards: {
+    item: DataSourceItem;
+    view: NotionView;
+    id: string;
+    ours: Map<string, string>;
+    ctx: ViewContext;
+  }[] = [];
+  const fillDashboards = () => {
+    for (const { item, view, id, ours, ctx } of dashboards.splice(0)) {
+      const dashboard = dashboardWidgets(
+        view,
+        (v) => {
+          const here = ours.get(notionId(v));
+          if (here) return { viewId: here };
+          const there = databaseViews.get(notionId(v));
+          return there && there.databaseId !== item.id ? there : null;
+        },
+        ctx,
+      );
+      updateView(item.doc!, id, { dashboard });
+    }
   };
   /** Notion's views → ours, in `viewSet`; the ids they got, by Notion's. */
   const addViews = (item: DataSourceItem, views: NotionView[], viewSet: string, where: string) => {
     const doc = item.doc!;
     const ctx = viewContext(item, where);
     const ours = new Map<string, string>();
-    const dashboards: { view: NotionView; id: string }[] = [];
     for (const view of views) {
       if (view.data_source_id && notionId(view.data_source_id) !== notionId(item.source.id))
         continue;
@@ -951,13 +1023,11 @@ export async function importNotionApi(
       }
       const id = addView(doc, { viewSet, ...converted });
       ours.set(notionId(view.id), id);
-      if (converted.type === 'dashboard') dashboards.push({ view, id });
+      if (viewSet === item.id)
+        databaseViews.set(notionId(view.id), { viewId: id, databaseId: item.id });
+      if (converted.type === 'dashboard') dashboards.push({ item, view, id, ours, ctx });
     }
     viewCount += ours.size;
-    for (const { view, id } of dashboards) {
-      const dashboard = dashboardWidgets(view, (v) => ours.get(notionId(v)) ?? null, ctx);
-      updateView(doc, id, { dashboard });
-    }
     return ours.size;
   };
   for (const item of sources.values()) {
@@ -986,12 +1056,37 @@ export async function importNotionApi(
       const views = item ? await viewsOf({ database_id: blockId }) : null;
       if (item && views) addViews(item, views, linked.viewSet, `a view of ${item.title}`);
     }
+    fillDashboards();
   };
   await addLinkedViews();
 
   // --- 4. Rows ---------------------------------------------------------------------------
 
   const rowOf = (id: string) => ids.get(id) ?? null;
+  /** Our row (or template) for a Notion page, for the report. */
+  const rowIdOf = (page: NotionPage) => ids.get(notionId(page.id));
+  /**
+   * Notion lists at most 25 people or related pages in a page's property (`has_more`): the
+   * rest come from the property's own endpoint, a page at a time.
+   */
+  const allItems = async (page: NotionPage, value: Record<string, unknown>) => {
+    const type = value.type as string;
+    const list = value[type];
+    const more =
+      (type === 'relation' && value.has_more === true) ||
+      (type === 'people' && Array.isArray(list) && list.length >= 25);
+    if (!more || typeof value.id !== 'string') return;
+    try {
+      const items = await client.all<Record<string, unknown>>(
+        'GET',
+        `pages/${page.id}/properties/${encodeURIComponent(value.id)}`,
+      );
+      const all = items.map((i) => i[type]).filter(Boolean);
+      if (all.length > (Array.isArray(list) ? list.length : 0)) value[type] = all;
+    } catch (error) {
+      if (!(error instanceof NotionApiError) || (error.status ?? 500) >= 500) throw error;
+    }
+  };
   /** A page's property values (a row's, or a template's), as our row takes them. */
   const valuesOf = async (item: DataSourceItem, page: NotionPage) => {
     const doc = item.doc!;
@@ -1008,7 +1103,13 @@ export async function importNotionApi(
       }
       const property = properties.find((p) => p.id === mapped.id);
       if (!property) continue;
-      const cell = await cellValue(property, value, { rowOf, userOf, file: storeFile });
+      await allItems(page, value);
+      const cell = await cellValue(property, value, {
+        rowOf,
+        userOf,
+        file: storeFile,
+        lost: (what, p) => warn(LOST[what](p.name, item.title), lostKind(what), rowIdOf(page)),
+      });
       if (!cell) continue;
       if (cell.newOptions) {
         const options = [...(property.config.options ?? []), ...cell.newOptions];
@@ -1069,7 +1170,7 @@ export async function importNotionApi(
       list = await client.all('GET', `data_sources/${item.source.id}/templates`, {}, 'templates');
     } catch (error) {
       if (!(error instanceof NotionApiError) || (error.status ?? 500) >= 500) throw error;
-      warn("Notion didn't share database templates, so they didn't come across");
+      warn("Notion didn't share database templates, so they didn't come across", 'access');
       break;
     }
     const doc = item.doc!;
@@ -1079,7 +1180,11 @@ export async function importNotionApi(
         page = await client.get<NotionPage>(`pages/${t.id}`);
       } catch (error) {
         if (!(error instanceof NotionApiError) || (error.status ?? 500) >= 500) throw error;
-        warn(`The template “${t.name ?? 'Untitled'}” in “${item.title}” couldn't be read`);
+        warn(
+          `The template “${t.name ?? 'Untitled'}” in “${item.title}” couldn't be read`,
+          'template',
+          item.id,
+        );
         continue;
       }
       templatePages.add(notionId(page.id));
@@ -1099,6 +1204,17 @@ export async function importNotionApi(
   done = Math.max(done, total());
   progress();
 
+  // What didn't come across exactly: a page of its own, under the import, listed last.
+  const issueList = issues.list();
+  if (issueList.length > 0) {
+    const reportId = createPage(ws, { title: 'Notion import report', parentId: rootId });
+    setPageIcon(ws, reportId, '📋');
+    write(
+      reportId,
+      reportContent({ source: 'Notion', pages, databases, rows, files, issues: issueList }),
+    );
+    top.push(reportId);
+  }
   // The import's page lists what came across at the top.
   write(
     rootId,
@@ -1115,8 +1231,19 @@ export async function importNotionApi(
     comments,
     emoji,
     warnings: [...warnings],
+    issues: issueList,
+    source: 'Notion',
   };
 }
+
+/** The report's line for part of a value left out, by property and database. */
+const LOST: Record<LostValue, (property: string, database: string) => string> = {
+  relation: (p, d) => `“${p}” in “${d}”: links to pages that weren’t imported were left out`,
+  person: (p, d) => `“${p}” in “${d}”: people who weren’t imported were left out`,
+  file: (p, d) => `“${p}” in “${d}”: files that couldn’t be downloaded were left out`,
+  timeZone: (p, d) => `“${p}” in “${d}”: times kept as written, without their time zone`,
+};
+const lostKind = (what: LostValue): ImportIssueKind => (what === 'file' ? 'file' : 'value');
 
 /** A Notion timestamp as milliseconds, or undefined when it's missing or can't be read. */
 function timeOf(iso: string | null | undefined): number | undefined {

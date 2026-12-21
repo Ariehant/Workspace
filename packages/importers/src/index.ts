@@ -11,6 +11,7 @@ export * from './jira';
 export * from './monday';
 export * from './markdown';
 export * from './paths';
+export * from './report';
 export * from './tracker';
 export * from './trello';
 export * from './xlsx';

@@ -1,6 +1,6 @@
 import type { Property } from '@workspace/database';
 import { describe, expect, it } from 'vitest';
-import { convertFilter, convertView, type ViewContext } from './views';
+import { convertFilter, convertView, dashboardWidgets, type ViewContext } from './views';
 
 const props: Property[] = [
   { id: 'p-title', name: 'Name', type: 'title', config: {} },
@@ -166,5 +166,41 @@ describe('Notion views', () => {
       y: { kind: 'count' },
       legend: false,
     });
+  });
+});
+
+describe('Notion dashboards', () => {
+  it('keep widgets of other databases, and note those not imported', () => {
+    const { ctx, warnings } = context();
+    const dashboard = dashboardWidgets(
+      {
+        object: 'view',
+        id: 'dash',
+        name: 'Overview',
+        type: 'dashboard',
+        configuration: {
+          rows: [
+            { widgets: [{ view_id: 'v-tasks' }, { view_id: 'v-issues' }] },
+            { widgets: [{ view_id: 'v-gone' }] },
+          ],
+        },
+      },
+      (v) =>
+        v === 'v-tasks'
+          ? { viewId: 'ours-tasks' }
+          : v === 'v-issues'
+            ? { viewId: 'ours-issues', databaseId: 'db-issues' }
+            : null,
+      ctx,
+    );
+    expect(strip(dashboard)).toEqual({
+      widgets: [
+        { kind: 'view', title: '', width: 1, viewId: 'ours-tasks' },
+        { kind: 'view', title: '', width: 1, viewId: 'ours-issues', databaseId: 'db-issues' },
+      ],
+    });
+    expect(warnings).toEqual([
+      'The dashboard “Overview” in “Tasks” shows views that weren’t imported: those 1 widgets were left out',
+    ]);
   });
 });
