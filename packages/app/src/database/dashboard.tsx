@@ -1,10 +1,18 @@
 /**
  * Dashboard view (Phase 8 #19): widgets in a grid over the rows the view's own filter keeps.
  * A widget is a number (the page count, or a calculation over a property), a chart (settings
- * of its own), or another view of the database in a box of its own.
+ * of its own), or another view in a box of its own, of this database or another one (loaded
+ * only while a widget shows it). A shared filter above them all is matched in each widget's
+ * database by property name ("Assigned to me" over tasks and issues alike).
  */
+import { getPage, isInTrash, listPages } from '@workspace/core';
 import {
   addWidget,
+  isLiveRow,
+  newSharedCondition,
+  sharedChoices,
+  sharedFilter,
+  SHARED_LABELS,
   calculationInfo,
   calculationsFor,
   moveWidget,
@@ -18,7 +26,12 @@ import {
   GROUPABLE_TYPES,
   type DashboardConfig,
   type DashboardWidget,
+  type DatabaseSnapshot,
+  type DisplayContext,
   type Property,
+  type Row,
+  type SharedCondition,
+  type SharedKind,
   type View,
   type ViewResult,
 } from '@workspace/database';
@@ -40,6 +53,8 @@ import {
   ArrowRight,
   ArrowUpRight,
   BarChart3,
+  Database,
+  Filter,
   Hash,
   LayoutGrid,
   MoreHorizontal,
@@ -47,10 +62,14 @@ import {
   Ruler,
   Sigma,
   Trash2,
+  X,
 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
+import { useApp } from '../context';
 import type { LayoutViewProps } from './cards';
 import { ChartCanvas, ChartSettings } from './chart';
+import type { LayoutSource } from './database-view';
+import { useDatabase, useRegistryVersion } from './hooks';
 
 export interface DashboardViewProps extends LayoutViewProps {
   /** The views next to this one (a view widget shows one of them). */
@@ -58,7 +77,27 @@ export interface DashboardViewProps extends LayoutViewProps {
   onOpenView(viewId: string): void;
   /** Draws another view's layout (as its tab would). */
   renderLayout(view: View, result: ViewResult): ReactNode;
+  /** The same, for a view of another database. */
+  renderLayoutOf(source: LayoutSource): (view: View, result: ViewResult) => ReactNode;
 }
+
+/** What a widget reads: its database, the rows it starts from, and how to draw its views. */
+interface Source {
+  own: boolean;
+  /** The database's name (shown on widgets of another database). */
+  name: string;
+  snapshot: DatabaseSnapshot;
+  /** Its views a widget can show. */
+  views: readonly View[];
+  /** Its rows after the dashboard's filter (its own) and the shared filter. */
+  rows: Row[];
+  /** Shared-filter properties it lacks. */
+  missing: string[];
+  ctx: DisplayContext;
+  renderLayout(view: View, result: ViewResult): ReactNode;
+}
+
+const DAYS = [1, 3, 7, 14, 30];
 
 /** Views a widget can show: those that lay out rows (not forms, nor dashboards). */
 const showable = (v: View) => v.type !== 'dashboard' && v.type !== 'form';
@@ -76,7 +115,8 @@ const SPAN: Record<DashboardWidget['width'], string> = {
 };
 
 export default function DashboardView(props: DashboardViewProps) {
-  const { handle, snapshot, view, editable, views } = props;
+  const { handle, snapshot, view, editable, views, result, ctx } = props;
+  const { workspace, databases } = useApp();
   const config = view.dashboard;
   const canEdit = editable && !snapshot.meta.lockViews;
   const set = (dashboard: DashboardConfig) => updateView(handle.doc, view.id, { dashboard });
@@ -84,16 +124,54 @@ export default function DashboardView(props: DashboardViewProps) {
   const firstGroupable = snapshot.properties.find(
     (p) => GROUPABLE_TYPES.includes(p.type) && p.type !== 'title',
   );
+  // The shared filter: the dashboard's (saved by those who may), or theirs alone, here.
+  const [ownShared, setOwnShared] = useState<SharedCondition[] | null>(null);
+  const shared = (!canEdit && ownShared) || config.shared || [];
+  const setShared = (next: SharedCondition[]) => {
+    if (!canEdit) return setOwnShared(next);
+    const { shared: _old, ...rest } = config;
+    set(next.length > 0 ? { ...rest, shared: next } : rest);
+  };
+  // Other databases a widget can show (this one is "This database").
+  const otherDatabases = listPages(workspace)
+    .filter((p) => p.kind === 'database' && p.id !== handle.id && !isInTrash(workspace, p.id))
+    .sort((a, b) => a.title.localeCompare(b.title));
+  // Property names for the shared filter: this database's and those its widgets show.
+  useRegistryVersion();
+  const shownProperties = [
+    snapshot.properties,
+    ...[...new Set(config.widgets.map((w) => w.databaseId))].flatMap((id) => {
+      const other = id && id !== handle.id ? databases.get(id)?.snapshot() : undefined;
+      return other ? [other.properties] : [];
+    }),
+  ];
+  const filter = sharedFilter(shared, snapshot.properties, ctx);
+  const own: Source = {
+    own: true,
+    name: getPage(workspace, handle.id)?.title || 'Untitled',
+    snapshot,
+    views: others,
+    rows: shared.length > 0 ? result.rows.filter(filter.test) : result.rows,
+    missing: filter.missing,
+    ctx,
+    renderLayout: props.renderLayout,
+  };
 
   return (
     <div data-testid="dashboard-view" className="pt-2 pb-4 text-sm">
-      {canEdit && (
-        <div className="flex h-10 items-center justify-end">
+      <div className="flex min-h-10 flex-wrap items-center gap-1.5 py-1">
+        <SharedBar
+          conditions={shared}
+          databases={shownProperties}
+          onChange={setShared}
+          hasWidgets={config.widgets.length > 0}
+        />
+        {canEdit && (
           <Menu>
             <MenuTrigger asChild>
               <button
                 type="button"
-                className="flex h-7 items-center gap-1 rounded px-1.5 text-muted hover:bg-hover"
+                className="ml-auto flex h-7 items-center gap-1 rounded px-1.5 text-muted hover:bg-hover"
               >
                 <Plus size={15} /> Add a widget
               </button>
@@ -135,39 +213,108 @@ export default function DashboardView(props: DashboardViewProps) {
                   ))}
                 </MenuSubContent>
               </MenuSub>
+              <MenuSub>
+                <MenuSubTrigger
+                  icon={<Database size={15} />}
+                  disabled={otherDatabases.length === 0}
+                >
+                  Another database
+                </MenuSubTrigger>
+                <MenuSubContent aria-label="Databases" className="max-h-80 overflow-y-auto">
+                  {otherDatabases.map((d) => (
+                    <MenuItem
+                      key={d.id}
+                      onSelect={() =>
+                        set(addWidget(config, { ...newWidget('view'), databaseId: d.id }))
+                      }
+                    >
+                      {d.title || 'Untitled'}
+                    </MenuItem>
+                  ))}
+                </MenuSubContent>
+              </MenuSub>
             </MenuContent>
           </Menu>
-        </div>
-      )}
+        )}
+      </div>
       {config.widgets.length === 0 ? (
         <p className="py-6 text-center text-faint" data-testid="dashboard-empty">
           {canEdit ? 'No widgets yet: add a number, a chart or a view.' : 'No widgets yet.'}
         </p>
       ) : (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-          {config.widgets.map((widget, index) => (
-            <Widget
-              key={widget.id}
-              {...props}
-              widget={widget}
-              others={others}
-              canEdit={canEdit}
-              first={index === 0}
-              last={index === config.widgets.length - 1}
-              onChange={(changes) => set(updateWidget(config, widget.id, changes))}
-              onMove={(by) => set(moveWidget(config, widget.id, by))}
-              onRemove={() => set(removeWidget(config, widget.id))}
-            />
-          ))}
+          {config.widgets.map((widget, index) => {
+            const widgetProps: Omit<WidgetProps, 'source'> = {
+              ...props,
+              widget,
+              databases: otherDatabases,
+              canEdit,
+              first: index === 0,
+              last: index === config.widgets.length - 1,
+              onChange: (changes) => set(updateWidget(config, widget.id, changes)),
+              onMove: (by) => set(moveWidget(config, widget.id, by)),
+              onRemove: () => set(removeWidget(config, widget.id)),
+            };
+            return widget.databaseId && widget.databaseId !== handle.id ? (
+              <OtherDatabaseWidget
+                key={widget.id}
+                {...widgetProps}
+                databaseId={widget.databaseId}
+                shared={shared}
+              />
+            ) : (
+              <Widget key={widget.id} {...widgetProps} source={own} />
+            );
+          })}
         </div>
       )}
     </div>
   );
 }
 
+/** A widget of another database: loads it (through the registry) while it's shown. */
+function OtherDatabaseWidget(
+  props: Omit<WidgetProps, 'source'> & { databaseId: string; shared: SharedCondition[] },
+) {
+  const { databaseId, shared, ctx, renderLayoutOf } = props;
+  const { workspace, databases, pages } = useApp();
+  const loaded = useDatabase(databaseId);
+  const gone = !databases.exists(databaseId) || isInTrash(workspace, databaseId);
+  if (!loaded) {
+    return (
+      <WidgetFrame {...props} title={gone ? 'Database' : 'Loading…'} source={null}>
+        {gone ? (
+          <p className="py-3 text-faint" data-testid="widget-database-gone">
+            This database isn’t there any more.
+          </p>
+        ) : (
+          <div className="h-24" aria-busy="true" />
+        )}
+      </WidgetFrame>
+    );
+  }
+  const { snapshot } = loaded;
+  const otherCtx = { ...ctx, pages: snapshot.related };
+  const filter = sharedFilter(shared, snapshot.properties, otherCtx);
+  const source: Source = {
+    own: false,
+    name: getPage(workspace, databaseId)?.title || 'Untitled',
+    snapshot,
+    views: snapshot.views.filter((v) => v.viewSet === databaseId && showable(v)),
+    rows: snapshot.rows.filter((r) => isLiveRow(r) && filter.test(r)),
+    missing: filter.missing,
+    ctx: otherCtx,
+    renderLayout: renderLayoutOf({ ...loaded, role: pages.role(databaseId) }),
+  };
+  return <Widget {...props} source={source} />;
+}
+
 interface WidgetProps extends DashboardViewProps {
   widget: DashboardWidget;
-  others: readonly View[];
+  /** What it shows (null: its database isn't loaded, or is gone). */
+  source: Source | null;
+  /** Other databases it could show. */
+  databases: readonly { id: string; title: string }[];
   canEdit: boolean;
   first: boolean;
   last: boolean;
@@ -176,23 +323,43 @@ interface WidgetProps extends DashboardViewProps {
   onRemove(): void;
 }
 
-function Widget(props: WidgetProps) {
-  const { widget, snapshot, views, canEdit, onChange } = props;
-  const properties = snapshot.properties;
-  const title = widgetTitle(widget, properties, (id) => views.find((v) => v.id === id)?.name);
+function Widget(props: WidgetProps & { source: Source }) {
+  const { widget, source } = props;
+  const title = widgetTitle(
+    widget,
+    source.snapshot.properties,
+    (id) => source.views.find((v) => v.id === id)?.name,
+  );
+  return (
+    <WidgetFrame {...props} title={title}>
+      {source.missing.length > 0 && (
+        <p className="mb-1 text-xs text-faint" data-testid="widget-filter-missing">
+          Filter not applied: no {source.missing.map((m) => `‘${m}’`).join(', ')} here
+        </p>
+      )}
+      <WidgetBody {...props} />
+    </WidgetFrame>
+  );
+}
+
+/** A widget's box: its title, settings and menu, around what it shows. */
+function WidgetFrame(props: WidgetProps & { title: string; children: ReactNode }) {
+  const { widget, source, canEdit, onChange, title } = props;
   const headingId = `widget-${widget.id}`;
+  const shownViewId = source && shownView(widget, source)?.id;
   return (
     <section
       aria-labelledby={headingId}
       data-testid="dashboard-widget"
       data-kind={widget.kind}
+      data-database-id={widget.databaseId}
       className={cn(
         'flex min-w-0 flex-col rounded-lg border border-line bg-surface p-3',
         SPAN[widget.width],
       )}
     >
       <header className="mb-2 flex min-h-7 items-center gap-1">
-        <h2 id={headingId} className="flex min-w-0 flex-1 font-medium">
+        <h2 id={headingId} className="flex min-w-0 flex-1 items-center font-medium">
           {canEdit ? (
             <WidgetTitle
               value={widget.title}
@@ -202,29 +369,44 @@ function Widget(props: WidgetProps) {
           ) : (
             <span className="truncate px-1">{title}</span>
           )}
+          {source && !source.own && (
+            <span
+              className="ml-1 flex shrink-0 items-center gap-1 truncate text-xs font-normal text-faint"
+              data-testid="widget-database"
+            >
+              <Database size={12} /> {source.name}
+            </span>
+          )}
         </h2>
-        {widget.kind === 'chart' && canEdit && (
+        {widget.kind === 'chart' && canEdit && source && (
           <ChartSettings
             config={widget.chart!}
-            properties={properties}
+            properties={source.snapshot.properties}
             onChange={(chart) => onChange({ chart })}
             label="Chart"
           />
         )}
-        {widget.kind === 'view' && widget.viewId && views.some((v) => v.id === widget.viewId) && (
+        {widget.kind === 'view' && source?.own && shownViewId && (
           <button
             type="button"
-            onClick={() => props.onOpenView(widget.viewId!)}
+            onClick={() => props.onOpenView(shownViewId)}
             className="flex h-7 items-center gap-1 rounded px-1.5 text-muted hover:bg-hover"
           >
             <ArrowUpRight size={15} /> Open
           </button>
         )}
-        {canEdit && <WidgetMenu {...props} title={title} />}
+        {canEdit && <WidgetMenu {...props} />}
       </header>
-      <WidgetBody {...props} />
+      {props.children}
     </section>
   );
+}
+
+/** The view a view widget shows: its own, or (none chosen) the database's first. */
+function shownView(widget: DashboardWidget, source: Source): View | undefined {
+  if (widget.kind !== 'view') return undefined;
+  if (widget.viewId) return source.views.find((v) => v.id === widget.viewId);
+  return source.own ? undefined : source.views[0];
 }
 
 /** The title: a button that edits it in place (emptied: the widget's own default again). */
@@ -272,8 +454,9 @@ function WidgetTitle({
 }
 
 function WidgetMenu(props: WidgetProps & { title: string }) {
-  const { widget, snapshot, others, first, last, onChange, title } = props;
-  const properties = snapshot.properties;
+  const { widget, source, databases, first, last, onChange, title } = props;
+  const properties = source?.snapshot.properties ?? [];
+  const views = source?.views ?? [];
   return (
     <Menu>
       <MenuTrigger asChild>
@@ -286,16 +469,41 @@ function WidgetMenu(props: WidgetProps & { title: string }) {
         </button>
       </MenuTrigger>
       <MenuContent align="end" aria-label="Widget options">
+        <MenuSub>
+          <MenuSubTrigger icon={<Database size={15} />}>Database</MenuSubTrigger>
+          <MenuSubContent aria-label="Database" className="max-h-80 overflow-y-auto">
+            <MenuRadioGroup
+              value={widget.databaseId ?? ''}
+              onValueChange={(id) => {
+                if (id === (widget.databaseId ?? '')) return;
+                // Its settings were the other database's properties and views.
+                onChange({
+                  databaseId: id || undefined,
+                  viewId: undefined,
+                  ...(widget.number && { number: { propertyId: null, calc: 'countAll' } }),
+                  ...(widget.chart && { chart: { ...widget.chart, x: null, series: null } }),
+                });
+              }}
+            >
+              <MenuRadioItem value="">This database</MenuRadioItem>
+              {databases.map((d) => (
+                <MenuRadioItem key={d.id} value={d.id}>
+                  {d.title || 'Untitled'}
+                </MenuRadioItem>
+              ))}
+            </MenuRadioGroup>
+          </MenuSubContent>
+        </MenuSub>
         {widget.kind === 'number' && <NumberSettings {...props} properties={properties} />}
         {widget.kind === 'view' && (
           <MenuSub>
             <MenuSubTrigger icon={<LayoutGrid size={15} />}>Show view</MenuSubTrigger>
             <MenuSubContent>
               <MenuRadioGroup
-                value={widget.viewId ?? ''}
+                value={(source && shownView(widget, source)?.id) ?? ''}
                 onValueChange={(viewId) => onChange({ viewId })}
               >
-                {others.map((v) => (
+                {views.map((v) => (
                   <MenuRadioItem key={v.id} value={v.id}>
                     {v.name}
                   </MenuRadioItem>
@@ -398,12 +606,13 @@ function NumberSettings({
   );
 }
 
-function WidgetBody(props: WidgetProps) {
-  const { widget, snapshot, result, ctx, views } = props;
+function WidgetBody(props: WidgetProps & { source: Source }) {
+  const { widget, source } = props;
+  const { snapshot, rows, ctx } = source;
   if (widget.kind === 'number') {
     return (
       <p className="py-3 text-3xl font-semibold tabular-nums" data-testid="widget-number">
-        {numberWidgetText(result.rows, snapshot.properties, widget, ctx)}
+        {numberWidgetText(rows, snapshot.properties, widget, ctx)}
       </p>
     );
   }
@@ -411,19 +620,19 @@ function WidgetBody(props: WidgetProps) {
     return (
       <ChartCanvas
         config={widget.chart!}
-        rows={result.rows}
+        rows={rows}
         properties={snapshot.properties}
         ctx={ctx}
         height={240}
       />
     );
   }
-  const shown = views.find((v) => v.id === widget.viewId);
+  const shown = shownView(widget, source);
   if (!shown || !showable(shown)) {
     return <p className="py-3 text-faint">This view isn’t there any more.</p>;
   }
-  // The other view's layout over the rows this dashboard keeps (its filter, then theirs).
-  const rows = runView({ ...snapshot, rows: result.rows }, shown, ctx);
+  // The view's layout over the rows this widget keeps (the filters above, then the view's).
+  const result = runView({ ...snapshot, rows }, shown, ctx);
   return (
     <div
       className="max-h-[420px] overflow-auto"
@@ -431,7 +640,146 @@ function WidgetBody(props: WidgetProps) {
       data-testid="widget-view"
       data-view-type={shown.type}
     >
-      <div>{props.renderLayout(shown, rows)}</div>
+      <div>{source.renderLayout(shown, result)}</div>
     </div>
+  );
+}
+
+/** The shared filter's chips, and a menu to add one. */
+function SharedBar({
+  conditions,
+  databases,
+  onChange,
+  hasWidgets,
+}: {
+  conditions: SharedCondition[];
+  databases: readonly (readonly Property[])[];
+  onChange(conditions: SharedCondition[]): void;
+  hasWidgets: boolean;
+}) {
+  if (!hasWidgets && conditions.length === 0) return null;
+  const kinds: SharedKind[] = ['assignedToMe', 'notDone', 'dueWithin', 'text'];
+  const replace = (i: number, c: SharedCondition) =>
+    onChange(conditions.map((old, j) => (j === i ? c : old)));
+  return (
+    <div className="flex flex-wrap items-center gap-1.5" data-testid="dashboard-shared">
+      {conditions.map((c, i) => (
+        <SharedChip
+          key={i}
+          condition={c}
+          databases={databases}
+          onChange={(next) => replace(i, next)}
+          onRemove={() => onChange(conditions.filter((_, j) => j !== i))}
+        />
+      ))}
+      <Menu>
+        <MenuTrigger asChild>
+          <button
+            type="button"
+            data-testid="dashboard-shared-add"
+            className="flex h-7 items-center gap-1 rounded px-1.5 text-muted hover:bg-hover"
+          >
+            <Filter size={14} /> {conditions.length > 0 ? 'Add' : 'Filter every widget'}
+          </button>
+        </MenuTrigger>
+        <MenuContent align="start" aria-label="Filter every widget">
+          {kinds.map((kind) => {
+            const next = newSharedCondition(kind, databases);
+            return (
+              <MenuItem
+                key={kind}
+                disabled={!next}
+                onSelect={() => next && onChange([...conditions, next])}
+              >
+                {SHARED_LABELS[kind]}
+              </MenuItem>
+            );
+          })}
+        </MenuContent>
+      </Menu>
+    </div>
+  );
+}
+
+function SharedChip({
+  condition,
+  databases,
+  onChange,
+  onRemove,
+}: {
+  condition: SharedCondition;
+  databases: readonly (readonly Property[])[];
+  onChange(condition: SharedCondition): void;
+  onRemove(): void;
+}) {
+  const label = SHARED_LABELS[condition.kind];
+  const shownLabel =
+    condition.kind === 'text'
+      ? label
+      : condition.kind === 'dueWithin'
+        ? `${condition.property} within ${condition.days} day${condition.days === 1 ? '' : 's'}`
+        : `${label} · ${condition.property}`;
+  return (
+    <span
+      data-testid="dashboard-shared-chip"
+      data-kind={condition.kind}
+      className="flex h-7 items-center gap-0.5 rounded-full border border-line bg-accent/10 pl-2 text-accent"
+    >
+      {condition.kind === 'text' ? (
+        <>
+          <span>{label}</span>
+          <input
+            aria-label="Title contains"
+            value={condition.text}
+            placeholder="text"
+            onChange={(e) => onChange({ ...condition, text: e.target.value })}
+            className="w-24 bg-transparent px-1 text-fg outline-none"
+          />
+        </>
+      ) : (
+        <Menu>
+          <MenuTrigger asChild>
+            <button type="button" className="truncate">
+              {shownLabel}
+            </button>
+          </MenuTrigger>
+          <MenuContent align="start" aria-label={label}>
+            <MenuRadioGroup
+              value={condition.property}
+              onValueChange={(property) => onChange({ ...condition, property })}
+            >
+              {sharedChoices(condition.kind, databases).map((name) => (
+                <MenuRadioItem key={name} value={name}>
+                  {name}
+                </MenuRadioItem>
+              ))}
+            </MenuRadioGroup>
+            {condition.kind === 'dueWithin' && (
+              <>
+                <MenuSeparator />
+                <MenuRadioGroup
+                  value={String(condition.days)}
+                  onValueChange={(days) => onChange({ ...condition, days: Number(days) })}
+                >
+                  {DAYS.map((d) => (
+                    <MenuRadioItem key={d} value={String(d)}>
+                      Within {d} day{d === 1 ? '' : 's'}
+                    </MenuRadioItem>
+                  ))}
+                </MenuRadioGroup>
+              </>
+            )}
+          </MenuContent>
+        </Menu>
+      )}
+      <button
+        type="button"
+        aria-label={`Remove filter: ${shownLabel}`}
+        onClick={onRemove}
+        className="flex size-6 items-center justify-center rounded-full hover:bg-hover"
+      >
+        <X size={12} />
+      </button>
+    </span>
   );
 }

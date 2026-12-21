@@ -73,9 +73,21 @@ test('a Notion workspace comes across: the Dashboard, its databases, views, temp
   await expect(report.getByTestId('import-extras')).toHaveText(
     'Also 4 views, 1 template, 2 comment threads and 1 custom emoji.',
   );
-  await expect(report.getByTestId('import-warnings')).toContainText('“Dashboard” had buttons');
-  await expect(report.getByTestId('import-warnings')).toContainText('“Weird” in “Courses”');
-  await expect(report.getByTestId('import-warnings')).toContainText('map view “Map”');
+  await expect(report.getByTestId('import-issues')).toContainText('“Dashboard” had buttons');
+  await expect(report.getByTestId('import-issues')).toContainText('“Weird” in “Courses”');
+  await expect(report.getByTestId('import-issues')).toContainText('map view “Map”');
+  // By kind, each with the page it was on; and to download.
+  await expect(
+    report.locator('[data-testid="import-issue-group"][data-kind="template"]'),
+  ).toContainText('Dashboard');
+  await expect(report.getByTestId('import-report-download')).toBeVisible();
+  await report.getByRole('button', { name: 'Done' }).click();
+  // Kept: Import offers the last report again.
+  await window.getByTestId('sidebar-import').click();
+  await window.getByTestId('import-dialog').getByTestId('import-last-report').click();
+  await expect(report.getByTestId('import-counts')).toHaveText(
+    '2 pages, 2 databases with 3 rows, and 3 files.',
+  );
   await report.getByRole('button', { name: 'Done' }).click();
   // Only Notion's API was given the token, the way Notion asks for it.
   expect(
@@ -85,7 +97,12 @@ test('a Notion workspace comes across: the Dashboard, its databases, views, temp
 
   // The import's page links to what came across at the top.
   await expect(window.getByLabel('Page title')).toHaveValue('Notion');
-  await expect(editor(window).getByTestId('page-link')).toHaveText(['📕Dashboard', 'Exams']);
+  // …and, last, the report of what didn't come across exactly.
+  await expect(editor(window).getByTestId('page-link')).toHaveText([
+    '📕Dashboard',
+    'Exams',
+    '📋Notion import report',
+  ]);
   await editor(window).getByTestId('page-link').first().click();
 
   // The Dashboard: its cover, columns, the button's note, the gallery's rows.

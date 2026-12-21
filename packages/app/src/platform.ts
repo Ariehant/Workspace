@@ -1,3 +1,4 @@
+import type { ImportIssue } from '@workspace/importers/report';
 import type {
   DocTransport,
   LinkedFileRef,
@@ -622,6 +623,10 @@ export interface ImportReport {
   comments?: number;
   emoji?: number;
   warnings: string[];
+  /** The same, each with its kind and page (Notion, connected): the import report. */
+  issues?: ImportIssue[];
+  /** Where it came from ("Notion"), for the report. */
+  source?: string;
 }
 
 /** What a Notion integration's token can see, before importing (or why it can't be used). */

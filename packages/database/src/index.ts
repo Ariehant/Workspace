@@ -29,4 +29,5 @@ export * from './automations';
 export * from './rich-text';
 export * from './rules';
 export * from './projection';
+export * from './shared-filter';
 export * from './tasks';

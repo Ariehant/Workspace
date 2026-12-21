@@ -4,6 +4,7 @@ import {
   isInTrash,
   region,
   roleAllows,
+  type TreeRole,
   setPageTitle,
 } from '@workspace/core';
 import {
@@ -33,6 +34,7 @@ import {
   disableDependencies,
   type DatabaseMeta,
   type DatabaseHandle,
+  type DatabaseSnapshot,
   VIEW_TYPES,
   setViewType,
   type CardPreview,
@@ -131,6 +133,16 @@ import { PermissionsDialog, rulesSummary, useDatabaseRules } from './permissions
 const ChartView = lazy(() => import('./chart'));
 const DashboardView = lazy(() => import('./dashboard'));
 
+/** Another database a dashboard widget shows (loaded by the dashboard). */
+export interface LayoutSource {
+  handle: DatabaseHandle;
+  snapshot: DatabaseSnapshot;
+  /** The person's role on it (what they may change in its views). */
+  role: TreeRole;
+}
+
+const NO_VIEWERS: ReadonlyMap<string, never[]> = new Map();
+
 const VIEW_ICONS: Record<ViewType, LucideIcon> = {
   table: Table2,
   board: SquareKanban,
@@ -218,13 +230,11 @@ export function DatabaseView({
   const canAddRows = allowed && roleAllows(role, 'create');
   const structureEditable = allowed && roleAllows(role, 'edit');
   const stored = loaded?.snapshot;
-  const snapshot = useMemo(
-    () =>
-      stored && !structureEditable
-        ? { ...stored, meta: { ...stored.meta, lockViews: true, lockProperties: true } }
-        : stored,
-    [stored, structureEditable],
-  );
+  // (The React compiler memoizes this.)
+  const snapshot =
+    stored && !structureEditable
+      ? { ...stored, meta: { ...stored.meta, lockViews: true, lockProperties: true } }
+      : stored;
   // Filters and sorts changed by someone who can't save the view: theirs alone, here.
   const [own, setOwn] = useState<Record<string, Pick<ViewConfig, 'filter' | 'sorts'>>>({});
   const databaseTitle = getPage(workspace, databaseId)?.title || 'Untitled';
@@ -289,64 +299,95 @@ export function DatabaseView({
   const showBar = ruleCount > 0 || view.sorts.length > 0;
   const isForm = view.type === 'form';
 
-  /** A view's layout over `rows` (this tab's, or a dashboard widget's). */
-  const layout = (v: View, rows: ViewResult): ReactNode => {
-    if (v.type === 'table') {
-      return (
-        <RowPresenceContext.Provider value={viewers}>
-          <TableView
-            handle={handle}
-            snapshot={snapshot}
+  /**
+   * A view's layout over `rows`: this tab's, a dashboard widget's, or (`other`) a widget
+   * showing another database, loaded by the dashboard while it's open.
+   */
+  const layoutOf = (other: LayoutSource | null) => {
+    const own = other === null;
+    const id = other?.handle.id ?? databaseId;
+    const target = other?.handle ?? handle;
+    const data = other?.snapshot ?? snapshot;
+    const otherRole = other?.role ?? role;
+    const canEdit = allowed && roleAllows(otherRole, 'content');
+    const canStructure = allowed && roleAllows(otherRole, 'edit');
+    const ctxOf = own ? viewCtx : { ...ctx, me: user.id, pages: data.related };
+    const title = own ? databaseTitle : getPage(workspace, id)?.title || 'Untitled';
+    const draw = (v: View, rows: ViewResult): ReactNode => {
+      if (v.type === 'table') {
+        return (
+          <RowPresenceContext.Provider value={own ? viewers : NO_VIEWERS}>
+            <TableView
+              handle={target}
+              snapshot={data}
+              view={v}
+              result={rows}
+              ctx={ctxOf}
+              editable={canEdit}
+              onOpenRow={(rowId) => openRow(rowId, id, v.openPagesIn)}
+              onFilter={own ? addFilter : () => {}}
+            />
+          </RowPresenceContext.Provider>
+        );
+      }
+      const props = {
+        handle: target,
+        snapshot: data,
+        view: v,
+        result: rows,
+        ctx: ctxOf,
+        editable: canEdit,
+        onOpenRow: (rowId: string) => openRow(rowId, id, v.openPagesIn),
+      };
+      if (v.type === 'board') return <BoardView {...props} />;
+      if (v.type === 'form') {
+        return (
+          <FormView
+            handle={target}
+            snapshot={data}
             view={v}
-            result={rows}
-            ctx={viewCtx}
-            editable={editable}
-            onOpenRow={(rowId) => openRow(rowId, databaseId, v.openPagesIn)}
-            onFilter={addFilter}
+            structureEditable={canStructure}
+            databaseTitle={title}
           />
-        </RowPresenceContext.Provider>
-      );
-    }
-    const props = {
-      handle,
-      snapshot,
-      view: v,
-      result: rows,
-      ctx: viewCtx,
-      editable,
-      onOpenRow: (rowId: string) => openRow(rowId, databaseId, v.openPagesIn),
+        );
+      }
+      if (v.type === 'list') return <ListView {...props} />;
+      if (v.type === 'feed') return <FeedView {...props} />;
+      if (v.type === 'calendar') return <CalendarView {...props} />;
+      if (v.type === 'timeline') return <TimelineView {...props} />;
+      if (v.type === 'chart') {
+        return (
+          <Suspense fallback={<div className="h-[400px]" aria-busy="true" />}>
+            <ChartView {...props} />
+          </Suspense>
+        );
+      }
+      // A dashboard is this tab's own (see `layout`); a widget never shows one.
+      if (v.type === 'dashboard') return null;
+      return <GalleryView {...props} />;
     };
-    if (v.type === 'board') return <BoardView {...props} />;
-    if (v.type === 'form') {
-      return (
-        <FormView
+    return draw;
+  };
+  const drawOwn = layoutOf(null);
+  const layout = (v: View, rows: ViewResult): ReactNode => {
+    if (v.type !== 'dashboard') return drawOwn(v, rows);
+    return (
+      <Suspense fallback={<div className="h-[400px]" aria-busy="true" />}>
+        <DashboardView
           handle={handle}
           snapshot={snapshot}
           view={v}
-          structureEditable={structureEditable}
-          databaseTitle={databaseTitle}
+          result={rows}
+          ctx={viewCtx}
+          editable={editable}
+          onOpenRow={(rowId: string) => openRow(rowId, databaseId, v.openPagesIn)}
+          views={views}
+          onOpenView={setActiveId}
+          renderLayout={layout}
+          renderLayoutOf={layoutOf}
         />
-      );
-    }
-    if (v.type === 'list') return <ListView {...props} />;
-    if (v.type === 'feed') return <FeedView {...props} />;
-    if (v.type === 'calendar') return <CalendarView {...props} />;
-    if (v.type === 'timeline') return <TimelineView {...props} />;
-    if (v.type === 'chart') {
-      return (
-        <Suspense fallback={<div className="h-[400px]" aria-busy="true" />}>
-          <ChartView {...props} />
-        </Suspense>
-      );
-    }
-    if (v.type === 'dashboard') {
-      return (
-        <Suspense fallback={<div className="h-[400px]" aria-busy="true" />}>
-          <DashboardView {...props} views={views} onOpenView={setActiveId} renderLayout={layout} />
-        </Suspense>
-      );
-    }
-    return <GalleryView {...props} />;
+      </Suspense>
+    );
   };
 
   const toolbarButton = (active: boolean) =>

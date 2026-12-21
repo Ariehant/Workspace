@@ -238,7 +238,7 @@ What comes across:
   galleries, calendars, timelines, charts and dashboards, with their filters (relative dates
   too, and "me" in a person filter: whoever is looking), sorts, grouping, which properties
   show and how wide, and a gallery's card covers and size. A dashboard keeps the views it
-  shows from its own database.
+  shows, from its own database or another one.
 - **Templates** of each database, with their properties and content, views of other databases
   in them too; Notion's default stays the default, so **New** starts from it.
 - **Synced blocks**: the original and its copies stay one block, edited in one place.
@@ -260,6 +260,18 @@ shared with the integration comes across as text. A view in a template filtered 
 loses that filter (set it on each new page), and a rollup Notion counts per group shows the
 related values instead. Comments need the integration's **Read comments** capability; without
 it the rest comes across and the report says so.
+
+**The report.** When it's done, a report lists what didn't come across exactly, by kind: what
+wasn't shared with the integration, links to pages that weren't imported, content that changed
+(level 4 headings, tabs laid out one after another, a table's row headers, captions of
+bookmarks and embeds, mentions that became text), properties that came across as text, values
+left out (people and related pages that weren't imported, time zones of times), files that
+couldn't be downloaded, views, templates and buttons, and archived pages skipped. Each line
+names the page it was on, with a link to it here and to the original in Notion. The report is
+kept as a **Notion import report** page under the import, **Download as Markdown** saves it,
+and **Import** → **Last import's report** shows it again.
+
+<img src="images/notion-import-report.png" alt="The Notion import report page: what didn't come across, by kind, each with links to its page here and in Notion" width="720">
 
 The secret is used for that import only and isn't saved. Notion lets an integration make about
 three requests a second, so a big workspace takes a while; an import from Notion may run for

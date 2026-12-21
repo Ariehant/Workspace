@@ -25,6 +25,7 @@ import {
   type ViewProperty,
   type ViewType,
 } from '@workspace/database';
+import type { ImportIssueKind } from '../report';
 
 export interface NotionView {
   object: 'view';
@@ -45,7 +46,8 @@ export interface ViewContext {
   userOf(id: string): string | null;
   /** A page's title, for a relation filter on it (null: not known, or a template's own page). */
   pageTitle?(id: string): string | null;
-  warn(message: string): void;
+  /** A line in the report (of a kind: views, unless said). */
+  warn(message: string, kind?: ImportIssueKind): void;
   /** Where the view is, for the report. */
   where: string;
 }
@@ -461,10 +463,11 @@ export function convertView(view: NotionView, ctx: ViewContext): ConvertedView {
 
 const defaultName = (type: ViewType) => type[0]!.toUpperCase() + type.slice(1);
 
-/** A dashboard's widgets: the views it shows, by our view ids (others are noted). */
+/** A dashboard's widgets: the views it shows, by our view ids (those not imported are noted). */
 export function dashboardWidgets(
   view: NotionView,
-  viewIdOf: (notionViewId: string) => string | null,
+  /** Our view for a Notion view: in this database, or (`databaseId`) another one. */
+  viewIdOf: (notionViewId: string) => { viewId: string; databaseId?: string } | null,
   ctx: ViewContext,
 ): ViewConfig['dashboard'] {
   const rows = (obj(view.configuration).rows as unknown[] | undefined) ?? [];
@@ -474,17 +477,24 @@ export function dashboardWidgets(
     const list = ((row.widgets as unknown[] | undefined) ?? []).map(obj);
     const width = Math.max(1, Math.min(3, Math.floor(3 / Math.max(1, list.length)))) as 1 | 2 | 3;
     for (const w of list) {
-      const viewId = str(w.view_id) ? viewIdOf(str(w.view_id)!) : null;
-      if (!viewId) {
+      const ours = str(w.view_id) ? viewIdOf(str(w.view_id)!) : null;
+      if (!ours) {
         missing++;
         continue;
       }
-      widgets.push({ id: newId(), kind: 'view', title: '', width, viewId });
+      widgets.push({
+        id: newId(),
+        kind: 'view',
+        title: '',
+        width,
+        viewId: ours.viewId,
+        ...(ours.databaseId && { databaseId: ours.databaseId }),
+      });
     }
   }
   if (missing)
     ctx.warn(
-      `The dashboard “${view.name || 'Untitled'}” in “${ctx.where}” shows views of other databases: those ${missing} widgets were left out`,
+      `The dashboard “${view.name || 'Untitled'}” in “${ctx.where}” shows views that weren’t imported: those ${missing} widgets were left out`,
     );
   return { widgets };
 }

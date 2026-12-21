@@ -526,6 +526,14 @@ test('README screenshots: a Notion workspace moved across', async ({ dataDir }) 
     await window.mouse.click(1300, 860);
     await gallery.evaluate((el) => el.scrollIntoView({ block: 'end' }));
     await shot(window, 'notion-dashboard');
+
+    // The report page kept under the import: what didn't come across, by kind.
+    await window
+      .getByTestId('sidebar-page-title')
+      .filter({ hasText: /^Notion import report$/ })
+      .click();
+    await expect(window.getByLabel('Page title')).toHaveValue('Notion import report');
+    await shot(window, 'notion-import-report');
   } finally {
     await app.close().catch(() => {});
     await new Promise<void>((done) => server.close(() => done()));
@@ -608,4 +616,73 @@ test('README screenshots: My tasks, search in a page, several pages at once', as
   await row('Arm').click({ modifiers: ['Control'] });
   await expect(window.getByTestId('bulk-bar')).toBeVisible();
   await shot(window, 'bulk-pages');
+});
+
+test('README screenshots: one dashboard over tasks and issues, with a shared filter', async ({
+  launch,
+}) => {
+  test.setTimeout(180_000);
+  const { app, window } = await launch();
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900));
+  const { addProperty, addRow, cell, newDatabase, popover } = await import('./db');
+  const assign = async (title: string) => {
+    await (await cell(window, title, 'Assignee')).click();
+    await popover(window).getByRole('button').first().click();
+    await window.keyboard.press('Escape');
+  };
+  const tick = async (title: string) => {
+    await (await cell(window, title, 'Done')).getByRole('checkbox').click();
+  };
+  await newDatabase(window, 'Issues');
+  for (const title of ['Gripper slips under load', 'IMU drifts after an hour', 'Docs typo'])
+    await addRow(window, title);
+  await addProperty(window, 'Person', 'Assignee');
+  await addProperty(window, 'Checkbox', 'Done');
+  await assign('Gripper slips under load');
+  await assign('IMU drifts after an hour');
+  await newDatabase(window, 'Tasks');
+  for (const title of [
+    'Calibrate the elbow joint',
+    'Wire the gripper',
+    'Order spare servos',
+    'Write the test plan',
+  ])
+    await addRow(window, title);
+  await addProperty(window, 'Person', 'Assignee');
+  await addProperty(window, 'Checkbox', 'Done');
+  await addProperty(window, 'Select', 'Area');
+  for (const [title, area] of [
+    ['Calibrate the elbow joint', 'Arm'],
+    ['Wire the gripper', 'Arm'],
+    ['Order spare servos', 'Parts'],
+    ['Write the test plan', 'Docs'],
+  ] as const) {
+    await (await cell(window, title, 'Area')).click();
+    await popover(window).getByLabel('Search for an option').fill(area);
+    await window.keyboard.press('Enter');
+    await expect(popover(window)).toHaveCount(0);
+  }
+  for (const title of ['Calibrate the elbow joint', 'Wire the gripper', 'Order spare servos'])
+    await assign(title);
+  await tick('Order spare servos');
+  await window.keyboard.press('Escape');
+
+  const db = window.getByTestId('database-view');
+  await db.getByRole('button', { name: 'Add a view' }).click();
+  await window
+    .getByTestId('add-view-menu')
+    .getByRole('menuitem', { name: 'Dashboard', exact: true })
+    .click();
+  const dashboard = window.getByTestId('dashboard-view');
+  await dashboard.getByRole('button', { name: 'Add a widget' }).click();
+  await window.getByRole('menuitem', { name: /^Another database ›$/ }).press('ArrowRight');
+  await window.getByRole('menuitem', { name: 'Issues', exact: true }).press('Enter');
+  const shared = dashboard.getByTestId('dashboard-shared');
+  for (const name of ['Assigned to me', 'Not done']) {
+    await shared.getByTestId('dashboard-shared-add').click();
+    await window.getByRole('menuitem', { name, exact: true }).click();
+  }
+  await expect(shared.getByTestId('dashboard-shared-chip')).toHaveCount(2);
+  await window.mouse.click(1300, 860);
+  await shot(window, 'dashboard-shared');
 });

@@ -94,6 +94,7 @@ describe('Notion’s gallery templates, blank', () => {
     // What can't come across is named, and nothing else.
     expect(report.warnings).toEqual([
       'A template button on “Weekly planner” came across as a toggle of its blocks',
+      'Links to pages that weren’t imported were left out',
       "A database on “Weekly planner” (“Private”) isn't shared with the integration, so it was left out",
       "“Weekly planner” had buttons: Notion doesn't share what they do, so they need making again (a note marks each)",
       "“Weekly planner” had a form block Notion doesn't share (a note marks it)",

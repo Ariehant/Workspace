@@ -6,7 +6,7 @@ import {
   listUsers,
   readThreads,
 } from '@workspace/core';
-import { readDatabase } from '@workspace/database';
+import { readDatabase, type Property } from '@workspace/database';
 import { contentJson, type JSONContent } from '@workspace/editor';
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
@@ -15,7 +15,20 @@ import { blocks, type BlockContext } from './blocks';
 import { NotionApiError, NotionClient } from './client';
 import { importNotionApi, previewNotion } from './import';
 import { formulaSource, planProperty } from './properties';
-import { ALICE, COURSES, block, fakeNotionAnswer, nid, sources, text } from './fixture';
+import {
+  ALICE,
+  COURSES,
+  MIDTERM,
+  VISION,
+  block,
+  fakeNotionAnswer,
+  nid,
+  sources,
+  text,
+  type FakeAnswer,
+} from './fixture';
+import { cellValue } from './properties';
+import { groupIssues, reportMarkdown } from '../report';
 import type { NotionPropertySchema } from './types';
 
 const json = (data: unknown, status = 200, headers: Record<string, string> = {}) =>
@@ -26,12 +39,21 @@ const json = (data: unknown, status = 200, headers: Record<string, string> = {})
 
 /** The fixture's Notion, through a fake fetch. */
 function fakeNotion(
-  options: { usersForbidden?: boolean; viewsForbidden?: boolean; owner?: string } = {},
+  options: {
+    usersForbidden?: boolean;
+    viewsForbidden?: boolean;
+    owner?: string;
+    /** Change an answer (by path, after `/v1/`). */
+    change?: (path: string, answer: FakeAnswer) => FakeAnswer;
+  } = {},
 ) {
   const base = 'https://notion.test';
   const fetchFn = (async (input: string | URL | Request) => {
     const url = new URL(String(input));
-    const answer = fakeNotionAnswer(url.pathname + url.search, { base, ...options });
+    const fake = fakeNotionAnswer(url.pathname + url.search, { base, ...options });
+    const answer = options.change
+      ? options.change(url.pathname.replace(/^\/v1\//, ''), fake)
+      : fake;
     return answer.bytes
       ? new Response(answer.bytes as Uint8Array<ArrayBuffer>, { status: answer.status })
       : json(answer.json, answer.status, answer.headers);
@@ -391,6 +413,109 @@ describe('Notion API import', () => {
     expect(robotics.createdBy).toBe('me-local');
     // No second "Alice" is made: they're themselves.
     expect(listUsers(workspace).map((u) => u.name)).not.toContain('Alice');
+  });
+
+  it('keeps a report of what didn’t come across, by kind, with each page', async () => {
+    const gone = nid(4040);
+    // Vision's exams: more than Notion lists in a page (has_more), one not imported.
+    const { client } = fakeNotion({
+      change: (path, answer) => {
+        if (path === `data_sources/${COURSES}/query`) {
+          const json = structuredClone(answer.json) as { results: Record<string, unknown>[] };
+          const vision = json.results.find((r) => r.id === VISION) as {
+            properties: Record<string, unknown>;
+          };
+          vision.properties.Exams = { id: 'ex', type: 'relation', relation: [], has_more: true };
+          return { ...answer, json };
+        }
+        if (path === `pages/${VISION}/properties/ex`) {
+          return {
+            status: 200,
+            json: {
+              object: 'list',
+              results: [
+                { object: 'property_item', type: 'relation', relation: { id: MIDTERM } },
+                { object: 'property_item', type: 'relation', relation: { id: gone } },
+              ],
+              has_more: false,
+              next_cursor: null,
+            },
+          };
+        }
+        return answer;
+      },
+    });
+    const { t, page, workspace, docs } = target();
+    const report = await importNotionApi(client, t, { title: 'Notion' });
+
+    // The rest of the relation came from the property's own endpoint.
+    const courses = readDatabase(docs.get(page('Courses').id)!);
+    const exams = courses.properties.find((p) => p.name === 'Exams')!;
+    const vision = courses.rows.find((r) => r.title === 'Vision')!;
+    const midterm = readDatabase(docs.get(page('Exams').id)!).rows[0]!;
+    expect(vision.values[exams.id]).toEqual([midterm.id]);
+
+    // Each issue has its kind, and the page it was on (here and in Notion).
+    const lost = report.issues!.find((i) => i.kind === 'value')!;
+    expect(lost).toMatchObject({
+      message: '“Exams” in “Courses”: links to pages that weren’t imported were left out',
+      pageId: vision.id,
+      title: 'Vision',
+      count: 1,
+    });
+    expect(lost.sourceUrl).toMatch(/^https:\/\/www\.notion\.so\//);
+    const kinds = groupIssues(report.issues!).map((g) => g.kind);
+    expect(kinds).toContain('template');
+    expect(kinds).toContain('property');
+    expect(report.issues!.length).toBeGreaterThan(0);
+
+    // Kept as a page under the import, listed last on it.
+    const reportPage = page('Notion import report');
+    expect(reportPage.parentId).toBe(report.rootId);
+    const content = contentJson(docs.get(reportPage.id)!);
+    expect(types(content)).toEqual(expect.arrayContaining(['heading', 'bulletList', 'mention']));
+    expect(JSON.stringify(content)).toContain('Values that were left out');
+    const root = contentJson(docs.get(report.rootId)!);
+    expect(root.at(-1)).toMatchObject({ type: 'pageLink', attrs: { pageId: reportPage.id } });
+    expect(listPages(workspace).filter((p) => p.title === 'Notion import report')).toHaveLength(1);
+
+    // And as Markdown.
+    const md = reportMarkdown({ source: 'Notion', ...report, issues: report.issues! });
+    expect(md).toMatch(/^# Notion import report/);
+    expect(md).toContain('## Values that were left out');
+    expect(md).toMatch(
+      / {2}- Vision \(\[open in Notion\]\(https:\/\/www\.notion\.so\/[0-9a-f]{32}\)\)/,
+    );
+  });
+
+  it('notes people, files and time zones a value loses', async () => {
+    const lost: string[] = [];
+    const ctx = {
+      rowOf: () => null,
+      userOf: (id: string) => (id === 'u1' ? 'ada' : null),
+      file: async () => null,
+      lost: (what: string, p: { name: string }) => lost.push(`${what}:${p.name}`),
+    };
+    const person = { id: 'p', name: 'Owner', type: 'person', config: {} } as Property;
+    const date = { id: 'd', name: 'Due', type: 'date', config: {} } as Property;
+    const files = { id: 'f', name: 'Files', type: 'files', config: {} } as Property;
+    expect(
+      await cellValue(person, { type: 'people', people: [{ id: 'u1' }, { id: 'u2' }] }, ctx),
+    ).toEqual({ value: ['ada'] });
+    expect(
+      await cellValue(
+        date,
+        { type: 'date', date: { start: '2026-12-21T10:00:00.000+05:30', time_zone: null } },
+        ctx,
+      ),
+    ).toEqual({ value: { start: '2026-12-21T10:00' } });
+    await cellValue(date, { type: 'date', date: { start: '2026-12-21' } }, ctx);
+    await cellValue(
+      files,
+      { type: 'files', files: [{ name: 'a.pdf', file: { url: 'https://x/a.pdf' } }] },
+      ctx,
+    );
+    expect(lost).toEqual(['person:Owner', 'timeZone:Due', 'file:Files']);
   });
 
   it('stops when cancelled', async () => {

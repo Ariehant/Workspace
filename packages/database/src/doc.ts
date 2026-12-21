@@ -5,6 +5,7 @@ import { isPlain, normalizeSpans, plainOf, type RichSpan } from './rich-text';
 import { renameInFormula } from './formula/engine';
 import { defaultWidgets } from './dashboard';
 import { defaultForm } from './forms';
+import type { SharedCondition } from './shared-filter';
 import { cellText, propertyKind, optionsOf } from './properties';
 import {
   DEFAULT_VIEW_CONFIG,
@@ -149,13 +150,27 @@ export function readView(map: YMap): View {
 
 /** A dashboard's widgets, each with the fields it may be missing filled in. */
 function readDashboard(raw: unknown): ViewConfig['dashboard'] {
-  const widgets = (raw as Partial<ViewConfig['dashboard']> | undefined)?.widgets;
+  const config = raw as Partial<ViewConfig['dashboard']> | undefined;
+  const widgets = config?.widgets;
   if (!Array.isArray(widgets)) return { widgets: [] };
+  const shared = Array.isArray(config?.shared)
+    ? config.shared.filter(
+        (c): c is SharedCondition =>
+          !!c &&
+          typeof c === 'object' &&
+          (c.kind === 'text'
+            ? typeof c.text === 'string'
+            : (c.kind === 'assignedToMe' || c.kind === 'notDone' || c.kind === 'dueWithin') &&
+              typeof c.property === 'string'),
+      )
+    : [];
   return {
+    ...(shared.length > 0 && { shared }),
     widgets: widgets
       .filter((w): w is DashboardWidget => !!w && typeof w === 'object' && typeof w.id === 'string')
-      .map((w) => ({
+      .map(({ databaseId, ...w }) => ({
         ...w,
+        ...(typeof databaseId === 'string' && databaseId && { databaseId }),
         kind: w.kind === 'chart' || w.kind === 'view' ? w.kind : 'number',
         title: typeof w.title === 'string' ? w.title : '',
         width: w.width === 2 || w.width === 3 ? w.width : 1,
