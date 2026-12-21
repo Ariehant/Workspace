@@ -321,6 +321,12 @@ These need the [self-hosted server](self-hosting.md).
 - **Sharing:** teamspaces and per-page sharing with full access, can edit, can edit content
   (database rows only), can create pages (a database: add pages and edit only one's own), can
   comment and can view, inherited down the page tree. The server enforces it on every write.
+- **Row and field permissions** (server): in a database's ••• → Permissions…, people who can
+  edit it choose what everyone else sees: only the rows where a Person property (or Created
+  by) includes them, and which fields are hidden. Formulas and rollups of hidden fields are
+  hidden too, and people or groups can be exempted. The server enforces it: hidden rows and
+  fields never reach a restricted person's devices, search, exports, notifications, webhooks,
+  the REST API or AI apps ([guide](permissions.md)).
 - **Share links:** Share → Share link: a link for one page, to view, comment or edit, ending
   never or in 1, 7 or 30 days. Whoever opens it signs in or creates an account (even on an
   invite-only server) and joins as a guest with that role on that page alone. A new link ends

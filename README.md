@@ -87,9 +87,17 @@ start. Your Google, CalDAV and subscribed calendars sit beside them.
 ### Work together
 
 Connect to your server and invite people: members, guests, groups and teamspaces, sharing per
-page, live cursors, comments and suggested edits, an inbox for mentions and reminders (and your
+page, **row and field permissions** (people see only the rows assigned to them, without the
+fields you hide, enforced by the server), live cursors, comments and suggested edits, an inbox for mentions and reminders (and your
 Gmail and Outlook accounts, together or one at a time), and pages published to the web. Sign in with a password or your organisation's single sign-on. The same
 workspace opens in a browser, and edits made offline merge cleanly when you're back.
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/permissions-dialog.png" alt="The Permissions dialog of a database: rows by Owner, Cost hidden from others"><br><b>Permissions</b> per database</td>
+<td width="50%"><img src="docs/images/permissions-restricted.png" alt="A viewer's table with only their row and no Cost column"><br>What a <b>restricted</b> teammate sees</td>
+</tr>
+</table>
 
 Teammates can join a workspace on your computer over SSH, even with no domain, or through a VPS
 of yours: they paste an invite code, and their app lists it by name and owner ("Lab · Ada's

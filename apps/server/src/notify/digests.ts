@@ -110,7 +110,7 @@ export class EmailDigests {
     for (const n of unread) {
       const access = await this.ctx.access.workspace(n.workspaceId);
       if (!access.isMember(userId)) continue;
-      if (n.docId && !access.canRead(access.roles(userId), n.docId)) continue;
+      if (!access.mayKnow(userId, n.docId, n.pageId, n.blockId)) continue;
       items.push(n);
     }
     if (items.length === 0) return { skipped: 'nothing' };

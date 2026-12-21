@@ -35,6 +35,7 @@ import {
   readDatabase,
   readMeta,
   rowsMap,
+  writeProjection,
   type DatabaseSnapshot,
   type DisplayContext,
   type Property,
@@ -160,12 +161,23 @@ export class ApiView {
   doc(docId: string): Promise<Y.Doc | null> {
     let loading = this.docs.get(docId);
     if (!loading) {
-      loading = this.host.docState(this.workspaceId, docId).then((state) => {
-        if (!state) return null;
-        const doc = new Y.Doc();
-        Y.applyUpdate(doc, state);
-        return doc;
-      });
+      // Row and field rules: a hidden row's page and comments aren't there, and a ruled
+      // database is read as the bot's projection of it (its rows and fields only).
+      if (this.access.allowedByRules && !this.access.allowedByRules(this.botId, docId)) {
+        loading = Promise.resolve(null);
+      } else {
+        loading = this.host.docState(this.workspaceId, docId).then((state) => {
+          if (!state) return null;
+          const doc = new Y.Doc();
+          Y.applyUpdate(doc, state);
+          const rules = this.access.databaseRules?.(this.botId, docId);
+          if (!rules || !isDatabaseDoc(doc)) return doc;
+          const shown = new Y.Doc();
+          writeProjection(doc, shown, rules, this.botId);
+          doc.destroy();
+          return shown;
+        });
+      }
       this.docs.set(docId, loading);
     }
     return loading;

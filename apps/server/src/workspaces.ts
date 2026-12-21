@@ -115,13 +115,18 @@ export function workspaceRoutes(app: FastifyInstance, ctx: ServerContext) {
       if (!(await store.roleOf(request.params.id, request.auth!.user.id))) {
         return fail(reply, 404, 'not_found', 'No such workspace.');
       }
-      const results = await store.search.search(
+      const limit = request.query.limit ?? 20;
+      const access = await ctx.access.workspace(request.params.id);
+      const roles = access.roles(request.auth!.user.id);
+      const found = await store.search.search(
         request.params.id,
         request.query.q,
-        request.query.limit ?? 20,
+        // Rows hidden from them by row rules are left out below: room for others.
+        access.restrictions.ruled().length > 0 ? Math.min(limit * 2, 100) : limit,
         await ctx.access.readableScopes(request.params.id, request.auth!.user.id),
         searchOptionsFromQuery(request.query),
       );
+      const results = found.filter((r) => access.canRead(roles, r.id)).slice(0, limit);
       return { results };
     },
   );
@@ -151,6 +156,10 @@ export function workspaceRoutes(app: FastifyInstance, ctx: ServerContext) {
         await ctx.access.readableScopes(request.params.id, request.auth!.user.id),
       );
       if (!location) return fail(reply, 404, 'not_found', 'Not indexed (yet).');
+      const access = await ctx.access.workspace(request.params.id);
+      if (!access.canRead(access.roles(request.auth!.user.id), request.params.pageId)) {
+        return fail(reply, 404, 'not_found', 'Not indexed (yet).');
+      }
       return location;
     },
   );

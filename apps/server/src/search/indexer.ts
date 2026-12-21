@@ -9,13 +9,20 @@ import {
   MEMBERS_DOC_ID,
   WORKSPACE_DOC_ID,
   isCommentsDocId,
+  isProjectionDocId,
   readLinks,
   isInTrash,
   listPages,
   pageText,
   userNames,
 } from '@workspace/core';
-import { isDatabaseDoc, readDatabase, rowPropertiesText } from '@workspace/database';
+import {
+  hasRules,
+  hiddenProperties,
+  isDatabaseDoc,
+  readDatabase,
+  rowPropertiesText,
+} from '@workspace/database';
 import type { PgStore } from '@workspace/storage-remote';
 import * as Y from 'yjs';
 import { fileHashesIn } from '../files/refs';
@@ -101,58 +108,80 @@ export class Indexer {
       if (docIds.length === 0) return;
       // Page trees first: they say which docs are pages.
       const ordered = [...docIds.filter(isTreeDoc), ...docIds.filter((id) => !isTreeDoc(id))];
-      let users: ReadonlyMap<string, string> | null = null;
+      const users = { names: null as ReadonlyMap<string, string> | null };
       for (const docId of ordered) {
         if (this.closed) return;
-        const doc = await this.load(workspaceId, docId);
-        // The attachments it shows (any kind of doc): who may read it may fetch them.
-        await this.store.setDocFiles(workspaceId, docId, doc ? fileHashesIn(doc) : []);
-        if (!doc) continue;
-        try {
-          if (isTreeDoc(docId)) {
-            // A scope's tree: its pages are searchable by whoever may read the scope.
-            await search.setPages(
-              workspaceId,
-              await this.store.scopes.placementOf(workspaceId, docId),
-              listPages(doc).map((p) => ({
-                id: p.id,
-                title: p.title,
-                icon: p.icon,
-                inTrash: isInTrash(doc, p.id),
-                updatedAt: p.updatedAt,
-                createdAt: p.createdAt,
-                createdBy: p.createdBy ?? null,
-              })),
-            );
-          } else if (isDatabaseDoc(doc)) {
-            users ??= await this.users(workspaceId);
-            const db = readDatabase(doc);
-            await search.setRows(
-              workspaceId,
-              docId,
-              await this.store.scopes.placementOf(workspaceId, docId),
-              db.rows.map((row) => ({
-                id: row.id,
-                title: row.title,
-                icon: row.icon,
-                // Templates aren't search results (as on the desktop).
-                inTrash: row.trashedAt !== null || row.isTemplate,
-                updatedAt: row.updatedAt,
-                createdAt: row.createdAt,
-                createdBy: row.createdBy,
-                props: rowPropertiesText(row, db.properties, { users: users! }),
-              })),
-            );
-          } else if (!isCommentsDocId(docId)) {
-            await search.setBody(workspaceId, docId, pageText(doc));
-            // Links in its content (backlinks), with the same function the desktop uses.
-            await this.store.pages.setLinks(workspaceId, docId, readLinks(doc));
-          }
-        } finally {
-          doc.destroy();
-        }
+        await this.indexDoc(workspaceId, docId, users);
       }
       await search.setIndexedSeq(workspaceId, lastSeq);
+    }
+  }
+
+  /** Index one doc again now (e.g. a database whose row and field rules changed). */
+  async reindex(workspaceId: string, docId: string): Promise<void> {
+    await this.indexDoc(workspaceId, docId, { names: null });
+  }
+
+  private async indexDoc(
+    workspaceId: string,
+    docId: string,
+    users: { names: ReadonlyMap<string, string> | null },
+  ): Promise<void> {
+    const { search } = this.store;
+    // A restricted person's copy of a database: the database itself is indexed.
+    if (isProjectionDocId(docId)) return;
+    const doc = await this.load(workspaceId, docId);
+    // The attachments it shows (any kind of doc): who may read it may fetch them.
+    await this.store.setDocFiles(workspaceId, docId, doc ? fileHashesIn(doc) : []);
+    if (!doc) return;
+    try {
+      if (isTreeDoc(docId)) {
+        // A scope's tree: its pages are searchable by whoever may read the scope.
+        await search.setPages(
+          workspaceId,
+          await this.store.scopes.placementOf(workspaceId, docId),
+          listPages(doc).map((p) => ({
+            id: p.id,
+            title: p.title,
+            icon: p.icon,
+            inTrash: isInTrash(doc, p.id),
+            updatedAt: p.updatedAt,
+            createdAt: p.createdAt,
+            createdBy: p.createdBy ?? null,
+          })),
+        );
+      } else if (isDatabaseDoc(doc)) {
+        users.names ??= await this.users(workspaceId);
+        const names = users.names;
+        const db = readDatabase(doc);
+        // Row and field rules: what's hidden from anyone isn't searchable by anyone
+        // (results are only rows the searcher may read, but a match would tell).
+        const rules = await this.store.databaseRules.get(workspaceId, docId);
+        const hidden = hasRules(rules) ? hiddenProperties(db.properties, rules) : null;
+        const searchable = hidden ? db.properties.filter((p) => !hidden.has(p.id)) : db.properties;
+        await search.setRows(
+          workspaceId,
+          docId,
+          await this.store.scopes.placementOf(workspaceId, docId),
+          db.rows.map((row) => ({
+            id: row.id,
+            title: row.title,
+            icon: row.icon,
+            // Templates aren't search results (as on the desktop).
+            inTrash: row.trashedAt !== null || row.isTemplate,
+            updatedAt: row.updatedAt,
+            createdAt: row.createdAt,
+            createdBy: row.createdBy,
+            props: rowPropertiesText(row, searchable, { users: names }),
+          })),
+        );
+      } else if (!isCommentsDocId(docId)) {
+        await search.setBody(workspaceId, docId, pageText(doc));
+        // Links in its content (backlinks), with the same function the desktop uses.
+        await this.store.pages.setLinks(workspaceId, docId, readLinks(doc));
+      }
+    } finally {
+      doc.destroy();
     }
   }
 

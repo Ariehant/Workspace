@@ -74,6 +74,11 @@ export interface HubOptions {
   maxOpenDocs?: number;
   /** Called after updates were appended to a workspace's log (e.g. to update a search index). */
   onAppend?: (workspaceId: string) => void;
+  /**
+   * Called with updates about to be appended, before any connection can be sent them
+   * (e.g. to note new rows whose pages some may not read).
+   */
+  beforeAppend?: (workspaceId: string, updates: readonly NewRow[]) => void;
   /** Errors that aren't the client's fault (the store failing), for logging. */
   onError?: (error: unknown) => void;
   sleep?: (ms: number) => Promise<void>;
@@ -101,6 +106,17 @@ export interface DocPolicy {
     update: Uint8Array,
     earlier: Uint8Array[],
   ): boolean | Promise<boolean>;
+  /**
+   * Where this connection's copy of a doc is kept, when it isn't the doc itself (a
+   * restricted person's projection of a database). The client only ever sees `docId`:
+   * reads, writes and the log rows of the stored doc go by this id. `canRead`,
+   * `canWrite` and `checkUpdate` are asked about the stored id.
+   */
+  storedAs?(docId: string): string;
+  /** The other way round: the doc a stored doc is to this connection (null: itself). */
+  shownAs?(storedId: string): string | null;
+  /** Updates this connection pushed were stored (by stored id), e.g. to apply them elsewhere. */
+  accepted?(items: { docId: string; update: Uint8Array }[]): void | Promise<void>;
 }
 
 export interface Access {
@@ -118,7 +134,13 @@ export interface Access {
   reconcile?(
     known: string[],
     cursor: number,
+    deviceId: string | null,
   ): Promise<{ gained: string[]; lost: string[]; lostScopes: string[] }>;
+  /**
+   * For a partial client connecting: docs whose copies it may keep (offline) that it
+   * must throw away, e.g. kept in a form it may no longer have.
+   */
+  reconcilePartial?(deviceId: string | null): Promise<string[]>;
 }
 
 /** A change of a connection's access (see `SyncConnection.reauthorize`). */
@@ -133,6 +155,8 @@ export interface AccessChange {
   lostScopes?: string[];
   /** Replaces `Access.reconcile` (if the client hasn't said hello yet, it still will). */
   reconcile?: Access['reconcile'];
+  /** Replaces `Access.reconcilePartial` likewise. */
+  reconcilePartial?: Access['reconcilePartial'];
 }
 
 interface WorkspaceState {
@@ -155,7 +179,8 @@ const EMPTY_DOC_UPDATE = Y.encodeStateAsUpdate(new Y.Doc());
 
 export class SyncHub {
   private readonly workspaces = new Map<string, WorkspaceState>();
-  readonly options: Required<Omit<HubOptions, 'onAppend'>> & Pick<HubOptions, 'onAppend'>;
+  readonly options: Required<Omit<HubOptions, 'onAppend' | 'beforeAppend'>> &
+    Pick<HubOptions, 'onAppend' | 'beforeAppend'>;
 
   constructor(
     readonly store: LogStore,
@@ -243,6 +268,7 @@ export class SyncHub {
     const workspace = this.workspaces.get(workspaceId);
     if (workspace) return this.append(workspace, rows);
     // Nobody is connected: store them; whoever connects next catches up from the log.
+    this.options.beforeAppend?.(workspaceId, rows);
     const seqs = await this.store.append(workspaceId, rows);
     this.options.onAppend?.(workspaceId);
     return seqs;
@@ -286,6 +312,7 @@ export class SyncHub {
   /** @internal Append in order and wake every connection of the workspace. */
   append(workspace: WorkspaceState, updates: NewRow[]): Promise<number[]> {
     const result = workspace.appending.then(async () => {
+      this.options.beforeAppend?.(workspace.id, updates);
       const seqs = await this.store.append(workspace.id, updates);
       seqs.forEach((seq, i) => {
         const { docId, data, deviceId } = updates[i]!;
@@ -371,8 +398,24 @@ export class SyncConnection {
     private access: Access,
   ) {}
 
-  private canRead(docId: string): boolean {
-    return this.access.policy?.canRead(docId) ?? true;
+  /** May it read this stored doc (a log row's doc)? */
+  private canRead(storedId: string): boolean {
+    return this.access.policy?.canRead(storedId) ?? true;
+  }
+
+  /** Where the doc the client calls `docId` is kept for it (see `DocPolicy.storedAs`). */
+  private stored(docId: string): string {
+    return this.access.policy?.storedAs?.(docId) ?? docId;
+  }
+
+  /** What the client calls a stored doc. */
+  private shown(storedId: string): string {
+    return this.access.policy?.shownAs?.(storedId) ?? storedId;
+  }
+
+  /** May it read the doc the client calls `docId`? */
+  private readable(docId: string): boolean {
+    return this.canRead(this.stored(docId));
   }
 
   /**
@@ -391,11 +434,18 @@ export class SyncConnection {
     lost,
     lostScopes = [],
     reconcile,
+    reconcilePartial,
   }: AccessChange) {
     if (this.closed) return;
     // The new policy first: rows appended from here on are filtered by it, and the
     // states read below include everything appended before.
-    this.access = { ...this.access, policy, scopes, reconcile: reconcile ?? this.access.reconcile };
+    this.access = {
+      ...this.access,
+      policy,
+      scopes,
+      reconcile: reconcile ?? this.access.reconcile,
+      reconcilePartial: reconcilePartial ?? this.access.reconcilePartial,
+    };
     if (!this.mode) return; // hello will send the scopes
     if (!(await this.sendChanges(gained, lost, lostScopes))) return;
     this.send({ type: 'access', scopes });
@@ -434,8 +484,8 @@ export class SyncConnection {
       return true;
     };
     for (const docId of gained) {
-      if (!this.canRead(docId)) continue;
-      const state = await this.hub.store.docState(this.workspace.id, docId);
+      if (!this.readable(docId)) continue;
+      const state = await this.hub.store.docState(this.workspace.id, this.stored(docId));
       if (this.closed) return false;
       if (!state) continue;
       items.push({ docId, update: state });
@@ -458,6 +508,16 @@ export class SyncConnection {
     this.hub.detach(this, this.workspace);
   }
 
+  /** The device it said it is (null before hello, or if it said none). */
+  get device(): string | null {
+    return this.deviceId;
+  }
+
+  /** Whether it keeps a copy of every doc it may read (rather than opening some). */
+  get isReplica(): boolean {
+    return this.mode === 'replica';
+  }
+
   /** The signed-in user (null for connections without one, in tests). */
   get userId(): string | null {
     return this.access.userId ?? null;
@@ -470,9 +530,9 @@ export class SyncConnection {
   resetDoc(docId: string): void {
     this.queue = this.queue
       .then(async () => {
-        if (this.closed || !this.mode || !this.canRead(docId)) return;
+        if (this.closed || !this.mode || !this.readable(docId)) return;
         if (this.mode === 'partial' && !this.openDocs.has(docId)) return;
-        const state = await this.hub.store.docState(this.workspace.id, docId);
+        const state = await this.hub.store.docState(this.workspace.id, this.stored(docId));
         if (this.closed) return;
         this.wiped.add(docId);
         this.send({ type: 'state', docId, update: state ?? EMPTY_DOC_UPDATE });
@@ -487,7 +547,7 @@ export class SyncConnection {
 
   /** @internal Whether this connection's user may read a doc. */
   mayRead(docId: string): boolean {
-    return this.canRead(docId);
+    return this.readable(docId);
   }
 
   /** @internal Someone asks who's there for a doc this connection's user may read. */
@@ -507,7 +567,7 @@ export class SyncConnection {
 
   /** @internal Another connection's presence on a doc this one watches. */
   sendPresence(docId: string, update: Uint8Array): void {
-    if (this.watching.has(docId) && this.canRead(docId)) {
+    if (this.watching.has(docId) && this.readable(docId)) {
       this.send({ type: 'awareness', docId, update });
     }
   }
@@ -589,8 +649,13 @@ export class SyncConnection {
           const { gained, lost, lostScopes } = await this.access.reconcile(
             message.known,
             this.sent,
+            this.deviceId,
           );
           if (!(await this.sendChanges(gained, lost, lostScopes))) return;
+        }
+        if (this.mode === 'partial' && this.access.reconcilePartial) {
+          const lost = await this.access.reconcilePartial(this.deviceId);
+          if (lost.length && !(await this.sendChanges([], lost, []))) return;
         }
         if (this.access.scopes) this.send({ type: 'access', scopes: this.access.scopes });
         void this.pump();
@@ -611,13 +676,13 @@ export class SyncConnection {
         const acceptedByDoc = new Map<string, Uint8Array[]>();
         const check = async (item: (typeof message.items)[number]) => {
           const policy = this.access.policy;
-          let ok = policy ? await policy.canWrite(item.docId, item.scope ?? null) : true;
+          const docId = this.stored(item.docId);
+          let ok = policy ? await policy.canWrite(docId, item.scope ?? null) : true;
           if (ok && policy?.checkUpdate) {
-            const earlier = acceptedByDoc.get(item.docId) ?? [];
-            ok = await policy.checkUpdate(item.docId, item.update, earlier);
+            const earlier = acceptedByDoc.get(docId) ?? [];
+            ok = await policy.checkUpdate(docId, item.update, earlier);
           }
-          if (ok)
-            acceptedByDoc.set(item.docId, [...(acceptedByDoc.get(item.docId) ?? []), item.update]);
+          if (ok) acceptedByDoc.set(docId, [...(acceptedByDoc.get(docId) ?? []), item.update]);
           return ok;
         };
         // A doc refused once waits (its later items too, to stay in order) ...
@@ -637,21 +702,21 @@ export class SyncConnection {
         }
         if (this.closed) return;
         const accepted = message.items.filter((_, i) => allowed[i]);
-        const seqs =
-          accepted.length > 0
-            ? await this.hub.append(
-                this.workspace,
-                accepted.map((i) => ({
-                  docId: i.docId,
-                  data: i.update,
-                  deviceId: this.deviceId,
-                  userId: this.access.userId ?? null,
-                })),
-              )
-            : [];
+        const rows = accepted.map((i) => ({
+          docId: this.stored(i.docId),
+          data: i.update,
+          deviceId: this.deviceId,
+          userId: this.access.userId ?? null,
+        }));
+        const seqs = accepted.length > 0 ? await this.hub.append(this.workspace, rows) : [];
         accepted.forEach((item, i) => {
           if (!this.wiped.has(item.docId)) this.mine.add(seqs[i]!);
         });
+        if (rows.length > 0) {
+          await this.access.policy?.accepted?.(
+            rows.map((r) => ({ docId: r.docId, update: r.data })),
+          );
+        }
         const seqOf = new Map(accepted.map((item, i) => [item, seqs[i]!]));
         this.send({
           type: 'ack',
@@ -668,11 +733,11 @@ export class SyncConnection {
         ];
         const unreadable: string[] = [];
         for (const docId of denied) {
-          if (!this.canRead(docId)) {
+          if (!this.readable(docId)) {
             unreadable.push(docId);
             continue;
           }
-          const state = await this.hub.store.docState(this.workspace.id, docId);
+          const state = await this.hub.store.docState(this.workspace.id, this.stored(docId));
           this.wiped.add(docId);
           this.send({ type: 'state', docId, update: state ?? EMPTY_DOC_UPDATE });
         }
@@ -685,14 +750,14 @@ export class SyncConnection {
         if (this.openDocs.size >= this.hub.options.maxOpenDocs) {
           throw new ProtocolError('Too many open docs');
         }
-        if (!this.canRead(message.docId)) {
+        if (!this.readable(message.docId)) {
           this.send({ type: 'refused', docId: message.docId });
           return;
         }
         // Opened first, then read: anything appended in between is sent again by the
         // pump, which is harmless (Yjs ignores what it already has).
         this.openDocs.add(message.docId);
-        const state = await this.hub.store.docState(this.workspace.id, message.docId);
+        const state = await this.hub.store.docState(this.workspace.id, this.stored(message.docId));
         this.send({ type: 'state', docId: message.docId, update: state ?? EMPTY_DOC_UPDATE });
         return;
       }
@@ -700,7 +765,7 @@ export class SyncConnection {
         this.openDocs.delete(message.docId);
         return;
       case 'watch': {
-        if (this.watching.has(message.docId) || !this.canRead(message.docId)) return;
+        if (this.watching.has(message.docId) || !this.readable(message.docId)) return;
         if (this.watching.size >= this.hub.options.maxOpenDocs) {
           throw new ProtocolError('Too many watched docs');
         }
@@ -718,7 +783,7 @@ export class SyncConnection {
       case 'ping': {
         const asker = this.access.userId;
         // Only signed-in people, for docs they may read, within the limits.
-        if (!asker || !this.canRead(message.docId) || !this.mayPing()) return;
+        if (!asker || !this.readable(message.docId) || !this.mayPing()) return;
         const now = this.hub.options.now();
         for (const [ticket, ping] of this.workspace.pings) {
           if (now - ping.at > PING_ANSWER_MS) this.workspace.pings.delete(ticket);
@@ -753,7 +818,7 @@ export class SyncConnection {
         const entries = decodeAwareness(message.update);
         // Presence for a doc it doesn't watch (or may no longer read) goes nowhere.
         const room = this.workspace.rooms.get(message.docId);
-        if (!room || !this.watching.has(message.docId) || !this.canRead(message.docId)) return;
+        if (!room || !this.watching.has(message.docId) || !this.readable(message.docId)) return;
         const relayed = room.receive(this, entries, this.presenceUser);
         this.hub.relay(this.workspace, message.docId, relayed, this);
         return;
@@ -837,11 +902,12 @@ export class SyncConnection {
     };
     for (const row of rows) {
       const own = this.mine.delete(row.seq);
+      const docId = this.shown(row.docId);
       const wanted =
-        (this.mode === 'replica' || this.openDocs.has(row.docId)) && this.canRead(row.docId);
+        (this.mode === 'replica' || this.openDocs.has(docId)) && this.canRead(row.docId);
       if (!own && wanted) {
-        let list = chunk.get(row.docId);
-        if (!list) chunk.set(row.docId, (list = []));
+        let list = chunk.get(docId);
+        if (!list) chunk.set(docId, (list = []));
         list.push(row.data);
         bytes += row.data.byteLength;
       }

@@ -157,13 +157,20 @@ export class Notifications {
   }
 
   /** Unread, not archived (with the doc each needs readable, for the caller to check). */
-  async unread(workspaceId: string, userId: string): Promise<{ docId: string | null }[]> {
-    const { rows } = await this.pool.query<{ doc_id: string | null }>(
-      `SELECT doc_id FROM notifications
+  async unread(
+    workspaceId: string,
+    userId: string,
+  ): Promise<{ docId: string | null; pageId: string | null; blockId: string | null }[]> {
+    const { rows } = await this.pool.query<{
+      doc_id: string | null;
+      page_id: string | null;
+      block_id: string | null;
+    }>(
+      `SELECT doc_id, page_id, block_id FROM notifications
        WHERE workspace_id = $1 AND user_id = $2 AND read_at IS NULL AND archived_at IS NULL`,
       [workspaceId, userId],
     );
-    return rows.map((r) => ({ docId: r.doc_id }));
+    return rows.map((r) => ({ docId: r.doc_id, pageId: r.page_id, blockId: r.block_id }));
   }
 
   /** Mark some (or, with `ids` null, all) read or unread. */

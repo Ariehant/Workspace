@@ -158,7 +158,7 @@ export function createWebPlatform(options: {
   const pingedListeners = new Set<(ping: Pinged) => void>();
   const ackedListeners = new Set<(nonce: string, userId: string, name: string) => void>();
   const client = new PartialClient({
-    deviceId: crypto.randomUUID(),
+    deviceId: webDeviceId(workspace.id),
     onUpdate: (docId, update) => offline.received(docId, update),
     onPending: (items) => offline.pending(items),
     onError: (error) => console.warn('sync:', error),
@@ -168,7 +168,10 @@ export function createWebPlatform(options: {
       console.warn(`sync: changes to ${docId} were refused; reloading`);
       location.reload();
     },
-    onRevoked: () => location.reload(),
+    // Taken away (or to be shown in another form): copies kept here go, and an open one
+    // starts again from what the server has.
+    onForget: (docIds) => void offline.forget(docIds),
+    onRevoked: (docIds) => void offline.forget(docIds).then(() => location.reload()),
     onAccess: (next) => {
       scopes = next as ScopeInfo[];
       void options.offline.store?.put('scopes', scopes).catch(() => {});
@@ -440,4 +443,21 @@ export function createWebPlatform(options: {
     },
   };
   return { platform, client };
+}
+
+/**
+ * This browser's device id for a workspace, kept so the server knows which form of a ruled
+ * database its offline copies are in (a new id each load would make it start again).
+ */
+function webDeviceId(workspaceId: string): string {
+  const key = `workspace-device:${workspaceId}`;
+  try {
+    const kept = localStorage.getItem(key);
+    if (kept) return kept;
+    const id = crypto.randomUUID();
+    localStorage.setItem(key, id);
+    return id;
+  } catch {
+    return crypto.randomUUID();
+  }
 }

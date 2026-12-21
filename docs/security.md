@@ -19,6 +19,13 @@ Changing someone's role or removing them reaches their open connections at once:
 narrows what they get (an edit they make after that is refused and undone on their device), and
 removal closes the connection.
 
+**Row and field rules.** Within a database, rules can narrow what people below edit access see
+to their own rows and the fields not hidden ([guide](permissions.md)). Each restricted person's
+devices get a per-person projection, stored on the server, never the database itself. Their
+pushes to it are checked and translated into the database, and a write to a hidden field or row
+is refused. Row pages and comments, search, exports, history, notifications, digests, webhooks,
+the API and MCP all ask the same rows-and-fields check.
+
 ## Attachments
 
 Attachments are stored once per workspace under their content hash (`<sha256>.<ext>`).

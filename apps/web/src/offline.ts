@@ -256,6 +256,17 @@ export class OfflineDocs {
     this.emit(docId, update);
   }
 
+  /**
+   * Docs taken away by the server (no longer readable, or now readable only in another
+   * form, e.g. a database whose rules restrict this person): their copies here go.
+   */
+  async forget(docIds: readonly string[]): Promise<void> {
+    for (const docId of docIds) {
+      this.states.delete(docId);
+      await this.store?.deleteDoc(docId).catch(() => {});
+    }
+  }
+
   push(docId: string, update: Uint8Array): void {
     this.record(docId, update);
     this.client().push(docId, update);

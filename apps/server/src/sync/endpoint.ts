@@ -7,6 +7,7 @@
  */
 import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
+import type { DatabaseRules } from '@workspace/database';
 import { CloseCode, MAX_CLIENT_MESSAGE_BYTES, SyncHub, type SyncConnection } from '@workspace/sync';
 import type { FastifyInstance } from 'fastify';
 import { WebSocketServer, type RawData, type WebSocket } from 'ws';
@@ -54,6 +55,8 @@ interface Client {
   alive: boolean;
   /** The roles its policy was made from (to see what a change adds or takes away). */
   roles: Roles;
+  /** The ruled databases it's restricted in, and by which rules (likewise). */
+  restricted: Map<string, DatabaseRules>;
 }
 
 export function syncEndpoint(app: FastifyInstance, ctx: ServerContext, options: SyncOptions = {}) {
@@ -70,7 +73,10 @@ export function syncEndpoint(app: FastifyInstance, ctx: ServerContext, options: 
   const publicOrigin = new URL(ctx.config.publicUrl).origin;
   const hub = new SyncHub(pgLogStore(store), {
     onError: (error) => app.log.error({ err: error }, 'sync failed'),
+    // Rows added to ruled databases are pending before anyone can be sent their pages.
+    beforeAppend: (workspaceId, rows) => ctx.access.appending(workspaceId, rows),
     onAppend: (workspaceId) => {
+      ctx.access.schedule(workspaceId);
       ctx.indexer.schedule(workspaceId);
       ctx.notifier.schedule(workspaceId);
       ctx.automations.schedule(workspaceId);
@@ -78,6 +84,10 @@ export function syncEndpoint(app: FastifyInstance, ctx: ServerContext, options: 
       void ctx.history.follow(workspaceId);
     },
   });
+  // Projections and restricted people's edits reach the sockets like the server's own.
+  ctx.access.setAppend((workspaceId, updates, userId) =>
+    hub.appendFromServer(workspaceId, updates, userId),
+  );
   const wss = new WebSocketServer({
     noServer: true,
     maxPayload: MAX_CLIENT_MESSAGE_BYTES,
@@ -164,6 +174,8 @@ export function syncEndpoint(app: FastifyInstance, ctx: ServerContext, options: 
     // What this person may read and write, doc by doc (see access/service.ts).
     const access = await ctx.access.workspace(workspaceId);
     const roles = access.roles(found.user.id);
+    // Their projections of ruled databases, before they can ask for them.
+    await access.prepare(roles);
     if (ws.readyState !== ws.OPEN) return;
     const connection = hub.connect(
       workspaceId,
@@ -177,7 +189,8 @@ export function syncEndpoint(app: FastifyInstance, ctx: ServerContext, options: 
         userName: found.user.name,
         policy: access.policy(roles, found.user.id),
         scopes: access.accessScopes(roles, found.user.id),
-        reconcile: (known, cursor) => access.reconcile(roles, known, cursor),
+        reconcile: (known, cursor, deviceId) => access.reconcile(roles, known, cursor, deviceId),
+        reconcilePartial: (deviceId) => access.reconcilePartial(roles, deviceId),
       },
     );
     const client: Client = {
@@ -187,6 +200,7 @@ export function syncEndpoint(app: FastifyInstance, ctx: ServerContext, options: 
       connection,
       alive: true,
       roles,
+      restricted: access.restrictedDatabases(roles),
     };
     clients.set(ws, client);
     const receive = (data: RawData, binary: boolean) => {
@@ -342,14 +356,80 @@ export function syncEndpoint(app: FastifyInstance, ctx: ServerContext, options: 
       }
     }
     for (const docId of gained) lost.delete(docId);
+    await rulesChanges(client, event, roles, gained, lost);
     client.connection.reauthorize({
       policy: access.policy(roles, client.userId),
       scopes: access.accessScopes(roles, client.userId),
       gained: [...gained],
       lost: [...lost],
       lostScopes,
-      reconcile: (known, cursor) => access.reconcile(roles, known, cursor),
+      reconcile: (known, cursor, deviceId) => access.reconcile(roles, known, cursor, deviceId),
+      reconcilePartial: (deviceId) => access.reconcilePartial(roles, deviceId),
     });
+  }
+
+  /**
+   * Row and field rules: a ruled database it now gets in the other form (a projection, or
+   * whole) is taken away and sent again; the pages (and comments) of rows it no longer
+   * sees go, of rows it now sees come.
+   */
+  async function rulesChanges(
+    client: Client,
+    event: AccessEvent,
+    roles: Roles,
+    gained: Set<string>,
+    lost: Set<string>,
+  ) {
+    const access = await ctx.access.workspace(client.workspaceId);
+    const userId = client.userId;
+    const both = (rowId: string) => [rowId, `comments:${rowId}`];
+    if (event.kind === 'rows') {
+      const rules = client.restricted.get(event.databaseId);
+      if (!rules || rules.rows.length === 0) return;
+      for (const change of event.changes) {
+        const was = change.before === null || change.before.includes(userId);
+        const now = change.after.includes(userId);
+        // Not known before: it may have had the page, so it's told either way.
+        if (now && (!was || change.before === null))
+          for (const d of both(change.rowId)) gained.add(d);
+        if (!now && was) for (const d of both(change.rowId)) lost.add(d);
+      }
+      return;
+    }
+    await access.prepare(roles);
+    const old = client.restricted;
+    const current = access.restrictedDatabases(roles);
+    client.restricted = current;
+    for (const databaseId of new Set([...old.keys(), ...current.keys()])) {
+      const before = old.get(databaseId);
+      const after = current.get(databaseId);
+      if (before === after) continue;
+      if (!before !== !after) {
+        // The other form: thrown away, then sent whole (or as their projection).
+        lost.add(databaseId);
+        gained.add(databaseId);
+        const device = client.connection.device;
+        if (device) {
+          await access.noteDeviceForm(device, databaseId, !!after);
+        }
+      }
+      const rows = after
+        ? access.restrictions.rowIdsOf(databaseId)
+        : await access.rowIdsIn(databaseId);
+      for (const rowId of rows) {
+        const was = !before || access.rowVisibleTo(userId, databaseId, rowId, before);
+        const now = !after || access.rowVisibleTo(userId, databaseId, rowId, after);
+        for (const d of both(rowId)) {
+          if (was && !now) {
+            lost.add(d);
+            gained.delete(d);
+          } else if (!was && now) {
+            gained.add(d);
+            lost.delete(d);
+          }
+        }
+      }
+    }
   }
 
   /** Close a user's sockets on a workspace (see `Realtime.disconnect`). */

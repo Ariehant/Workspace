@@ -3,7 +3,12 @@
  * once one has been quiet for a while (10 minutes) its state is kept as a snapshot, with
  * who changed it since the last one. Snapshots are pruned like the desktop's versions.
  */
-import { COMMENTS_PREFIX, MEMBERS_DOC_ID, WORKSPACE_DOC_ID } from '@workspace/core';
+import {
+  COMMENTS_PREFIX,
+  MEMBERS_DOC_ID,
+  WORKSPACE_DOC_ID,
+  isProjectionDocId,
+} from '@workspace/core';
 import type { PgStore } from '@workspace/storage-remote';
 import * as Y from 'yjs';
 
@@ -23,7 +28,9 @@ export const hasHistory = (docId: string) =>
   docId !== WORKSPACE_DOC_ID &&
   docId !== MEMBERS_DOC_ID &&
   !docId.startsWith('tree:') &&
-  !docId.startsWith(COMMENTS_PREFIX);
+  !docId.startsWith(COMMENTS_PREFIX) &&
+  // Projections (row and field rules) are copies of a database, not pages.
+  !isProjectionDocId(docId);
 
 export class HistoryKeeper {
   private timer: ReturnType<typeof setInterval> | null = null;
