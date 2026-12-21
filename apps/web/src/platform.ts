@@ -307,6 +307,14 @@ export function createWebPlatform(options: {
         throw error;
       }
     },
+    // The server knows who's asking (its index has every member's assignments).
+    myTasks: async (_userId, includeDone) =>
+      (
+        await api<{ tasks: Awaited<ReturnType<NonNullable<Platform['myTasks']>>> }>(
+          'GET',
+          `/api/workspaces/${workspace.id}/my-tasks${includeDone ? '?done=1' : ''}`,
+        )
+      ).tasks,
     getUser: async () => ({ id: user.id, name: user.name }),
     ready: () => {},
     importFile: async (file) => {

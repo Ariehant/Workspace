@@ -104,6 +104,8 @@ export interface Platform {
   upcoming?(): Promise<UpcomingReminder[]>;
   /** Database rows dated from `from` to `to` (wall-clock times), soonest first. */
   upcomingEvents?(from: string, to: string): Promise<UpcomingEvent[]>;
+  /** My tasks: rows from every database assigned to `userId` (a Person property). */
+  myTasks?(userId: string, includeDone: boolean): Promise<MyTask[]>;
   /** The online check of shared pages: who of the people with access is there. */
   onlineCheck?: OnlineCheckPlatform;
   /** Page history: saved versions of a doc, newest first. */
@@ -693,6 +695,19 @@ export interface OnlineCheckPlatform {
   onPinged(
     listener: (ping: { docId: string; fromId: string; fromName: string; manual: boolean }) => void,
   ): () => void;
+}
+
+/** A row assigned to someone, from any database (My tasks). */
+export interface MyTask {
+  rowId: string;
+  title: string;
+  icon: string | null;
+  databaseId: string;
+  databaseTitle: string;
+  /** The start of its first date (`YYYY-MM-DD` or `YYYY-MM-DDTHH:MM`). */
+  due: string | null;
+  done: boolean;
+  status: string | null;
 }
 
 /** A database row's date in a range (Meetings' upcoming events). */

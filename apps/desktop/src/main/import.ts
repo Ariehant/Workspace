@@ -45,6 +45,8 @@ export function registerImport(deps: {
   dataDir: string;
   /** Attachments were added (the worker stores them directly). */
   onFiles: () => void;
+  /** Who's importing: their own Notion user becomes them (what's assigned to them stays so). */
+  self?: () => string;
   /**
    * How long an import may run (`IMPORT_LIMITS.timeMs`, four hours from Notion's API; shorter
    * in the E2E tests).
@@ -151,7 +153,11 @@ export function registerImport(deps: {
         paths: [],
         title: 'Notion',
         tree: treeOf(tree),
-        notion: { token, ...(notionBase() ? { base: notionBase() } : {}) },
+        notion: {
+          token,
+          ...(notionBase() ? { base: notionBase() } : {}),
+          ...(deps.self ? { self: deps.self() } : {}),
+        },
       },
       deps.timeLimitMs ?? NOTION_TIME_MS,
     );

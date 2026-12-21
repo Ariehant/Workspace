@@ -59,6 +59,7 @@ import {
   SmilePlus,
   Compass,
   LayoutTemplate,
+  ListChecks,
   MoreHorizontal,
   Settings,
   Palette,
@@ -184,6 +185,8 @@ export interface SidebarProps {
   /** Show People (everyone in the workspace, and their pages). */
   onPeople?(): void;
   /** Meetings: upcoming events and meeting notes. */
+  onMyTasks?(): void;
+  myTasksActive?: boolean;
   onMeetings?(): void;
   meetingsActive?: boolean;
   /** People is shown. */
@@ -349,6 +352,18 @@ export function Sidebar(props: SidebarProps) {
         >
           <House size={16} />
           Home
+        </button>
+      )}
+      {props.onMyTasks && (
+        <button
+          type="button"
+          onClick={props.onMyTasks}
+          aria-current={props.myTasksActive ? 'page' : undefined}
+          className={cn(navButton, props.myTasksActive && 'bg-active text-fg')}
+          data-testid="sidebar-my-tasks"
+        >
+          <ListChecks size={16} />
+          My tasks
         </button>
       )}
       {props.onMeetings && (

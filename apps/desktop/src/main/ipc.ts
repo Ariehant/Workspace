@@ -128,6 +128,12 @@ export function registerIpc(
     manager.indexRowDatesOnce();
     return store.upcomingEvents(from, to, 200);
   });
+  // My tasks: the rows assigned to someone, from the index (no database is loaded).
+  ipcHandle(IPC.tasksMine, (_event, userId: unknown, includeDone: unknown) => {
+    if (typeof userId !== 'string' || userId.length === 0 || userId.length > 200) return [];
+    manager.indexRowDatesOnce();
+    return store.myTasks(userId, includeDone === true, 500);
+  });
   ipcHandle(IPC.syncedPlaces, (_event, id: unknown) => (isDocId(id) ? store.syncedPlaces(id) : 0));
 
   // The server's versions have negative ids here (this device's are positive).

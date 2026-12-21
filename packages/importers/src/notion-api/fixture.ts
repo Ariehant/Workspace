@@ -435,6 +435,8 @@ export interface FakeOptions {
   base: string;
   usersForbidden?: boolean;
   viewsForbidden?: boolean;
+  /** The Notion user who connected the integration (a public integration's owner). */
+  owner?: string;
 }
 
 /** How a fake workspace answers `path` (after `/v1/`, or `files/…`), with files at `base`. */
@@ -479,7 +481,17 @@ export function fakeWorkspace(
     if (path.startsWith('files/'))
       return { status: 200, bytes: new Uint8Array([255, 216, 255, 224]) };
     if (path === 'users/me')
-      return one({ object: 'user', id: 'bot', type: 'bot', bot: { workspace_name: ws.name } });
+      return one({
+        object: 'user',
+        id: 'bot',
+        type: 'bot',
+        bot: {
+          workspace_name: ws.name,
+          ...(options.owner
+            ? { owner: { type: 'user', user: { object: 'user', id: options.owner } } }
+            : {}),
+        },
+      });
     if (path === 'users') return options.usersForbidden ? forbidden : list(ws.users);
     if (path === 'search')
       return list(

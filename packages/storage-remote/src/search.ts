@@ -35,6 +35,27 @@ export interface IndexedRow extends IndexedPage {
   props: string;
 }
 
+/** One row assigned to one person, as the indexer stores it. */
+export interface IndexedRowTask {
+  rowId: string;
+  userId: string;
+  personProperty: string;
+  due: string | null;
+  dueProperty: string | null;
+  done: boolean;
+  doneProperty: string | null;
+  status: string | null;
+  statusProperty: string | null;
+}
+
+/** A row assigned to someone, with its title and database's (My tasks). */
+export interface StoredRowTask extends Omit<IndexedRowTask, 'userId'> {
+  databaseId: string;
+  title: string;
+  icon: string | null;
+  databaseTitle: string;
+}
+
 export interface SearchHit {
   id: string;
   title: string;
@@ -200,6 +221,101 @@ export class SearchIndex {
     }
   }
 
+  /** Who a database's rows are assigned to (replaces the database's earlier entries). */
+  async setRowTasks(
+    workspaceId: string,
+    databaseId: string,
+    tasks: readonly IndexedRowTask[],
+  ): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('DELETE FROM row_tasks WHERE workspace_id = $1 AND database_id = $2', [
+        workspaceId,
+        databaseId,
+      ]);
+      if (tasks.length > 0) {
+        await client.query(
+          `INSERT INTO row_tasks (workspace_id, database_id, row_id, user_id, person_property, due,
+             due_property, done, done_property, status, status_property)
+           SELECT $1, $2, * FROM unnest($3::text[], $4::text[], $5::text[], $6::text[], $7::text[],
+             $8::boolean[], $9::text[], $10::text[], $11::text[])
+           ON CONFLICT (workspace_id, row_id, user_id) DO NOTHING`,
+          [
+            workspaceId,
+            databaseId,
+            tasks.map((t) => t.rowId),
+            tasks.map((t) => t.userId),
+            tasks.map((t) => t.personProperty),
+            tasks.map((t) => t.due),
+            tasks.map((t) => t.dueProperty),
+            tasks.map((t) => t.done),
+            tasks.map((t) => t.doneProperty),
+            tasks.map((t) => t.status),
+            tasks.map((t) => t.statusProperty),
+          ],
+        );
+      }
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * The rows assigned to `userId` (not trashed, nor in a trashed database), dated ones first.
+   * With `scopes`, only rows in those scopes (what the person may read).
+   */
+  async myTasks(
+    workspaceId: string,
+    userId: string,
+    options: { includeDone: boolean; scopes: readonly string[] | null; limit: number },
+  ): Promise<StoredRowTask[]> {
+    const { rows } = await this.pool.query<{
+      row_id: string;
+      database_id: string;
+      person_property: string;
+      due: string | null;
+      due_property: string | null;
+      done: boolean;
+      done_property: string | null;
+      status: string | null;
+      status_property: string | null;
+      title: string | null;
+      icon: string | null;
+      database_title: string | null;
+    }>(
+      `SELECT t.row_id, t.database_id, t.person_property, t.due, t.due_property, t.done,
+              t.done_property, t.status, t.status_property, r.title, r.icon, d.title AS database_title
+         FROM row_tasks t
+         JOIN search_index r ON r.workspace_id = t.workspace_id AND r.id = t.row_id
+         LEFT JOIN search_index d ON d.workspace_id = t.workspace_id AND d.id = t.database_id
+        WHERE t.workspace_id = $1 AND t.user_id = $2 AND ($3 OR NOT t.done)
+          AND NOT r.in_trash AND NOT coalesce(d.in_trash, false)
+          AND ($4::uuid[] IS NULL OR r.scope_id = ANY($4::uuid[]))
+        ORDER BY t.due IS NULL, t.due, r.title
+        LIMIT $5`,
+      [workspaceId, userId, options.includeDone, options.scopes, options.limit],
+    );
+    return rows.map((r) => ({
+      rowId: r.row_id,
+      databaseId: r.database_id,
+      personProperty: r.person_property,
+      due: r.due,
+      dueProperty: r.due_property,
+      done: r.done,
+      doneProperty: r.done_property,
+      status: r.status,
+      statusProperty: r.status_property,
+      title: r.title ?? '',
+      icon: r.icon,
+      databaseTitle: r.database_title ?? '',
+    }));
+  }
+
   /** The text content of a page or row (which may not be known yet: then it waits). */
   async setBody(workspaceId: string, id: string, body: string): Promise<void> {
     await this.pool.query(
@@ -338,5 +454,6 @@ export class SearchIndex {
   async clear(workspaceId: string): Promise<void> {
     await this.pool.query('DELETE FROM search_index WHERE workspace_id = $1', [workspaceId]);
     await this.pool.query('DELETE FROM search_state WHERE workspace_id = $1', [workspaceId]);
+    await this.pool.query('DELETE FROM row_tasks WHERE workspace_id = $1', [workspaceId]);
   }
 }

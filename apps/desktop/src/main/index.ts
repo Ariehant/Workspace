@@ -25,7 +25,7 @@ import { registerImport } from './import';
 import { TeammatesSshControl } from './teammates-ssh';
 import { ServerAutomation } from './server-auto';
 import { LocalServer } from './server-setup';
-import { registerIpc } from './ipc';
+import { localUserId, registerIpc } from './ipc';
 import { registerNotifications } from './notifications';
 import { registerPresence } from './presence';
 import { ReminderScheduler, appWindows, openPage } from './reminders';
@@ -405,6 +405,7 @@ registerImport({
   dbPath,
   dataDir,
   onFiles: () => sync.fileAdded(),
+  self: () => sync.syncedUser()?.id ?? localUserId(store),
   // The E2E tests stop an import early to see the message.
   timeLimitMs: process.env.WORKSPACE_E2E
     ? Number(process.env.WORKSPACE_IMPORT_TIME_LIMIT_MS) || undefined

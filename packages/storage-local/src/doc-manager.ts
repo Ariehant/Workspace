@@ -22,15 +22,17 @@ import {
   isDatabaseDoc,
   readDateReminders,
   readRowDates,
+  readRowTasks,
   relationIds,
   rowPropertiesText,
   touchRow,
+  type DatabaseSnapshot,
   type Property,
   type Row,
 } from '@workspace/database';
 import { MAX_UPDATE_BYTES, splitDocState, splitUpdate } from '@workspace/sync';
 import * as Y from 'yjs';
-import type { LinkRow, PageIndexRow, RowIndexRow, SqliteStore } from './sqlite-store';
+import type { LinkRow, PageIndexRow, RowIndexRow, RowTaskEntry, SqliteStore } from './sqlite-store';
 
 export type UpdateListener = (docId: string, update: Uint8Array, origin: unknown) => void;
 
@@ -489,17 +491,22 @@ export class DocManager {
    * workspace from before Meetings is opened).
    */
   indexRowDatesOnce(): void {
-    if (this.store.hasRowDatesIndex()) return;
+    const dates = !this.store.hasRowDatesIndex();
+    const tasks = !this.store.hasRowTasksIndex();
+    if (!dates && !tasks) return;
     for (const docId of this.store.listDocIds()) {
       if (isTreeDocId(docId)) continue;
       const open = this.docs.has(docId);
       const doc = open ? this.docs.get(docId)!.doc : this.load(docId);
       if (isDatabaseDoc(doc)) {
-        this.store.replaceRowDates(docId, readRowDates(this.databaseHandle(docId, doc).snapshot()));
+        const db = this.databaseHandle(docId, doc).snapshot();
+        if (dates) this.store.replaceRowDates(docId, readRowDates(db));
+        if (tasks) this.store.replaceRowTasks(docId, rowTaskEntries(db));
       }
       if (!open) this.unloadIfUnused(docId);
     }
-    this.store.markRowDatesIndexed();
+    if (dates) this.store.markRowDatesIndexed();
+    if (tasks) this.store.markRowTasksIndexed();
   }
 
   /** Write any debounced index updates now. Call before quitting. */
@@ -801,6 +808,16 @@ export class DocManager {
     }
 
     if (all) {
+      this.store.replaceRowTasks(databaseId, rowTaskEntries(db));
+    } else if (changedRows.length > 0 || gone.length > 0) {
+      this.store.updateRowTasks(
+        databaseId,
+        [...changedRows.map((row) => row.id), ...gone],
+        rowTaskEntries({ ...db, rows: changedRows }),
+      );
+    }
+
+    if (all) {
       this.store.replacePropertyReminders(databaseId, readDateReminders(db));
       this.onRemindersChanged();
     } else if (changedRows.length > 0 || gone.length > 0) {
@@ -866,4 +883,17 @@ export class DocManager {
     this.store.deleteVersions(pageId);
     this.lastVersion.delete(pageId);
   }
+}
+
+/** One index entry per row and person it's assigned to. */
+function rowTaskEntries(db: DatabaseSnapshot): RowTaskEntry[] {
+  return readRowTasks(db).flatMap((task) =>
+    task.people.map(({ userId }) => ({
+      rowId: task.rowId,
+      userId,
+      due: task.due,
+      done: task.done,
+      status: task.status,
+    })),
+  );
 }

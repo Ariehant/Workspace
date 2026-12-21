@@ -60,6 +60,7 @@ import {
 import { Home } from './home';
 import { PeopleView } from './people-view';
 import { MeetingsView } from './meetings-view';
+import { MyTasksView } from './my-tasks-view';
 import { MailView, type MailFocus } from './mail-view';
 import { newMeetingNote } from './meetings';
 import { NoAccess } from './no-access';
@@ -393,7 +394,9 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
   const [sidebarWidth, setSidebarWidth] = useState(initial.sidebarWidth);
   const [finding, setFinding] = useState(false);
   // Home and People are shown over the tab's page (they aren't pages in the history).
-  const [screen, setScreen] = useState<'home' | 'people' | 'meetings' | 'mail' | null>(null);
+  const [screen, setScreen] = useState<'home' | 'people' | 'meetings' | 'tasks' | 'mail' | null>(
+    null,
+  );
   // The Mail screen's inbox and thread (from the Inbox popover); a new one each time it's opened.
   const [mailFocus, setMailFocus] = useState<{ focus: MailFocus; n: number }>({
     focus: { account: 'all' },
@@ -1043,6 +1046,8 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
       <PeopleView chrome={screenChrome} onOpen={(id) => showPage(id, null)} />
     ) : screen === 'mail' && team ? (
       <MailView key={mailFocus.n} team={team} chrome={screenChrome} focus={mailFocus.focus} />
+    ) : screen === 'tasks' ? (
+      <MyTasksView chrome={screenChrome} onOpen={(id) => showPage(id, null)} />
     ) : screen === 'meetings' ? (
       <MeetingsView
         chrome={screenChrome}
@@ -1137,6 +1142,16 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
                 setScreen('people');
               }}
               peopleActive={screen === 'people'}
+              onMyTasks={
+                platform.myTasks
+                  ? () => {
+                      setPeek(null);
+                      setMissing(null);
+                      setScreen('tasks');
+                    }
+                  : undefined
+              }
+              myTasksActive={screen === 'tasks'}
               onMeetings={() => {
                 setPeek(null);
                 setMissing(null);

@@ -131,6 +131,65 @@ export function workspaceRoutes(app: FastifyInstance, ctx: ServerContext) {
     },
   );
 
+  // My tasks: rows from every database where a Person property includes them, from the
+  // index (no database is loaded). Rows and properties row rules hide from them are left out.
+  app.get<{ Params: { id: string }; Querystring: { done?: string } }>(
+    '/api/workspaces/:id/my-tasks',
+    {
+      preHandler: signedIn,
+      schema: {
+        params: { type: 'object', properties: { id: { type: 'string', format: 'uuid' } } },
+        querystring: {
+          type: 'object',
+          properties: { done: { type: 'string', enum: ['0', '1', 'true', 'false'] } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const userId = request.auth!.user.id;
+      if (!(await store.roleOf(request.params.id, userId))) {
+        return fail(reply, 404, 'not_found', 'No such workspace.');
+      }
+      const access = await ctx.access.workspace(request.params.id);
+      const roles = access.roles(userId);
+      const includeDone = request.query.done === '1' || request.query.done === 'true';
+      // Done ones are fetched too when a rule might hide what says "done" (then they show).
+      const ruled = access.restrictions.ruled().length > 0;
+      const found = await store.search.myTasks(request.params.id, userId, {
+        includeDone: includeDone || ruled,
+        scopes: await ctx.access.readableScopes(request.params.id, userId),
+        limit: 500,
+      });
+      const tasks = [];
+      for (const task of found) {
+        if (!access.canReadDatabase(roles, task.databaseId)) continue;
+        if (!access.canRead(roles, task.rowId)) continue;
+        const hidden = access.databaseRules(userId, task.databaseId)
+          ? access.hiddenFields(task.databaseId)
+          : null;
+        // Assigned through a property hidden from them: not theirs to know about.
+        if (hidden?.has(task.personProperty)) continue;
+        const dueHidden = task.dueProperty !== null && hidden?.has(task.dueProperty) === true;
+        const statusHidden =
+          task.statusProperty !== null && hidden?.has(task.statusProperty) === true;
+        const doneHidden = task.doneProperty !== null && hidden?.has(task.doneProperty) === true;
+        const done = doneHidden ? false : task.done;
+        if (done && !includeDone) continue;
+        tasks.push({
+          rowId: task.rowId,
+          title: task.title,
+          icon: task.icon,
+          databaseId: task.databaseId,
+          databaseTitle: task.databaseTitle,
+          due: dueHidden ? null : task.due,
+          done,
+          status: statusHidden ? null : task.status,
+        });
+      }
+      return { tasks };
+    },
+  );
+
   // Where a page lives (a workspace page, or a row of which database), from the index.
   app.get<{ Params: { id: string; pageId: string } }>(
     '/api/workspaces/:id/pages/:pageId/location',

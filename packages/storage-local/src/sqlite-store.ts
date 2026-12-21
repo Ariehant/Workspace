@@ -164,6 +164,21 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX row_dates_end ON row_dates (end_at);
   CREATE INDEX row_dates_database ON row_dates (database_id);
   `,
+  // 10: who each database row is assigned to (a Person property), for My tasks: one entry
+  // per row and person, with its first date, whether it's done and its status.
+  `
+  CREATE TABLE row_tasks (
+    row_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    database_id TEXT NOT NULL,
+    due TEXT,
+    done INTEGER NOT NULL,
+    status TEXT,
+    PRIMARY KEY (row_id, user_id)
+  );
+  CREATE INDEX row_tasks_user ON row_tasks (user_id, done);
+  CREATE INDEX row_tasks_database ON row_tasks (database_id);
+  `,
 ];
 
 /** Settings that belong to this device's sync (never exported to a backup). */
@@ -276,6 +291,26 @@ export interface UpcomingEvent {
 }
 
 /** A row's date as the index keeps it (see `readRowDates`). */
+/** A row assigned to someone, as My tasks lists it. */
+export interface MyTask {
+  rowId: string;
+  title: string;
+  icon: string | null;
+  databaseId: string;
+  databaseTitle: string;
+  due: string | null;
+  done: boolean;
+  status: string | null;
+}
+
+export interface RowTaskEntry {
+  rowId: string;
+  userId: string;
+  due: string | null;
+  done: boolean;
+  status: string | null;
+}
+
 export interface RowDateEntry {
   rowId: string;
   propertyId: string;
@@ -298,6 +333,7 @@ export interface SearchResult {
 
 /** Set once every database's row dates were indexed (migration 9 starts empty). */
 const ROW_DATES_INDEXED = 'index.rowDates';
+const ROW_TASKS_INDEXED = 'index.rowTasks';
 
 /** Block id prefix of reminders set on date properties (not in page content). */
 const PROPERTY_REMINDER = 'prop:';
@@ -745,6 +781,7 @@ export class SqliteStore {
     if (rowid !== null) this.stmt('DELETE FROM page_fts WHERE rowid = ?').run(rowid);
     this.stmt('DELETE FROM links WHERE source_id = ?').run(id);
     this.stmt('DELETE FROM row_dates WHERE row_id = ?').run(id);
+    this.stmt('DELETE FROM row_tasks WHERE row_id = ?').run(id);
   }
 
   // --- Links (backlinks) ------------------------------------------------------
@@ -1141,6 +1178,80 @@ export class SqliteStore {
     for (const d of dates) {
       insert.run(d.rowId, databaseId, d.propertyId, d.start, d.end, d.allDay ? 1 : 0);
     }
+  }
+
+  // --- Row tasks (My tasks) ----------------------------------------------------
+
+  /** Replace who a database's rows are assigned to. */
+  replaceRowTasks(databaseId: string, tasks: readonly RowTaskEntry[]): void {
+    this.transaction(() => {
+      this.stmt('DELETE FROM row_tasks WHERE database_id = ?').run(databaseId);
+      this.insertRowTasks(databaseId, tasks);
+    });
+  }
+
+  /** Replace the assignments of some rows (`rowIds`) of a database; other rows' are kept. */
+  updateRowTasks(databaseId: string, rowIds: readonly string[], tasks: readonly RowTaskEntry[]) {
+    if (rowIds.length === 0) return;
+    this.transaction(() => {
+      const remove = this.stmt('DELETE FROM row_tasks WHERE row_id = ?');
+      for (const rowId of rowIds) remove.run(rowId);
+      this.insertRowTasks(databaseId, tasks);
+    });
+  }
+
+  private insertRowTasks(databaseId: string, tasks: readonly RowTaskEntry[]): void {
+    const insert = this.stmt(
+      `INSERT OR REPLACE INTO row_tasks (row_id, user_id, database_id, due, done, status)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    );
+    for (const t of tasks) {
+      insert.run(t.rowId, t.userId, databaseId, t.due, t.done ? 1 : 0, t.status);
+    }
+  }
+
+  hasRowTasksIndex(): boolean {
+    return this.getSetting<boolean>(ROW_TASKS_INDEXED) === true;
+  }
+
+  markRowTasksIndexed(): void {
+    this.setSetting(ROW_TASKS_INDEXED, true);
+  }
+
+  /**
+   * The rows assigned to `userId` in every database (not trashed, nor in a trashed
+   * database), dated ones first by date, then the rest by title. Done ones only if asked.
+   */
+  myTasks(userId: string, includeDone: boolean, limit: number): MyTask[] {
+    const rows = this.stmt(
+      `SELECT t.row_id, t.database_id, t.due, t.done, t.status,
+              r.title, r.icon, db.title AS database_title
+         FROM row_tasks t
+         JOIN pages r ON r.id = t.row_id
+         JOIN pages db ON db.id = t.database_id
+        WHERE t.user_id = ? AND (? = 1 OR t.done = 0) AND r.in_trash = 0 AND db.in_trash = 0
+        ORDER BY t.due IS NULL, t.due, r.title
+        LIMIT ?`,
+    ).all(userId, includeDone ? 1 : 0, limit) as {
+      row_id: string;
+      database_id: string;
+      due: string | null;
+      done: number;
+      status: string | null;
+      title: string;
+      icon: string | null;
+      database_title: string;
+    }[];
+    return rows.map((r) => ({
+      rowId: r.row_id,
+      title: r.title,
+      icon: r.icon,
+      databaseId: r.database_id,
+      databaseTitle: r.database_title,
+      due: r.due,
+      done: r.done === 1,
+      status: r.status,
+    }));
   }
 
   /** Whether any database's dates were indexed (else they need a first pass). */

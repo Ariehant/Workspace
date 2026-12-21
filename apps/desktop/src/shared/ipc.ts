@@ -54,6 +54,7 @@ export const IPC = {
   backlinks: 'links:backlinks',
   remindersUpcoming: 'reminders:upcoming',
   eventsUpcoming: 'events:upcoming',
+  tasksMine: 'tasks:mine',
   syncedPlaces: 'links:synced',
   historyList: 'history:list',
   historyGet: 'history:get',

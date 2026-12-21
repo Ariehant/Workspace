@@ -7,6 +7,7 @@
  * Lin's devices must never get Bob's row, its page or any salary.
  */
 import { unzipSync } from 'fflate';
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -320,6 +321,47 @@ describe('row and field rules', () => {
     for (const secret of ['Bob secret task', 'Bob private page', 'Salary', '4242', '9999']) {
       expect(zipped).not.toContain(secret);
     }
+  });
+
+  it('My tasks lists the rows assigned to them, as the rules let them see', async () => {
+    const w = await world();
+    const db = w.a.doc(TASKS);
+    const due = addProperty(db, { name: 'Due', type: 'date' });
+    const reviewer = addProperty(db, { name: 'Reviewer', type: 'person' });
+    setCell(db, R1, due, { start: '2026-12-22' }, w.ada.id);
+    setCell(db, R2, reviewer, [w.lin.id], w.ada.id);
+    await w.settled(w.a);
+    const mine = async (token: string) => {
+      await w.app.indexer.run(w.ws);
+      const res = await w.call('GET', `/api/workspaces/${w.ws}/my-tasks`, token);
+      expect(res.status).toBe(200);
+      return res.body.tasks as { rowId: string; title: string; due: string | null }[];
+    };
+    // No rules: assigned through either property, dated first.
+    expect((await mine(w.lin.token)).map((t) => [t.title, t.due])).toEqual([
+      ['Lin task', '2026-12-22'],
+      ['Bob secret task', null],
+    ]);
+    expect(await mine(w.ada.token)).toEqual([]);
+
+    // Others see only rows assigned to them (Assignee); Due is hidden: Bob's row (hers to
+    // review) isn't listed, and her row's date isn't shown.
+    expect((await w.rules({ rows: [w.assignee], hidden: [w.salary, due] })).status).toBe(200);
+    expect(await mine(w.lin.token)).toEqual([
+      {
+        rowId: R1,
+        title: 'Lin task',
+        icon: null,
+        databaseId: TASKS,
+        databaseTitle: 'Tasks',
+        due: null,
+        done: false,
+        status: null,
+      },
+    ]);
+    // Not in a workspace: nothing.
+    const other = await w.call('GET', `/api/workspaces/${randomUUID()}/my-tasks`, w.lin.token);
+    expect(other.status).toBe(404);
   });
 
   it('integrations and AI agents (the REST API, MCP) read a ruled database as its projection', async () => {
