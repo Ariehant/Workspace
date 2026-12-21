@@ -21,6 +21,14 @@ describe('search options', () => {
         extra: 1,
       }),
     ).toEqual({ trees: ['t1', 't2'], createdBy: 'ada', limit: 50 });
+    // In a page: its id first among those inside it, bad ids dropped, at most 5,000.
+    expect(cleanSearchOptions({ under: 'p1', underIds: ['p2', 'bad id', 'p1', 3] })).toEqual({
+      under: 'p1',
+      underIds: ['p1', 'p2'],
+    });
+    expect(cleanSearchOptions({ under: 'bad id', underIds: ['p2'] })).toEqual({});
+    const many = Array.from({ length: 6000 }, (_, i) => `p${i}`);
+    expect(cleanSearchOptions({ under: 'x', underIds: many }).underIds).toHaveLength(5000);
   });
 
   it('round-trips through query parameters', () => {

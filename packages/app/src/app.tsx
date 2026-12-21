@@ -84,6 +84,7 @@ import { ButtonEditorHost } from './buttons/button-dialog';
 import { SIDEBAR_WIDTH, Sidebar } from './sidebar';
 import { SidebarFrame } from './sidebar-frame';
 import { MoveDialog, type OtherWorkspaces } from './move-dialog';
+import { duplicateAll, moveAll, tagAll, topmost, trashAll } from './bulk';
 import { duplicatePage } from './page-actions';
 import { SyncDialog, useSyncInfo } from './sync-settings';
 import {
@@ -393,6 +394,8 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
   const [sidebarOpen, setSidebarOpen] = useState(initial.sidebarOpen);
   const [sidebarWidth, setSidebarWidth] = useState(initial.sidebarWidth);
   const [finding, setFinding] = useState(false);
+  // Quick find in a page and what's inside it (Search in this page, Ctrl+Shift+F).
+  const [findUnder, setFindUnder] = useState<PageId | null>(null);
   // Home and People are shown over the tab's page (they aren't pages in the history).
   const [screen, setScreen] = useState<'home' | 'people' | 'meetings' | 'tasks' | 'mail' | null>(
     null,
@@ -642,6 +645,20 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
   }, []);
 
   const [moving, setMoving] = useState<PageId | null>(null);
+  // Several pages picked in the sidebar, being moved together.
+  const [movingMany, setMovingMany] = useState<PageId[] | null>(null);
+  const bulk = useMemo(
+    () => ({
+      move: (ids: PageId[]) => setMovingMany(topmost(workspace, ids)),
+      trash: (ids: PageId[]) => trashAll(workspace, ids),
+      tag: (ids: PageId[], tagId: string) => tagAll(workspace, ids, tagId),
+      duplicate: (ids: PageId[]) =>
+        void duplicateAll(client, workspace, ids, user.id).catch((error: unknown) =>
+          console.error('Failed to duplicate pages', error),
+        ),
+    }),
+    [client, workspace, user.id],
+  );
   // A page can also go to another of the person's workspaces on the server.
   const otherWorkspaces = useMemo<OtherWorkspaces | undefined>(
     () =>
@@ -742,7 +759,7 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
   );
 
   // What those shortcuts need from this render (read when the key is pressed).
-  const keys = useRef({ toParent: () => {}, toggleTheme: () => {} });
+  const keys = useRef({ toParent: () => {}, toggleTheme: () => {}, searchIn: () => {} });
   useLayoutEffect(() => {
     keys.current = {
       toParent: () => {
@@ -751,6 +768,11 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
         if (parent) navigate(parent.id);
       },
       toggleTheme: () => changeTheme(appliedTheme === 'dark' ? 'light' : 'dark'),
+      searchIn: () => {
+        if (!currentPageId || screen) return;
+        setFindUnder(currentPageId);
+        setFinding(true);
+      },
     };
   });
 
@@ -787,6 +809,7 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
       if (event.shiftKey) {
         if (key === 'u') keys.current.toParent();
         else if (key === 'l') keys.current.toggleTheme();
+        else if (key === 'f') keys.current.searchIn();
         // Ctrl+? (Ctrl+Shift+/ on most keyboards).
         else if (key === '?' || event.code === 'Slash') setSettings('shortcuts');
         else return;
@@ -1081,6 +1104,10 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
         onSaveAsTemplate={saveTemplate}
         onExport={can(platform, 'export') ? setExporting : undefined}
         onMove={setMoving}
+        onSearchIn={(id) => {
+          setFindUnder(id);
+          setFinding(true);
+        }}
         onTrash={trash}
         onShare={team && scoped ? setSharing : undefined}
         follow={followApi}
@@ -1127,6 +1154,7 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
               onTrash={trash}
               onDuplicate={duplicate}
               onMove={setMoving}
+              bulk={bulk}
               onDrop={drop}
               onToggleFavorite={toggleFavorite}
               onSearch={() => setFinding(true)}
@@ -1305,6 +1333,16 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
             onClose={() => setPeek(null)}
           />
         )}
+        {movingMany && movingMany.length > 0 && (
+          <MoveDialog
+            workspace={workspace}
+            pageId={movingMany[0]!}
+            alsoMoving={movingMany.slice(1)}
+            fileUrl={platform.fileUrl}
+            onMove={(parentId) => moveAll(workspace, movingMany, { parentId }, moveTo)}
+            onClose={() => setMovingMany(null)}
+          />
+        )}
         {moving && getPage(workspace, moving) && (
           <MoveDialog
             workspace={workspace}
@@ -1349,9 +1387,13 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
             recent={recent}
             sections={sections}
             shared={scoped}
+            under={findUnder}
             onOpen={navigate}
             onOpenInWindow={(id) => platform.openWindow(id)}
-            onClose={() => setFinding(false)}
+            onClose={() => {
+              setFinding(false);
+              setFindUnder(null);
+            }}
           />
         )}
       </div>

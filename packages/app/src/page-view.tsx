@@ -595,6 +595,8 @@ export interface PageViewProps {
   /** Absent where the host can't export (the web app). */
   onExport?(id: PageId): void;
   onMove(id: PageId): void;
+  /** Quick find in this page and what's inside it. */
+  onSearchIn?(id: PageId): void;
   onTrash(id: PageId): void;
   /** Share the page (a server workspace). */
   onShare?(id: PageId): void;
@@ -637,6 +639,7 @@ export function PageView({
   onSaveAsTemplate,
   onExport,
   onMove,
+  onSearchIn,
   onTrash,
   onShare,
   follow,
@@ -693,6 +696,7 @@ export function PageView({
             onOptions={model.setOptions}
             onDuplicate={() => onDuplicate(pageId)}
             onMove={() => onMove(pageId)}
+            onSearchIn={onSearchIn ? () => onSearchIn(pageId) : undefined}
             onCopyLink={() => void navigator.clipboard.writeText(pageUrl(pageId))}
             onConnections={onShare ? () => onShare(pageId) : undefined}
             onSaveAsTemplate={() => onSaveAsTemplate(pageId)}

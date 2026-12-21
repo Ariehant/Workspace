@@ -17,6 +17,7 @@ export const SHORTCUTS: { section: string; keys: [keys: string, does: string][] 
       ['Ctrl+Shift+L', 'Dark or light mode'],
       ['Ctrl+= / Ctrl+- / Ctrl+0', 'Zoom in / out / actual size (desktop)'],
       ['Ctrl+F', 'Find and replace in the page'],
+      ['Ctrl+Shift+F', 'Search in this page and its sub-pages'],
       ['Ctrl+?', 'These shortcuts'],
     ],
   },

@@ -22,12 +22,21 @@ export interface SearchOptions {
   editedAfter?: number;
   /** Only pages created by this person (a user id). */
   createdBy?: string;
+  /** Only this page and what's inside it (sub-pages, and the rows of databases in it). */
+  under?: string;
+  /**
+   * The ids of `under` and everything inside it, for a server (which doesn't keep the page
+   * tree's shape): the web app sends them from its tree. The desktop walks its own index.
+   */
+  underIds?: string[];
   sort?: SearchSort;
   limit?: number;
 }
 
 export const MAX_SEARCH_LIMIT = 50;
 const MAX_TREES = 50;
+/** Most pages sent with `underIds` (a bigger subtree is searched as far as that). */
+export const MAX_UNDER_IDS = 5000;
 const ID = /^[A-Za-z0-9_:-]{1,128}$/;
 
 /** The start of an "Edited" range, in local time (today is since midnight). */
@@ -46,6 +55,7 @@ export function hasSearchFilters(options: SearchOptions): boolean {
     options.trees?.length ||
     options.editedAfter !== undefined ||
     options.createdBy ||
+    options.under ||
     (options.sort && options.sort !== 'relevance'),
   );
 }
@@ -67,6 +77,13 @@ export function cleanSearchOptions(input: unknown): SearchOptions {
     out.editedAfter = o.editedAfter;
   }
   if (typeof o.createdBy === 'string' && ID.test(o.createdBy)) out.createdBy = o.createdBy;
+  if (typeof o.under === 'string' && ID.test(o.under)) {
+    out.under = o.under;
+    if (Array.isArray(o.underIds)) {
+      const ids = o.underIds.filter((s): s is string => typeof s === 'string' && ID.test(s));
+      out.underIds = [o.under, ...ids.filter((id) => id !== o.under)].slice(0, MAX_UNDER_IDS);
+    }
+  }
   if (typeof o.sort === 'string' && (SEARCH_SORTS as string[]).includes(o.sort)) {
     out.sort = o.sort as SearchSort;
   }

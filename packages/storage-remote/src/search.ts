@@ -7,6 +7,9 @@ export interface SearchFilters {
   trees?: string[];
   editedAfter?: number;
   createdBy?: string;
+  /** A page: only it and what's inside it (`underIds`, sent by the client). */
+  under?: string;
+  underIds?: string[];
   sort?: 'relevance' | 'edited' | 'created';
 }
 
@@ -16,6 +19,7 @@ const hasFilters = (o: SearchFilters) =>
     o.trees?.length ||
     o.editedAfter !== undefined ||
     o.createdBy ||
+    o.under ||
     (o.sort && o.sort !== 'relevance'),
   );
 
@@ -358,6 +362,13 @@ export class SearchIndex {
       where.push(`s.scope_id IN (
         SELECT id FROM scopes WHERE workspace_id = $1 AND tree_doc = ANY($${params.length}::text[])
       )`);
+    }
+    if (options.under) {
+      // The ids the client sent (the page and everything inside it); rows by their database.
+      params.push(options.underIds?.length ? options.underIds : [options.under]);
+      where.push(
+        `(s.id = ANY($${params.length}::text[]) OR s.database_id = ANY($${params.length}::text[]))`,
+      );
     }
     if (options.editedAfter !== undefined) {
       params.push(Math.round(options.editedAfter));

@@ -56,6 +56,8 @@ export interface Platform {
   openWindow(pageId: string): void;
   /** Full-text search over page titles and content, with quick find's filters and sorting. */
   search(query: string, options?: SearchOptions): Promise<SearchHit[]>;
+  /** Search in a page needs the ids inside it (`underIds`): a server doesn't keep the tree. */
+  searchUnderByIds?: boolean;
   /**
    * Where a page lives, from the index: `databaseId` null for a workspace page, the
    * database for a row; `null` when unknown.

@@ -286,7 +286,18 @@ export function createWebPlatform(options: {
     openWindow: (pageId) => {
       window.open(`/w/${workspace.id}#page=${encodeURIComponent(pageId)}`, '_blank', 'noopener');
     },
+    searchUnderByIds: true,
     search: async (query, options = {}) => {
+      // In a page: its ids go in the body (too many for a URL).
+      if (options.under) {
+        return (
+          await api<{ results: Awaited<ReturnType<Platform['search']>> }>(
+            'POST',
+            `/api/workspaces/${workspace.id}/search`,
+            { q: query.slice(0, 200), options },
+          )
+        ).results;
+      }
       const params = new URLSearchParams({ q: query.slice(0, 200) });
       searchOptionsToParams(options, params);
       return (

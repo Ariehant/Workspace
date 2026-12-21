@@ -178,6 +178,8 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX row_tasks_user ON row_tasks (user_id, done);
   CREATE INDEX row_tasks_database ON row_tasks (database_id);
+  -- Search in a page and what's inside it walks the tree down.
+  CREATE INDEX pages_parent ON pages (parent_id);
   `,
 ];
 
@@ -980,6 +982,16 @@ export class SqliteStore {
       // A row is in its database's tree.
       where.push(`COALESCE(p.tree_id, d.tree_id) IN (${options.trees.map(() => '?').join(', ')})`);
       params.push(...options.trees);
+    }
+    if (options.under) {
+      // The page, its sub-pages and the rows of databases in it, all the way down.
+      where.push(`p.id IN (
+        WITH RECURSIVE sub(id) AS (
+          SELECT ?
+          UNION SELECT c.id FROM pages c JOIN sub ON c.parent_id = sub.id
+          UNION SELECT c.id FROM pages c JOIN sub ON c.database_id = sub.id
+        ) SELECT id FROM sub)`);
+      params.push(options.under);
     }
     if (options.editedAfter !== undefined) {
       where.push('p.updated_at >= ?');

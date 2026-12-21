@@ -18,6 +18,7 @@ import {
   type SidebarSection,
 } from './sections';
 import { TagDot, TagsDialog, useTags } from './tags';
+import { rangeBetween } from './bulk';
 import { PageIcon } from '@workspace/editor';
 import {
   IconButton,
@@ -76,6 +77,7 @@ import {
   RotateCcw,
   ZoomIn,
   ZoomOut,
+  X,
 } from 'lucide-react';
 import {
   useEffect,
@@ -117,6 +119,13 @@ export interface SidebarProps {
   onTrash(id: PageId): void;
   onDuplicate(id: PageId): void;
   onMove(id: PageId): void;
+  /** Several pages picked (Ctrl/Shift+click): what can be done to them all. */
+  bulk?: {
+    move(ids: PageId[]): void;
+    duplicate(ids: PageId[]): void;
+    trash(ids: PageId[]): void;
+    tag(ids: PageId[], tagId: string): void;
+  };
   /**
    * Drop `id` relative to `targetId`, or (`null`) at the end of tree `tree`'s top level.
    */
@@ -198,6 +207,39 @@ export function Sidebar(props: SidebarProps) {
   const { workspace, sections, favorites, width, onCreate, onCollapse, onSelect, onSearch } = props;
   const { theme, onThemeChange, fileUrl, account } = props;
   const [drag, setDrag] = useState<DragState | null>(null);
+  // Pages picked with Ctrl/Shift+click (the bulk bar acts on them); Esc lets them go.
+  const [picked, setPicked] = useState<ReadonlySet<PageId>>(new Set());
+  const anchor = useRef<PageId | null>(null);
+  const navRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (picked.size === 0) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setPicked(new Set());
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [picked]);
+  const pick = (id: PageId, range: boolean) => {
+    if (range && anchor.current) {
+      // In the order shown (the sidebar's rows, top to bottom).
+      const order = [
+        ...new Set(
+          [
+            ...(navRef.current?.querySelectorAll<HTMLElement>('[role=treeitem][data-page-id]') ??
+              []),
+          ].map((el) => el.dataset.pageId!),
+        ),
+      ];
+      setPicked(new Set([...picked, ...rangeBetween(order, anchor.current, id)]));
+      return;
+    }
+    const next = new Set(picked);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    anchor.current = id;
+    setPicked(next);
+  };
+  const pickedIds = [...picked].filter((id) => props.canEdit?.(id) ?? true);
 
   const nodes = new Map<PageId, PageTreeNode>();
   const index = (list: PageTreeNode[]) =>
@@ -226,6 +268,9 @@ export function Sidebar(props: SidebarProps) {
     ...props,
     drag,
     setDrag,
+    picked,
+    onPick: props.bulk ? pick : undefined,
+    onClearPicked: () => picked.size > 0 && setPicked(new Set()),
     tags,
     onNewTag: tagsEditable ? (id: PageId) => setTagsDialog({ applyTo: id }) : undefined,
   };
@@ -233,6 +278,7 @@ export function Sidebar(props: SidebarProps) {
     'mx-1 flex h-7 items-center gap-2 rounded-md px-2 text-sm text-muted hover:bg-hover';
   return (
     <nav
+      ref={navRef}
       aria-label="Sidebar"
       style={{ width }}
       className="relative flex h-full shrink-0 flex-col border-r border-line bg-sidebar select-none"
@@ -471,6 +517,21 @@ export function Sidebar(props: SidebarProps) {
         />
       )}
 
+      {props.bulk && picked.size > 0 && (
+        <BulkBar
+          count={picked.size}
+          editable={pickedIds.length}
+          tags={tags}
+          onMove={() => props.bulk!.move(pickedIds)}
+          onDuplicate={() => props.bulk!.duplicate(pickedIds)}
+          onTag={(tagId) => props.bulk!.tag(pickedIds, tagId)}
+          onTrash={() => {
+            props.bulk!.trash(pickedIds);
+            setPicked(new Set());
+          }}
+          onClear={() => setPicked(new Set())}
+        />
+      )}
       <div className="border-t border-line p-1">
         {props.updateReady && (
           <button
@@ -622,6 +683,11 @@ function ZoomItems({ zoom, factor }: { zoom: ZoomPlatform; factor: number }) {
 }
 
 interface SectionProps extends SidebarProps {
+  /** Pages picked for the bulk bar. */
+  picked: ReadonlySet<PageId>;
+  /** Ctrl+click (toggle) or Shift+click (`range`) a page; missing where pages can't be picked. */
+  onPick?(id: PageId, range: boolean): void;
+  onClearPicked(): void;
   section: SidebarSection;
   /** The last section takes the rest of the height (a big drop target). */
   last: boolean;
@@ -781,6 +847,11 @@ function ResizeHandle({ width, onResize }: { width: number; onResize(width: numb
 }
 
 interface TreeItemProps extends SidebarProps {
+  /** Pages picked for the bulk bar. */
+  picked: ReadonlySet<PageId>;
+  /** Ctrl+click (toggle) or Shift+click (`range`) a page; missing where pages can't be picked. */
+  onPick?(id: PageId, range: boolean): void;
+  onClearPicked(): void;
   node: PageTreeNode;
   depth: number;
   /** Rows in the page tree can be dragged (favorites can't). */
@@ -856,6 +927,7 @@ function TreeItem(props: TreeItemProps) {
   const isOpen = expanded.has(page.id);
   const isCurrent = page.id === currentPageId;
   const isFavorite = favorites.includes(page.id);
+  const isPicked = props.picked.has(page.id);
   const over = draggableRows && drag?.over?.id === page.id ? drag.over.zone : null;
 
   // Hovering a dragged page over a collapsed one opens it, so it can be dropped deeper.
@@ -911,11 +983,21 @@ function TreeItem(props: TreeItemProps) {
         className={cn(
           'group relative flex h-7 cursor-pointer items-center gap-1 rounded-md pr-1 text-sm',
           isCurrent ? 'bg-active font-medium text-fg' : 'text-muted hover:bg-hover',
+          isPicked && 'bg-accent/15 text-fg ring-1 ring-accent/40',
           drag?.id === page.id && draggableRows && 'opacity-50',
           over === 'inside' && 'bg-accent/20 ring-1 ring-accent',
         )}
         style={{ paddingLeft: 8 + depth * 12 }}
-        onClick={() => onSelect(page.id)}
+        data-picked={isPicked || undefined}
+        onClick={(event) => {
+          if (props.onPick && (event.ctrlKey || event.metaKey || event.shiftKey)) {
+            event.preventDefault();
+            props.onPick(page.id, event.shiftKey);
+            return;
+          }
+          props.onClearPicked();
+          onSelect(page.id);
+        }}
         {...dragProps}
       >
         {(over === 'before' || over === 'after') && (
@@ -1146,6 +1228,72 @@ function SidebarFilterMenu(props: {
           )}
         </MenuContent>
       </Menu>
+    </div>
+  );
+}
+
+/** What can be done to the picked pages: move, tag, duplicate, trash. */
+function BulkBar(props: {
+  count: number;
+  /** How many of them the person may change. */
+  editable: number;
+  tags: PageTag[];
+  onMove(): void;
+  onDuplicate(): void;
+  onTag(tagId: string): void;
+  onTrash(): void;
+  onClear(): void;
+}) {
+  const none = props.editable === 0;
+  const button =
+    'flex h-7 items-center gap-1 rounded-md px-1.5 text-xs text-muted hover:bg-hover hover:text-fg disabled:opacity-40';
+  return (
+    <div
+      role="toolbar"
+      aria-label="Picked pages"
+      data-testid="bulk-bar"
+      className="mx-1 mb-1 flex flex-wrap items-center gap-0.5 rounded-lg border border-line bg-surface p-1 shadow-sm"
+    >
+      <span className="flex-1 px-1.5 text-xs font-medium" data-testid="bulk-count">
+        {props.count} selected
+      </span>
+      <button type="button" className={button} disabled={none} onClick={props.onMove}>
+        <CornerUpRight size={14} /> Move
+      </button>
+      {props.tags.length > 0 && (
+        <Menu>
+          <MenuTrigger asChild>
+            <button type="button" className={button} disabled={none}>
+              <Tag size={14} /> Tag
+            </button>
+          </MenuTrigger>
+          <MenuContent data-testid="bulk-tags-menu">
+            {props.tags.map((tag) => (
+              <MenuItem
+                key={tag.id}
+                icon={<TagDot color={tag.color} />}
+                onSelect={() => props.onTag(tag.id)}
+              >
+                {tag.name}
+              </MenuItem>
+            ))}
+          </MenuContent>
+        </Menu>
+      )}
+      <button type="button" className={button} disabled={none} onClick={props.onDuplicate}>
+        <Copy size={14} /> Duplicate
+      </button>
+      <button
+        type="button"
+        className={cn(button, 'hover:text-danger')}
+        disabled={none}
+        onClick={props.onTrash}
+      >
+        <Trash2 size={14} /> Trash
+      </button>
+      <IconButton label="Clear selection (Esc)" size="sm" onClick={props.onClear}>
+        <X size={14} />
+      </IconButton>
     </div>
   );
 }
