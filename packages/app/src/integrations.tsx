@@ -15,7 +15,14 @@
  *   apps (`AiAppsPanel`).
  * - **For developers**: API integrations, tokens and webhooks for one's own scripts.
  */
-import { INTEGRATION_CATALOG, catalogApp, formatDateTime, type CatalogApp } from '@workspace/core';
+import {
+  INTEGRATION_CATALOG,
+  SUITE_NAMES,
+  catalogApp,
+  formatDateTime,
+  type CatalogApp,
+  type IntegrationSuite,
+} from '@workspace/core';
 import { Button } from '@workspace/ui';
 import {
   BadgeCheck,
@@ -123,6 +130,7 @@ function YourApps({ team }: { team: TeamApi }) {
   const [adding, setAdding] = useState<CatalogApp | 'custom' | null>(null);
   const [builtinProviders, setBuiltinProviders] = useState<string[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
+  const [find, setFind] = useState('');
   /** Does the server have the built-in sign-in for this directory app? */
   const builtinFor = (a: CatalogApp) =>
     !!a.builtin && builtinProviders.includes(a.builtin.provider);
@@ -205,6 +213,22 @@ function YourApps({ team }: { team: TeamApi }) {
   const on = new Set((plugins ?? []).map((p) => p.catalogKey));
   // Another Workspace can be on more than once; the others once.
   const more = INTEGRATION_CATALOG.filter((a) => !a.url || !on.has(a.key));
+  // The directory by family (Google Workspace, Microsoft 365, the rest), narrowed by name.
+  const words = find.trim().toLowerCase();
+  const shownApps = more.filter(
+    (a) =>
+      !words ||
+      `${a.name} ${a.description} ${a.suite ? SUITE_NAMES[a.suite] : ''}`
+        .toLowerCase()
+        .includes(words),
+  );
+  const families: [string, CatalogApp[]][] = [
+    ...(Object.keys(SUITE_NAMES) as IntegrationSuite[]).map((suite): [string, CatalogApp[]] => [
+      SUITE_NAMES[suite],
+      shownApps.filter((a) => a.suite === suite),
+    ]),
+    ['More apps', shownApps.filter((a) => !a.suite)] as [string, CatalogApp[]],
+  ].filter(([, apps]) => apps.length > 0);
 
   return (
     <div className="flex flex-col gap-3 p-4" data-testid="integrations">
@@ -268,33 +292,55 @@ function YourApps({ team }: { team: TeamApi }) {
           <h4 className="text-xs font-semibold uppercase tracking-wide text-faint">
             Turn on more apps
           </h4>
-          <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {more.map((a) => (
-              <li
-                key={a.key}
-                className="flex items-center gap-2 rounded-md border border-line px-3 py-2"
-                data-testid="directory-app"
-              >
-                <IntegrationTile app={a} name={a.name} />
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-sm font-medium">{a.name}</div>
-                  <div className="truncate text-xs text-faint">{a.description}</div>
-                </div>
-                <Button
-                  aria-label={`Turn on ${a.name}`}
-                  disabled={busy === 'add'}
-                  onClick={() => {
-                    // One click when there's nothing to ask; else a short form.
-                    if (a.url && (a.signIn !== 'oauth-client' || builtinFor(a)))
-                      void turnOn({ catalogKey: a.key });
-                    else setAdding(a);
-                  }}
-                >
-                  <Plus size={14} /> Turn on
-                </Button>
-              </li>
-            ))}
-          </ul>
+          <input
+            type="search"
+            aria-label="Search apps"
+            placeholder="Search apps"
+            value={find}
+            onChange={(e) => setFind(e.target.value)}
+            className="w-full rounded-md border border-line bg-transparent px-2 py-1 text-sm sm:max-w-xs"
+          />
+          {families.map(([family, apps]) => (
+            <section key={family} className="flex flex-col gap-2" data-testid="directory-family">
+              <h5 className="text-xs font-medium text-muted">{family}</h5>
+              <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {apps.map((a) => (
+                  <li
+                    key={a.key}
+                    className="flex items-center gap-2 rounded-md border border-line px-3 py-2"
+                    data-testid="directory-app"
+                  >
+                    <IntegrationTile app={a} name={a.name} />
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-sm font-medium">{a.name}</div>
+                      <div className="truncate text-xs text-faint">
+                        {a.signIn === 'builtin' && !builtinFor(a)
+                          ? `Needs this server’s ${a.builtin?.provider === 'microsoft' ? 'Microsoft' : 'built-in'} sign-in`
+                          : a.description}
+                      </div>
+                    </div>
+                    <Button
+                      aria-label={`Turn on ${a.name}`}
+                      disabled={busy === 'add' || (a.signIn === 'builtin' && !builtinFor(a))}
+                      onClick={() => {
+                        // One click when there's nothing to ask; else a short form.
+                        if (a.url && (a.signIn !== 'oauth-client' || builtinFor(a)))
+                          void turnOn({ catalogKey: a.key });
+                        else setAdding(a);
+                      }}
+                    >
+                      <Plus size={14} /> Turn on
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
+          {families.length === 0 && (
+            <p className="text-xs text-faint">
+              No app by that name. Add any app by its MCP address.
+            </p>
+          )}
           {adding === null && (
             <Button className="self-start" onClick={() => setAdding('custom')}>
               <Plus size={14} /> Add an app by its MCP address
@@ -314,8 +360,8 @@ function YourApps({ team }: { team: TeamApi }) {
       )}
       {!canManage && plugins && (
         <p className="text-xs text-faint">
-          Want another app? Owners and admins turn more on here (GitHub, Slack, Google Drive, Gmail,
-          Outlook, Linear, Notion, Jira, Asana, Sentry, or any app with an MCP server).
+          Want another app? Owners and admins turn more on here (Google Workspace, Microsoft 365,
+          GitHub, Slack, Linear, Notion, Jira, and more, or any app with an MCP server).
         </p>
       )}
       {notice && !error && (
@@ -640,8 +686,8 @@ function AppSettings({
           <option value="admins">Owners and admins</option>
         </select>
       </label>
-      {/* A mail app's address is its mail API: nothing to change. */}
-      {!p.mail && (
+      {/* A mail app's address is its mail API, a Microsoft 365 app's is Graph: nothing to change. */}
+      {!p.mail && !app?.native && (
         <form
           className="flex items-center gap-2 text-sm"
           onSubmit={(e) => {
@@ -663,7 +709,7 @@ function AppSettings({
           )}
         </form>
       )}
-      {(p.auth === 'oauth' || p.mail) && (
+      {(p.auth === 'oauth' || p.mail) && app?.signIn !== 'builtin' && (
         <details className="rounded-md bg-hover/40 p-2" open={supplied || undefined}>
           <summary className="cursor-pointer text-xs text-muted">
             Bring your own OAuth app (Advanced / self-hosted)

@@ -45,6 +45,8 @@ describe('web app', () => {
     expect(root.headers['x-frame-options']).toBe('DENY');
     expect(root.headers['content-security-policy']).toContain("frame-ancestors 'none'");
     expect(root.headers['cache-control']).toBe('no-cache');
+    // Other sites' images and links don't learn this server's address.
+    expect(root.headers['referrer-policy']).toBe('no-referrer');
     const route = await app.inject({ url: '/w/5d1c/anything?x=1' });
     expect(route.body).toContain('<title>Workspace</title>');
     const asset = await app.inject({ url: '/assets/app-1234.js' });

@@ -4,7 +4,7 @@
  * is the same node for every app, and the browse layer (`../browse.ts`) turns it into the
  * items the picker shows.
  */
-import type { MailAccount, Plugin } from '@workspace/storage-remote';
+import type { MailAccount, Plugin, PluginTool } from '@workspace/storage-remote';
 import type { MailApi } from '@workspace/mail';
 
 /** One level's thing, as an adapter sees it. */
@@ -38,6 +38,13 @@ export interface BrowseEnv {
   plugin: Plugin;
   /** Read-only, listed and not turned off. */
   has(tool: string): boolean;
+  /** Those tools, with their arguments' schemas (for the generic drill-down). */
+  tools: readonly PluginTool[];
+  /**
+   * The person's connection to another app (by its directory key), if they have one: Google
+   * Docs lists its documents with Google Drive.
+   */
+  sibling(catalogKey: string): BrowseEnv | null;
   /** Call a tool (`has` it first); throws when the app answers with an error. */
   call(tool: string, args: Record<string, unknown>): Promise<ToolResult>;
   /** Mail apps: the person's accounts with it. */

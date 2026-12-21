@@ -14,6 +14,7 @@ import { Server as McpServer } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { startFakeMail, type FakeMail } from '@workspace/mail/testing';
+import { strToU8, zipSync } from 'fflate';
 import { PgStore } from '@workspace/storage-remote';
 import { createTestDatabase } from '@workspace/storage-remote/testing';
 import { afterAll, afterEach, beforeAll, describe, expect, inject, it } from 'vitest';
@@ -684,6 +685,179 @@ describe('connected apps', () => {
 
     const log = (await w.call('GET', w.api('/connected/activity'), w.ada.token)).body.events;
     expect(log.some((e: Json) => e.action === 'browse' && e.app === 'GitHub')).toBe(true);
+  });
+
+  it('Microsoft 365: built-in sign-in, OneDrive files level by level and read, Teams chats', async () => {
+    const w = await world({
+      BUILTIN_OAUTH_MICROSOFT_CLIENT_ID: 'ms-desktop',
+      BUILTIN_OAUTH_MICROSOFT_CLIENT_SECRET: 'ms-shh',
+    });
+    const docx = zipSync({
+      'word/document.xml': strToU8(
+        '<w:document><w:body><w:p><w:r><w:t>Arm spec</w:t></w:r></w:p><w:p><w:r><w:t>Payload </w:t></w:r><w:r><w:t>2 kg &amp; 0.5 m</w:t></w:r></w:p></w:body></w:document>',
+      ),
+    });
+    const xlsx = zipSync({
+      'xl/workbook.xml': strToU8(
+        '<workbook><sheets><sheet name="Pins" sheetId="1"/></sheets></workbook>',
+      ),
+      'xl/sharedStrings.xml': strToU8('<sst><si><t>Pin</t></si><si><t>Servo</t></si></sst>'),
+      'xl/worksheets/sheet1.xml': strToU8(
+        '<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1"><v>5</v></c></row><row r="2"><c r="A2" t="s"><v>1</v></c><c r="B2"><v>12</v></c></row></sheetData></worksheet>',
+      ),
+    });
+    const spec = {
+      id: 'w1',
+      name: 'Arm spec.docx',
+      file: {},
+      size: 1234,
+      parentReference: { driveId: 'd1' },
+      webUrl: 'https://contoso-my.sharepoint.com/personal/ada/Documents/Arm%20spec.docx',
+      lastModifiedDateTime: '2026-12-10T09:00:00Z',
+    };
+    const wiring = { id: 'x1', name: 'Wiring.xlsx', file: {}, parentReference: { driveId: 'd1' } };
+    const link = 'https://1drv.ms/w/s!AbCdEf';
+    const share = `/shares/u!${Buffer.from(link).toString('base64url')}/driveItem`;
+    w.fake.addAccount({
+      provider: 'outlook',
+      email: 'ada@contoso.example',
+      name: 'Ada',
+      threads: [],
+      graph: {
+        '/me/drive/root/children': {
+          value: [
+            spec,
+            {
+              id: 'f1',
+              name: 'Robots',
+              folder: { childCount: 1 },
+              parentReference: { driveId: 'd1' },
+            },
+          ],
+        },
+        '/me/drive/sharedWithMe': { value: [] },
+        '/drives/d1/items/f1/children': { value: [wiring] },
+        '/drives/d1/items/w1': spec,
+        '/drives/d1/items/w1/content': docx,
+        '/drives/d1/items/x1': wiring,
+        '/drives/d1/items/x1/content': xlsx,
+        "/me/drive/root/search(q='arm')": { value: [spec] },
+        [share]: spec,
+        [`${share}/content`]: docx,
+        '/me/joinedTeams': { value: [{ id: 'tm1', displayName: 'Robotics' }] },
+        '/teams/tm1/channels': {
+          value: [
+            {
+              id: '19:abc@thread.tacv2',
+              displayName: 'General',
+              webUrl: 'https://teams.microsoft.com/l/channel/19%3Aabc/General',
+            },
+          ],
+        },
+        '/me/chats': {
+          value: [
+            { id: 'c1', topic: null, chatType: 'oneOnOne', members: [{ displayName: 'Grace' }] },
+          ],
+        },
+        '/me/chats/c1/messages': {
+          value: [
+            {
+              id: 'm1',
+              messageType: 'message',
+              body: { contentType: 'html', content: '<p>Servo <b>arrived</b></p>' },
+              from: { user: { displayName: 'Grace' } },
+            },
+            { id: 'm0', messageType: 'systemEventMessage', body: { content: '' } },
+          ],
+        },
+      },
+    });
+    w.fake.signInAs('outlook', 'ada@contoso.example');
+
+    // Turned on with one click; the sign-in asks only for files (no mail).
+    const added = await w.call('POST', w.api('/plugins'), w.ada.token, { catalogKey: 'onedrive' });
+    expect(added.status).toBe(201);
+    const onedrive = added.body.id as string;
+    const started = await w.call('POST', w.api(`/plugins/${onedrive}/connect`), w.ada.token, {
+      desktopPort: DESKTOP_PORT,
+    });
+    const scope = new URL(started.body.authorizationUrl).searchParams.get('scope')!;
+    expect(scope.split(' ')).toEqual(
+      expect.arrayContaining(['Files.Read.All', 'offline_access', 'User.Read']),
+    );
+    expect(scope).not.toMatch(/Mail|Write/);
+    const back = await consentAt(started.body.authorizationUrl);
+    expect(
+      (await w.call('POST', w.api('/plugins/oauth/loopback-finish'), w.ada.token, back)).status,
+    ).toBe(200);
+    const listed = (await w.call('GET', w.api('/plugins'), w.ada.token)).body.plugins.find(
+      (p: Json) => p.id === onedrive,
+    );
+    expect(listed.status).toBe('connected');
+    expect(listed.tools.map((t: Json) => t.name)).toEqual(
+      expect.arrayContaining(['list_drive_items', 'read_file', 'search_files', 'read_shared_link']),
+    );
+    expect(listed.tools.every((t: Json) => t.readOnly)).toBe(true);
+
+    // My files → a folder (folders first) → its files; a file is read for AI.
+    const browse = (query: string) =>
+      w.call('GET', w.api(`/connected/browse?${query}`), w.ada.token);
+    const titles = (body: Json) => body.groups[0].items.map((i: Json) => i.title);
+    const top = await browse('');
+    expect(top.body.failed).toEqual([]);
+    expect(titles(top.body)).toEqual(['My files', 'Shared with me']);
+    const mine = await browse(`parent=${top.body.groups[0].items[0].id}`);
+    expect(mine.body.groups[0].items.map((i: Json) => [i.title, i.drillable])).toEqual([
+      ['Robots', true],
+      ['Arm spec.docx', false],
+    ]);
+    const robots = await browse(`parent=${mine.body.groups[0].items[0].id}`);
+    expect(titles(robots.body)).toEqual(['Wiring.xlsx']);
+    expect(robots.body.groups[0].items[0].path).toEqual([
+      'OneDrive',
+      'My files',
+      'Robots',
+      'Wiring.xlsx',
+    ]);
+    const context = await w.call('POST', w.api('/connected/context'), w.ada.token, {
+      items: [mine.body.groups[0].items[1].id, robots.body.groups[0].items[0].id],
+    });
+    expect(context.body.entries[0].text).toContain('Payload 2 kg & 0.5 m');
+    expect(context.body.entries[1].text).toContain('| Servo | 12 |');
+
+    // Searched, and a pasted sharing link previewed.
+    const found = await w.call('GET', w.api('/connected/search?q=arm'), w.ada.token);
+    expect(found.body.groups[0]).toMatchObject({ app: 'OneDrive' });
+    expect(found.body.groups[0].items[0].title).toBe('Arm spec.docx');
+    const pasted = await w.call('POST', w.api('/connected/preview'), w.ada.token, { url: link });
+    expect(pasted.body.preview.item.title).toBe('Arm spec.docx');
+    expect(w.fake.graphCalls).toContain("/me/drive/root/search(q='arm')?$top=25");
+
+    // Teams: a team's channels (linked), a chat's messages (no system events).
+    const teams = (await w.call('POST', w.api('/plugins'), w.ada.token, { catalogKey: 'teams' }))
+      .body.id as string;
+    expect((await desktopSignIn(w, teams, w.ada)).status).toBe(200);
+    const inTeams = await browse('');
+    const group = inTeams.body.groups.find((g: Json) => g.app === 'Microsoft Teams');
+    expect(group.items.map((i: Json) => i.title)).toEqual(['Teams', 'Chats']);
+    const robotics = await browse(`parent=${group.items[0].id}`);
+    const channels = await browse(`parent=${robotics.body.groups[0].items[0].id}`);
+    expect(channels.body.groups[0].items[0]).toMatchObject({
+      title: 'General',
+      url: 'https://teams.microsoft.com/l/channel/19%3Aabc/General',
+    });
+    const chats = await browse(`parent=${group.items[1].id}`);
+    expect(titles(chats.body)).toEqual(['Grace']);
+    const messages = await browse(`parent=${chats.body.groups[0].items[0].id}`);
+    expect(titles(messages.body)).toEqual(['Servo arrived']);
+  });
+
+  it('Microsoft 365 apps need the server’s Microsoft sign-in', async () => {
+    const w = await world();
+    const added = await w.call('POST', w.api('/plugins'), w.ada.token, { catalogKey: 'onenote' });
+    expect(added.status).toBe(400);
+    expect(added.body.error).toBe('needs_builtin');
+    expect(added.body.message).toMatch(/Microsoft sign-in/);
   });
 
   it('Disconnect & revoke tells Google and GitHub to forget the sign-in', async () => {

@@ -105,7 +105,8 @@ download the newer `.deb` and install it the same way as the first: apt replaces
 
 **To uninstall,** run `sudo apt remove workspace-app`. Your workspace stays in
 `~/.local/share/workspace-app/` (see [Where your data lives](#where-your-data-lives)); delete that
-folder to remove it too.
+folder to remove it too. To remove everything at once (Workspace, Workspace Calendar, a server on
+this computer and all their data), use the one-command [uninstaller](uninstall.md).
 
 **From the apt repository** (from v1.0.0; release candidates aren't published to it): updates
 come with `apt upgrade` too, as well as from Workspace itself.

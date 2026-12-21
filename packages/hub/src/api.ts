@@ -222,7 +222,7 @@ export function localApi(
   let mcpRoutes: Promise<RouteTable> | null = null;
   const contentRoutes = () =>
     (mcpRoutes ??= import('@workspace/api-core/content').then(
-      ({ markdownRoutes, commentRoutes }) => {
+      ({ markdownRoutes, commentRoutes, blockRoutes }) => {
         const routes = new RouteTable();
         for (const add of [
           userRoutes,
@@ -231,6 +231,7 @@ export function localApi(
           searchRoutes,
           markdownRoutes,
           commentRoutes,
+          blockRoutes,
         ])
           add(routes.router);
         return routes;

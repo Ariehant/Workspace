@@ -14,6 +14,7 @@ import {
   describeFound,
   identityFrom,
   tokenHeaderValue,
+  type BrowseLevel,
 } from './integrations';
 
 const tool = (name: string, readOnly = true, query = true) => ({
@@ -34,11 +35,78 @@ describe('integrations', () => {
     expect(catalogApp('nope')).toBe(null);
   });
 
+  it('lists Microsoft 365’s apps under one heading, each served here with its own scopes', () => {
+    const suite = INTEGRATION_CATALOG.filter((a) => a.suite === 'microsoft-365');
+    expect(suite.map((a) => a.name)).toEqual([
+      'Outlook',
+      'OneDrive',
+      'SharePoint',
+      'Microsoft Teams',
+      'Outlook Calendar',
+      'Microsoft To Do',
+      'OneNote',
+    ]);
+    for (const app of INTEGRATION_CATALOG.filter((a) => a.signIn === 'builtin')) {
+      expect(app.builtin?.provider, app.key).toBeTruthy();
+      expect(app.native, app.key).toBeTruthy();
+    }
+    for (const app of suite.filter((a) => !a.mail)) {
+      expect(app.signIn).toBe('builtin');
+      const scopes = app.builtin!.scopes;
+      expect(scopes).toEqual(expect.arrayContaining(['offline_access', 'openid', 'User.Read']));
+      // Only reads; nothing an admin must consent to.
+      expect(scopes.join(' ')).not.toMatch(/Write|ChannelMessage|Mail\./);
+    }
+  });
+
+  it('has drill-down recipes whose templates name only what is opened above them', () => {
+    const kindsIn = (value: unknown): string[] =>
+      [...JSON.stringify(value ?? '').matchAll(/\$([a-z][\w-]*)\./g)].map((m) => m[1]!);
+    const check = (level: BrowseLevel, above: string[], where: string) => {
+      expect(level.label, where).toBeTruthy();
+      expect(level.tools.length, where).toBeGreaterThan(0);
+      expect(level.kind, where).toMatch(/^[a-z][\w-]*$/);
+      for (const k of kindsIn(level.args)) expect(above, `${where} args`).toContain(k);
+      const mine = [...above, level.kind];
+      for (const k of kindsIn([level.link, level.read, level.recurse])) {
+        expect(mine, `${where} link/read`).toContain(k);
+      }
+      level.children?.forEach((c, i) => check(c, mine, `${where}.${i}`));
+    };
+    let withRecipes = 0;
+    for (const app of INTEGRATION_CATALOG) {
+      app.browse?.levels?.forEach((l, i) => check(l, [], `${app.key}.${i}`));
+      if (app.browse) withRecipes++;
+    }
+    expect(withRecipes).toBeGreaterThanOrEqual(6);
+  });
+
+  it('lists Google Workspace’s apps under one heading, each with its own read-only scope', () => {
+    const suite = INTEGRATION_CATALOG.filter((a) => a.suite === 'google-workspace');
+    expect(suite.map((a) => a.key)).toEqual([
+      'google-drive',
+      'gmail',
+      'google-docs',
+      'google-sheets',
+      'google-slides',
+      'google-calendar',
+      'google-chat',
+      'google-tasks',
+    ]);
+    for (const app of suite.filter((a) => !a.mail)) {
+      expect(app.builtin?.provider).toBe('google');
+      expect(app.url).toMatch(/^https:\/\/\w+mcp\.googleapis\.com\/mcp\/v1$/);
+      for (const scope of app.builtin!.scopes.filter((x) => x.startsWith('https://'))) {
+        expect(scope).toMatch(/readonly$/);
+      }
+    }
+  });
+
   it('has logos where Simple Icons has one, and the letter otherwise', () => {
     for (const app of INTEGRATION_CATALOG) {
       if (!app.icon) continue;
       expect(app.icon.hex).toMatch(/^#[0-9A-F]{6}$/i);
-      expect(app.icon.path).toMatch(/^M[\d.\s,-]/);
+      expect(app.icon.path).toMatch(/^[Mm][\d.\s,-]/);
     }
     expect(catalogApp('github')?.icon).toBeTruthy();
     expect(catalogApp('slack')?.icon).toBeUndefined();

@@ -104,16 +104,29 @@ can connect with your sign-in, to the workspace you choose, read only or read an
 on your computer (Claude Desktop, Cursor and others) connect without a server, from Settings →
 **Connect AI**.
 
-The other way round, Workspace connects to GitHub, Slack, Google Drive, Linear, Jira, Asana,
-Sentry or any MCP server, each person with their own account, most with one **Sign in with
-browser** button: their links become chips, `/` and `@` search them all at once, things from them
-can be pinned as AI context for your AI app, Quick find searches them, and buttons and automations
-call them. An Activity list shows what was read, and Disconnect revokes access at the app.
+The other way round, Workspace connects to your other apps, each person with their own account,
+most with one **Sign in with browser** button:
+
+- **Google Workspace:** Drive, Gmail, Docs, Sheets, Slides, Calendar, Chat and Tasks.
+- **Microsoft 365:** Outlook, OneDrive, SharePoint, Teams, Outlook Calendar, To Do and OneNote.
+- **More apps:** GitHub, GitLab, Slack, Linear, Notion, Jira & Confluence, Asana, Sentry,
+  Dropbox, Box, ClickUp, monday.com, Airtable, HubSpot, Hugging Face, another Workspace, or any
+  app with an MCP server.
+
+Their links become chips; `/` and `@` search them all at once, and open any app level by level
+(`@onedrive` → My files → a folder → a file; Slack channels → threads; a sheet's tabs) to tag the
+exact thing. Things from them can be pinned as AI context for your AI app, Quick find searches
+them, and buttons and automations call them. Owners choose which of an app's tools may be used, an Activity list
+shows what was read, and Disconnect revokes access at the app.
 
 <table>
 <tr>
 <td width="50%"><img src="docs/images/ai-consent.png" alt="Workspace asking whether Research agent may connect, with Read only or Read and edit"><br>An AI app <b>asks to connect</b>: you choose the access</td>
 <td width="50%"><img src="docs/images/integration-insert.png" alt="From your apps: gripper searched across an issue tracker and another Workspace, three issues found, each with one line"><br><b>From your apps</b>: every app searched at once, a chip inserted</td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/images/integration-directory.png" alt="Settings, Integrations: the directory of apps under Google Workspace, Microsoft 365 and More apps, with a search box"><br>The <b>app directory</b>: Google Workspace, Microsoft 365 and more</td>
+<td width="50%"><img src="docs/images/integration-onedrive.png" alt="@onedrive opened level by level: OneDrive, My files, Gripper v3, with its CAD and Firmware folders and its Word, PowerPoint and Excel files"><br><b>Drill down</b> into any app: OneDrive → My files → a folder</td>
 </tr>
 </table>
 
@@ -186,6 +199,8 @@ The first release is a release candidate, `1.0.0-rc.1`.
 - **Ubuntu:** prefer the `.deb`: it sets up what Chromium's sandbox needs on Ubuntu 24.04.
 - **Updates:** the Windows apps, the `.deb`s and the AppImages update themselves (**Restart to
   update**; the `.deb` asks for your password to install); your data stays. Check a download with `SHA256SUMS` and its signature.
+- **Uninstall:** one command removes the apps, a server on this computer and all their data
+  ([uninstaller](docs/uninstall.md)).
 - **Between releases,** the [latest build](https://github.com/Ariehant/Workspace/releases/tag/latest-build)
   of `main` is there too, unsigned and without updates.
 
@@ -230,9 +245,10 @@ The [getting started guide](docs/getting-started.md) is a short tour. In brief:
 | [Workspace Calendar](docs/calendar-app/README.md)    | Connecting calendars, views, notifications                 |
 | [Self-hosting](docs/self-hosting.md)                 | Running your own server                                    |
 | [AI agents](docs/agents.md)                          | Connecting ChatGPT, Claude and other AI apps               |
-| [Integrations](docs/integrations.md)                 | Connecting GitHub, Slack, Drive, Gmail and other apps      |
+| [Integrations](docs/integrations.md)                 | Google Workspace, Microsoft 365, GitHub, Slack and more    |
 | [API](docs/api.md)                                   | The Notion-compatible API, for your own scripts            |
 | [Security](docs/security.md) · [Privacy](PRIVACY.md) | How your data is protected                                 |
+| [Uninstall](docs/uninstall.md)                       | Removing everything from Ubuntu in one command             |
 | [All docs](docs/README.md)                           | Everything else                                            |
 
 Found a bug or have an idea? [Open an issue](https://github.com/Ariehant/Workspace/issues).

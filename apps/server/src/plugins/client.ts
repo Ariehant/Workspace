@@ -15,6 +15,8 @@ import {
   type OAuthDiscoveryState,
 } from '@modelcontextprotocol/sdk/client/auth.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type {
   OAuthClientInformationMixed,
   OAuthClientMetadata,
@@ -43,6 +45,8 @@ import {
   revokeBuiltin,
   type BuiltinTokens,
 } from '../connected/builtin';
+import { graphClient, type Graph } from '../native/graph';
+import { microsoftServer } from '../native/microsoft';
 import { VERSION } from '../version';
 import { guardedFetch, netErrorMessage, type GuardedFetch } from './net';
 import { seal, unseal } from './secrets';
@@ -349,6 +353,24 @@ export class PluginClients {
     }
     const direct = plugin.auth === 'oauth' && secret.direct?.tokens ? secret.direct : null;
     const bearer = direct ? await this.directToken(plugin, userId, secret) : null;
+    const native = catalogApp(plugin.catalogKey)?.native;
+    if (native) {
+      // Microsoft 365: its tools are served here, over Graph with the person's token.
+      if (!bearer) throw new PluginError(connectHint(plugin.name), 'needs_auth');
+      const graph = graphClient(
+        this.ctx.config.builtinOauth.endpoints.microsoft.api,
+        bearer,
+        this.fetch as typeof fetch,
+      );
+      const server = microsoftServer(native, graph);
+      const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+      await server.connect(serverSide);
+      try {
+        return await this.run(plugin, userId, clientSide, work, graph);
+      } finally {
+        await server.close().catch(() => {});
+      }
+    }
     const transport = new StreamableHTTPClientTransport(new URL(plugin.url), {
       fetch: this.fetch,
       ...(bearer && { requestInit: { headers: { authorization: `Bearer ${bearer}` } } }),
@@ -360,14 +382,29 @@ export class PluginClients {
         plugin.headerName &&
         secret.header && { requestInit: { headers: { [plugin.headerName]: secret.header } } }),
     });
+    return this.run(plugin, userId, transport, work, null);
+  }
+
+  /** Connect over a transport, do `work`, disconnect; what went wrong is noted. */
+  private async run<T>(
+    plugin: Plugin,
+    userId: string,
+    transport: Transport,
+    work: (client: Client, plugin: Plugin) => Promise<T>,
+    graph: Graph | null,
+  ): Promise<T> {
     const client = new Client({ name: 'workspace', version: VERSION });
     try {
       await client.connect(transport);
-      return await work(client, plugin);
+      const done = await work(client, plugin);
+      if (graph?.unauthorized) throw new Error('401 Unauthorized');
+      return done;
     } catch (error) {
       if (error instanceof PluginError) throw error;
       const unauthorized =
-        error instanceof UnauthorizedError || /\b401\b|unauthorized/i.test(String(error));
+        graph?.unauthorized ||
+        error instanceof UnauthorizedError ||
+        /\b401\b|unauthorized/i.test(String(error));
       if (unauthorized) {
         await this.note(plugin, userId, 'needs_auth', 'Sign in again');
         throw new PluginError(connectHint(plugin.name, true), 'needs_auth');

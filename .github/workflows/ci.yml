@@ -13,6 +13,11 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # Build tools send no usage data (turbo's telemetry; any tool honouring DO_NOT_TRACK).
+  DO_NOT_TRACK: '1'
+  TURBO_TELEMETRY_DISABLED: '1'
+
 jobs:
   check:
     name: Lint, typecheck, unit tests
@@ -230,6 +235,25 @@ jobs:
         run: bash scripts/test-appimage-update.sh desktop
       - name: The installed .deb updates itself (this version to the next, from a local feed)
         run: bash scripts/test-deb-update.sh desktop
+      # The one-command uninstaller (docs/uninstall.md) leaves nothing behind: the package, its
+      # polkit action, start at login and the data the runs above made.
+      - name: The uninstaller removes it all
+        run: |
+          shellcheck infra/uninstall.sh
+          # A workspace and start at login, as a person's would be.
+          mkdir -p ~/.local/share/workspace-app/files ~/.local/share/workspace-hub ~/.config/autostart
+          echo page > ~/.local/share/workspace-app/workspace.db
+          touch ~/.config/autostart/workspace-app.desktop
+          bash infra/uninstall.sh --dry-run > dry.log
+          grep -q 'would run: sudo apt-get purge -y workspace-app' dry.log
+          test -f ~/.local/share/workspace-app/workspace.db
+          bash infra/uninstall.sh --yes
+          test "$(dpkg-query -W -f='${Status}' workspace-app 2>/dev/null || true)" != 'install ok installed'
+          test ! -e /usr/share/polkit-1/actions/io.github.ariehant.workspace.policy
+          test ! -e ~/.local/share/workspace-app
+          test ! -e ~/.local/share/workspace-hub
+          test ! -e ~/.config/Workspace
+          test ! -e ~/.config/autostart/workspace-app.desktop
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: linux-packages

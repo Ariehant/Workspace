@@ -15,7 +15,7 @@ import {
   type ApiClient,
   type ApiHost,
 } from '@workspace/api-core';
-import { commentRoutes, markdownRoutes } from '@workspace/api-core/content';
+import { blockRoutes, commentRoutes, markdownRoutes } from '@workspace/api-core/content';
 import { addAiContext, createPage, pageUrl } from '@workspace/core';
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
@@ -58,6 +58,7 @@ function workspace() {
     searchRoutes,
     markdownRoutes,
     commentRoutes,
+    blockRoutes,
   ])
     add(routes.router);
   return { docs, host, access, routes };
@@ -125,6 +126,7 @@ describe('Workspace over MCP', () => {
         'get_ai_context',
         'get_database',
         'get_page',
+        'list_pages',
         'list_users',
         'query_database',
         'replace_content',
@@ -234,6 +236,23 @@ describe('Workspace over MCP', () => {
       arguments: { page_id: row.id, text: 'Ship it' },
     });
     expect(comment.isError).toBeFalsy();
+
+    // Browsing level by level: the top, a page's sub-pages and databases, a database's rows.
+    const list = async (page_id?: string) =>
+      structured(
+        await client.callTool({ name: 'list_pages', arguments: page_id ? { page_id } : {} }),
+      ).pages as { id: string; title: string; kind: string }[];
+    expect((await list()).map((p) => p.id)).toContain(ROBOTS);
+    expect((await list()).map((p) => p.id)).not.toContain(made.id);
+    expect(await list(ROBOTS)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: made.id, title: 'Gripper', kind: 'page' }),
+        expect.objectContaining({ id: builds.id, title: 'Builds', kind: 'database' }),
+      ]),
+    );
+    expect(await list(builds.id)).toEqual([
+      expect.objectContaining({ id: row.id, title: 'Arm v1', kind: 'row' }),
+    ]);
   });
 
   it('read-only connections get no write tools, and the host can tell a write call', async () => {

@@ -27,7 +27,7 @@ import {
   userRoutes,
   type ApiClient,
 } from '@workspace/api-core';
-import { commentRoutes, markdownRoutes } from '@workspace/api-core/content';
+import { blockRoutes, commentRoutes, markdownRoutes } from '@workspace/api-core/content';
 import { callsWriteTool, handleMcpRequest } from '@workspace/mcp';
 import { contextForAi } from '../connected/search';
 import type {
@@ -85,6 +85,7 @@ for (const add of [
   searchRoutes,
   markdownRoutes,
   commentRoutes,
+  blockRoutes,
 ]) {
   add(routes.router);
 }

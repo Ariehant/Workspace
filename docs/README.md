@@ -13,6 +13,7 @@
 | [Integrations](integrations.md)            | Connect GitHub, Slack, Linear, Notion… per person; previews, `/`, Quick find |
 | [OAuth apps](oauth-apps.md)                | Workspace's own sign-in apps for GitHub, Google, Microsoft, and your own     |
 | [Security](security.md)                    | How access is checked, the limits that keep the server up, and known gaps    |
+| [Uninstall from Ubuntu](uninstall.md)      | One command removes the apps, a server on this computer and all their data   |
 
 ## How it's built
 

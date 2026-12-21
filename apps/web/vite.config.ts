@@ -34,6 +34,9 @@ const csp = (): Plugin => ({
       },
       injectTo: 'head-prepend',
     },
+    // Wherever the page is served from (the server sends the same header): other sites' images
+    // and links get no referrer, so they don't learn this server's address.
+    { tag: 'meta', attrs: { name: 'referrer', content: 'no-referrer' }, injectTo: 'head-prepend' },
   ],
 });
 
