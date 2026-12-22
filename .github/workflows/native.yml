@@ -1,0 +1,224 @@
+name: Native core
+
+# native/: the secure core in Rust, Go and C++ (docs/native/), and packages/native, which
+# loads it into the app. Miri and fuzzing run weekly in native-deep.yml.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'native/**'
+      - 'packages/native/**'
+      - 'packages/sync/src/messages.ts'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/native.yml'
+  pull_request:
+    paths:
+      - 'native/**'
+      - 'packages/native/**'
+      - 'packages/sync/src/messages.ts'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/native.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: native-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+  DO_NOT_TRACK: '1'
+
+defaults:
+  run:
+    working-directory: native
+
+jobs:
+  rust:
+    name: Rust (fmt, clippy, test)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native/target
+          key: native-rust-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}
+          restore-keys: native-rust-${{ runner.os }}-
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+      - name: Release build (overflow checks stay on)
+        run: cargo test --workspace --locked --release
+      - name: ws-fast with the C++ backend (must match the Rust reference)
+        run: |
+          cargo clippy -p ws-fast --all-targets --features cpp --locked -- -D warnings
+          cargo test -p ws-fast --features cpp --locked --release
+
+  deny:
+    name: cargo deny (advisories, licences, sources)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - run: cargo install cargo-deny --locked --version 0.22.3
+      - run: cargo deny check
+
+  cpp:
+    name: C/C++ (${{ matrix.preset }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [release, gcc, sanitize]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build clang-18 libclang-rt-18-dev
+      - working-directory: native/fast
+        run: |
+          cmake --preset ${{ matrix.preset }}
+          cmake --build --preset ${{ matrix.preset }}
+          ctest --preset ${{ matrix.preset }}
+        env:
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+          ASAN_OPTIONS: detect_leaks=1:strict_string_checks=1:detect_stack_use_after_return=1
+
+  vectors:
+    name: Protocol and Yjs vectors match packages/sync
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter @workspace/sync
+        working-directory: .
+      # The same commit's TypeScript codec and yjs: a protocol change in packages/sync without
+      # the matching change here fails this PR.
+      - run: node --experimental-transform-types --no-warnings tools/gen-vectors.mjs ..
+      - run: node tools/gen-yjs-vectors.mjs ..
+      - name: The vectors are what packages/sync makes
+        run: git diff --exit-code -- testdata/proto testdata/yjs
+
+  go:
+    name: Go sshgate (gofmt, vet, staticcheck, race tests, govulncheck)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: native/go/sshgate
+    env:
+      # The relay and OpenSSH-client tests must run here, not skip.
+      SSHGATE_REQUIRE_SSHD: '1'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          # The newest Go, so govulncheck judges the standard library we'd ship with.
+          go-version: stable
+          check-latest: true
+          cache-dependency-path: native/go/sshgate/go.sum
+      - name: OpenSSH (sshd plays the VPS in the relay tests)
+        run: |
+          if [ ! -x /usr/sbin/sshd ]; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends openssh-server
+          fi
+          /usr/sbin/sshd -V 2>&1 | head -1
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then echo "$unformatted"; exit 1; fi
+      - run: go mod verify
+      - run: go vet ./...
+      - run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+      - run: go test -race -count=1 ./...
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+  ffi:
+    name: C ABI (ws.h current; C, C++ under ASan + UBSan; Go via cgo)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: ws.h is what cbindgen makes from the source
+        run: |
+          cargo install cbindgen --version 0.29.4 --locked
+          cd crates/ws-ffi
+          cbindgen --config cbindgen.toml --output include/ws.h
+          git diff --exit-code -- include/ws.h
+      - name: The bindings' own code has no unsafe (only the generated glue does)
+        run: |
+          if grep -rn "unsafe" crates/ws-node/src crates/ws-wasm/src; then
+            echo "unsafe in ws-node or ws-wasm"; exit 1
+          fi
+      - run: cargo build -p ws-ffi --locked
+      - name: C11 (pedantic) and C++20 (g++ and clang++), under ASan + UBSan
+        run: |
+          flags="-Wall -Wextra -Werror -g -fsanitize=address,undefined -fno-sanitize-recover=all -I crates/ws-ffi/include"
+          libs="target/debug/libws_ffi.a -lpthread -ldl -lm"
+          gcc -std=c11 -pedantic $flags crates/ws-ffi/examples/c/smoke.c $libs -o smoke && ./smoke
+          g++ -std=c++20 $flags crates/ws-ffi/examples/cpp/roundtrip.cpp $libs -o roundtrip-gcc && ./roundtrip-gcc
+          clang++ -std=c++20 $flags crates/ws-ffi/examples/cpp/roundtrip.cpp $libs -o roundtrip-clang && ./roundtrip-clang
+      - run: cargo build -p ws-ffi --release --locked
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          check-latest: true
+          cache: false
+      - name: Go (cgo over ws.h)
+        working-directory: native/go/wsffi
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then echo "$unformatted"; exit 1; fi
+          go vet ./...
+          go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+          go test -race -count=1 ./...
+          go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+  node-wasm:
+    name: Node addon and WASM, as the app loads them
+    runs-on: ubuntu-24.04
+    env:
+      WORKSPACE_NATIVE: required
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - run: rustup toolchain install stable --profile minimal --component clippy --target wasm32-unknown-unknown && rustup default stable
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/wasm-bindgen
+            native/target
+          key: native-bindings-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}
+          restore-keys: native-bindings-${{ runner.os }}-
+      - run: cargo clippy -p ws-wasm --target wasm32-unknown-unknown --locked -- -D warnings
+      - name: wasm-bindgen (the CLI must match the crate's pinned version)
+        run: |
+          if ! wasm-bindgen --version 2>/dev/null | grep -q 0.2.130; then
+            cargo install wasm-bindgen-cli --version 0.2.130 --locked --force
+          fi
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter @workspace/native...
+        working-directory: .
+      - name: Build both (packages/native/dist)
+        run: pnpm --filter @workspace/native build:native
+        working-directory: .
+      - name: The crates' own Node tests
+        run: |
+          WS_NODE_ADDON=../packages/native/dist/ws_node.node node --test crates/ws-node/test/*.test.mjs
+          WS_WASM_PKG=../packages/native/dist/wasm-node node --test crates/ws-wasm/test/*.test.mjs
+          ls -l ../packages/native/dist/ws_node.node ../packages/native/dist/wasm-web/ws_wasm_bg.wasm
+      - name: '@workspace/native (loaders, both cores, addon ⇄ WASM)'
+        run: pnpm --filter @workspace/native test
+        working-directory: .

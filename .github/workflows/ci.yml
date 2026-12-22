@@ -216,13 +216,31 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Rust (the secure core addon, native/)
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native/target
+          key: native-addon-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}
+          restore-keys: native-addon-${{ runner.os }}-
+      - name: Build the secure core addon
+        run: pnpm --filter @workspace/native build:native --addon
+        env:
+          WORKSPACE_NATIVE: required
       - run: pnpm package
       # Install the .deb the way a user would, then launch the installed app with the
       # Chromium sandbox on (relying on the AppArmor profile the package installs).
       - name: Install .deb
         run: sudo apt-get install -y ./apps/desktop/dist/workspace-app_*_amd64.deb
+      # The smoke test also loads the packaged secure core addon and seals and opens an update.
       - name: Smoke-test installed app
-        run: xvfb-run -a workspace-app --smoke-test
+        run: |
+          test -f /opt/Workspace/resources/native/ws_node.node
+          xvfb-run -a workspace-app --smoke-test | tee smoke.log
+          grep -q 'smoke-test: secure core ok (addon)' smoke.log
       # The app lock's polkit action, and Quick capture on the launcher, came with the package.
       - name: Check the .deb's polkit action and launcher action
         run: |
@@ -359,13 +377,31 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Rust (the secure core addon, native/)
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native/target
+          key: native-addon-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}
+          restore-keys: native-addon-${{ runner.os }}-
+      - name: Build the secure core addon
+        run: pnpm --filter @workspace/native build:native --addon
+        env:
+          WORKSPACE_NATIVE: required
       - run: pnpm --filter @workspace/desktop package:win
       # The app is a GUI program: wait for it, and check how it ended. Its data goes to a
-      # throwaway folder.
+      # throwaway folder. The smoke test also loads the packaged secure core addon.
       - name: Smoke-test the app
         shell: pwsh
         run: |
           $env:WORKSPACE_DATA_DIR = Join-Path $env:RUNNER_TEMP 'workspace-smoke'
+          if (-not (Test-Path "apps/desktop/dist/win-unpacked/resources/native/ws_node.node")) {
+            throw "The secure core addon wasn't packaged"
+          }
+          # With the addon packaged, the smoke test exits 1 unless it loads and round-trips.
           $app = Start-Process -FilePath "apps/desktop/dist/win-unpacked/workspace-app.exe" `
             -ArgumentList '--smoke-test' -Wait -PassThru
           if ($app.ExitCode -ne 0) { throw "The smoke test failed (exit code $($app.ExitCode))" }

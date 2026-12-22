@@ -1,0 +1,89 @@
+name: Native core (deep checks)
+
+# The slow checks of native/: undefined behaviour under Miri, and fuzzing (Rust and C++).
+# Weekly and on demand, so pull requests stay quick; native.yml runs on every change.
+on:
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  DO_NOT_TRACK: '1'
+
+defaults:
+  run:
+    working-directory: native
+
+jobs:
+  miri:
+    name: Miri (undefined behaviour)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - run: rustup toolchain install nightly --profile minimal --component miri,rust-src
+      - run: cargo +nightly miri setup
+      - run: cargo +nightly miri test -p ws-proto --lib
+      - run: cargo +nightly miri test -p ws-crypto --test e2e keyring
+        env:
+          MIRIFLAGS: -Zmiri-disable-isolation
+      - name: ws-ffi (every pointer the C ABI reads or writes)
+        run: cargo +nightly miri test -p ws-ffi --test abi
+        env:
+          MIRIFLAGS: -Zmiri-disable-isolation
+
+  fuzz:
+    name: Fuzz (10 min, ${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { dir: native/crates/ws-proto/fuzz, target: decode_client }
+          - { dir: native/crates/ws-proto/fuzz, target: decode_server }
+          - { dir: native/crates/ws-sync/fuzz, target: yjs_update }
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - run: rustup toolchain install nightly --profile minimal
+      - run: cargo install cargo-fuzz --locked
+      - working-directory: ${{ matrix.dir }}
+        run: |
+          mkdir -p corpus/${{ matrix.target }}
+          cargo +nightly fuzz run ${{ matrix.target }} corpus/${{ matrix.target }} seeds/${{ matrix.target }} -- -max_total_time=600 -rss_limit_mb=1024 -timeout=5
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fuzz-${{ matrix.target }}
+          path: ${{ matrix.dir }}/artifacts
+
+  cpp-tidy:
+    name: C/C++ clang-tidy
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build clang-18 clang-tidy-18
+      - working-directory: native/fast
+        run: |
+          cmake --preset release
+          clang-tidy-18 -p build/release src/fastcdc.cpp tests/fastcdc_test.cpp fuzz/fastcdc_fuzz.cpp
+
+  cpp-fuzz:
+    name: C/C++ fuzz (10 min, libFuzzer + ASan + UBSan)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build clang-18 libclang-rt-18-dev
+      - working-directory: native/fast
+        run: |
+          cmake --preset fuzz
+          cmake --build --preset fuzz
+          mkdir -p corpus artifacts
+          ./build/fuzz/fastcdc_fuzz corpus -max_total_time=600 -artifact_prefix=artifacts/
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fuzz-fastcdc
+          path: native/fast/artifacts

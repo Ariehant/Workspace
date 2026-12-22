@@ -1,0 +1,21 @@
+{
+  "name": "@workspace/native",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Loads the Rust secure core (native/): the napi addon in Node and Electron, WASM in the browser",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./node": "./src/node.ts",
+    "./wasm": "./src/wasm.ts"
+  },
+  "scripts": {
+    "build:native": "node scripts/build-native.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.4"
+  },
+  "license": "AGPL-3.0-or-later"
+}
