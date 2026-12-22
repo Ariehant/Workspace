@@ -1,0 +1,7 @@
+# Test code: the parent's checks, minus the ones that only get in the way of a test
+# harness (printf reports and one global failure counter).
+InheritParentConfig: true
+Checks: >
+  -cppcoreguidelines-pro-type-vararg,
+  -cppcoreguidelines-avoid-non-const-global-variables,
+  -cert-err58-cpp

@@ -1,0 +1,22 @@
+[package]
+name = "ws-sync"
+description = "The server side of Workspace sync (protocol v8) in safe Rust: for the local hub and a blind E2E server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ws-proto = { path = "../ws-proto" }
+ws-crypto = { path = "../ws-crypto" }
+yrs = "0.28"
+tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "test-util"] }
+proptest = "1"
+serde_json = "1"

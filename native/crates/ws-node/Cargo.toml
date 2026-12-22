@@ -1,0 +1,33 @@
+[package]
+name = "ws-node"
+description = "Workspace's E2E crypto for Node (napi-rs), the way the desktop and hub would load it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+# napi-rs's macros generate the `unsafe` glue to Node's C API, so this crate can't take the
+# workspace's `forbid`. Its own code has no unsafe block (CI greps for one).
+[lints.rust]
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+indexing_slicing = "warn"
+arithmetic_side_effects = "warn"
+
+[dependencies]
+ws-crypto = { path = "../ws-crypto" }
+ws-proto = { path = "../ws-proto" }
+napi = { version = "3.17", default-features = false, features = ["napi6"] }
+napi-derive = { version = "3.8", default-features = false }
+
+[build-dependencies]
+napi-build = "2.7"
