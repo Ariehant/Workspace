@@ -54,6 +54,7 @@ import { settingsRoutes } from './settings-routes';
 import { SshGateway } from './ssh/gateway';
 import { GoGateway, type Gateway } from './ssh/sshgate';
 import { sshRoutes } from './ssh/routes';
+import { e2eRoutes } from './e2e/routes';
 import { webApp } from './web';
 import { workspaceRoutes } from './workspaces';
 
@@ -164,6 +165,8 @@ export function buildServer({
     appendFromServer: (workspaceId, updates, userId) =>
       live().hub.appendFromServer(workspaceId, updates, userId),
     disconnect: (workspaceId, userId, removed) => live().disconnect(workspaceId, userId, removed),
+    signal: (workspaceId, userId, payload) => endpoint?.hub.deliver(workspaceId, userId, payload),
+    logChanged: (workspaceId) => endpoint?.hub.notify(workspaceId),
   };
   const access = new AccessService(store, {
     onError: (error, workspaceId) =>
@@ -333,6 +336,7 @@ export function buildServer({
     fileRoutes(scope, ctx);
     settingsRoutes(scope, ctx);
     sshRoutes(scope, ctx);
+    e2eRoutes(scope, ctx);
     memberRoutes(scope, ctx);
     inviteRoutes(scope, ctx);
     scopeRoutes(scope, ctx);

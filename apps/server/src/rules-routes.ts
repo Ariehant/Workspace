@@ -52,6 +52,14 @@ export function rulesRoutes(app: FastifyInstance, ctx: ServerContext) {
       const userId = request.auth!.user.id;
       const found = await where(id, databaseId, userId);
       if (!found) return fail(reply, 404, 'not_found', 'No such database.');
+      if (found.access.isSealed(databaseId)) {
+        return fail(
+          reply,
+          400,
+          'encrypted',
+          'An encrypted teamspace’s databases have no row rules.',
+        );
+      }
       if (!found.manage) {
         return fail(
           reply,

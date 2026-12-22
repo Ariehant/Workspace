@@ -283,6 +283,9 @@ importers:
       '@workspace/mcp':
         specifier: workspace:*
         version: link:../../packages/mcp
+      '@workspace/native':
+        specifier: workspace:*
+        version: link:../../packages/native
       '@workspace/storage-remote':
         specifier: workspace:*
         version: link:../../packages/storage-remote

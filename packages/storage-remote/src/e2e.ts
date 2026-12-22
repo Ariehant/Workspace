@@ -249,6 +249,27 @@ export class E2eStore {
     }
   }
 
+  /** Who holds the current key of each encrypted scope of a workspace (by person). */
+  async holdersIn(workspaceId: string): Promise<{ scopeId: string; userId: string }[]> {
+    const { rows } = await this.pool.query<{ scope_id: string; user_id: string }>(
+      `SELECT DISTINCT k.scope_id, d.user_id FROM key_envelopes k
+       JOIN scopes s ON s.id = k.scope_id AND s.epoch = k.epoch AND s.encrypted
+       JOIN devices d ON d.id = k.device_id
+       WHERE s.workspace_id = $1`,
+      [workspaceId],
+    );
+    return rows.map((r) => ({ scopeId: r.scope_id, userId: r.user_id }));
+  }
+
+  /** Someone lost access to a scope: their devices' envelopes for it go (every epoch). */
+  async dropEnvelopesOf(scopeId: string, userId: string): Promise<void> {
+    await this.pool.query(
+      `DELETE FROM key_envelopes WHERE scope_id = $1
+       AND device_id IN (SELECT id FROM devices WHERE user_id = $2)`,
+      [scopeId, userId],
+    );
+  }
+
   /** Someone lost access to these scopes: the next member's device online rotates. */
   async markRotation(scopeIds: readonly string[]): Promise<string[]> {
     if (scopeIds.length === 0) return [];

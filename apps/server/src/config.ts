@@ -114,6 +114,12 @@ export interface Config {
     gateway: 'go' | 'js';
     sshgateBin: string;
   } | null;
+  /**
+   * End-to-end encrypted teamspaces (E2E_TEAMSPACES=on): new teamspaces may be made
+   * encrypted, so this server keeps only sealed bytes for them. Off by default for now.
+   * Teamspaces made encrypted stay so (and keep working) if it's turned off again.
+   */
+  e2eTeamspaces: boolean;
 }
 
 /** Where the Docker image puts sshgate. */
@@ -345,6 +351,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
             sshgateBin,
           }
         : null,
+    e2eTeamspaces: readE2eFlag(env.E2E_TEAMSPACES, problems),
     webhooks: {
       allowPrivate: env.WEBHOOK_ALLOW_PRIVATE === 'true',
       allowHttp: env.WEBHOOK_ALLOW_HTTP === 'true',
@@ -393,6 +400,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   };
   if (problems.length) throw new ConfigError(`Invalid configuration:\n- ${problems.join('\n- ')}`);
   return config;
+}
+
+function readE2eFlag(value: string | undefined, problems: string[]): boolean {
+  const v = value?.trim().toLowerCase();
+  if (!v || v === 'off' || v === 'false' || v === '0') return false;
+  if (v === 'on' || v === 'true' || v === '1') return true;
+  problems.push('E2E_TEAMSPACES must be on or off');
+  return false;
 }
 
 /** SSH_RELAY_*: all of them, or none (and only with SSH_PORT). */

@@ -98,6 +98,9 @@ export function scopeRoutes(app: FastifyInstance, ctx: ServerContext) {
     description: scope.description,
     visibility: scope.visibility,
     joinRole: scope.joinRole,
+    // End-to-end encrypted: the server keeps only sealed bytes for its pages.
+    encrypted: scope.encrypted,
+    epoch: scope.epoch,
     role: r,
   });
 
@@ -164,6 +167,7 @@ export function scopeRoutes(app: FastifyInstance, ctx: ServerContext) {
       description?: string;
       visibility?: ScopeVisibility;
       joinRole?: ScopeRole;
+      encrypted?: boolean;
     };
   }>(
     '/api/workspaces/:id/teamspaces',
@@ -181,11 +185,20 @@ export function scopeRoutes(app: FastifyInstance, ctx: ServerContext) {
             description,
             visibility,
             joinRole: role,
+            encrypted: { type: 'boolean' },
           },
         },
       },
     },
     async (request, reply) => {
+      if (request.body.encrypted && !ctx.config.e2eTeamspaces) {
+        return fail(
+          reply,
+          400,
+          'e2e_disabled',
+          'This server doesn’t have encrypted teamspaces turned on (E2E_TEAMSPACES).',
+        );
+      }
       const membership = await store.membership(request.params.id, request.auth!.user.id);
       if (!membership) return fail(reply, 404, 'not_found', 'No such workspace.');
       if (!contributes(membership)) {
@@ -209,6 +222,7 @@ export function scopeRoutes(app: FastifyInstance, ctx: ServerContext) {
         description: request.body.description?.trim() ?? '',
         visibility: request.body.visibility ?? 'open',
         joinRole: request.body.joinRole ?? 'edit',
+        encrypted: request.body.encrypted === true,
         access: [
           { principal: `user:${request.auth!.user.id}`, role: 'full' },
           ...(everyone ? [{ principal: 'workspace', role: everyone }] : []),
