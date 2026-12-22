@@ -9,7 +9,9 @@
  * `WORKSPACE_SYNC_AUTO=1` keeps the connection open instead, syncing as changes
  * are made (as without the hub; the end-to-end tests of collaboration use it).
  */
-import { createReadStream, createWriteStream, mkdirSync, renameSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { createReadStream, createWriteStream, mkdirSync, renameSync, rmSync } from 'node:fs';
+import { once } from 'node:events';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -27,7 +29,13 @@ import {
 } from '@workspace/sync';
 import WebSocket from 'ws';
 import type { E2eApi } from '@workspace/native/e2e-keys';
-import { secureCoreAvailable, UpstreamE2e, type E2eStatus } from './e2e';
+import {
+  secureCoreAvailable,
+  UpstreamE2e,
+  type E2eStatus,
+  type SealedCandidate,
+  type SealedUpload,
+} from './e2e';
 import { credentialUrlProblem, fetchWithCredentials } from './secure-url';
 import type { HubFileInfo, HubStore } from './store';
 
@@ -536,6 +544,8 @@ export class Upstream {
    * went. One that fails after a few tries fails the sync, and is tried again next time.
    */
   private async uploadFiles(workspaceId: string): Promise<number> {
+    // Which go sealed is worked out afresh (the docs may have changed since).
+    this.e2e.get(workspaceId)?.filesChanged();
     const outcomes = this.store.filesToUpload(workspaceId).map((file) => {
       const key = `${workspaceId}:${file.id}`;
       this.uploadInfo.set(key, file);
@@ -573,6 +583,17 @@ export class Upstream {
     if (request.direction === 'down') return this.download(workspaceId, id, url, auth, context);
     const file = this.uploadInfo.get(request.key);
     if (!file) throw new Error('Not queued.');
+    // Shown by a page of an encrypted teamspace: it goes sealed.
+    const sealing = this.e2e.get(workspaceId);
+    const scope = sealing?.fileScope(file.id, this.scopesOf(workspaceId));
+    if (sealing && scope) {
+      const sealed = sealing.sealFile(file.id, scope, { name: file.name, mime: file.mime });
+      if (!sealed) throw new Error('it waits for the teamspace’s key');
+      await this.uploadSealed(workspaceId, link, file, scope, sealed, auth, context);
+      this.store.markUploaded(workspaceId, file.id);
+      this.uploadInfo.delete(request.key);
+      return;
+    }
     const head = await fetchWithCredentials(fetch, url, {
       method: 'HEAD',
       headers: auth,
@@ -607,6 +628,161 @@ export class Upstream {
     this.uploadInfo.delete(request.key);
   }
 
+  /** Send a sealed attachment (`UpstreamE2e.sealFile`), unless the server has it already. */
+  private async uploadSealed(
+    workspaceId: string,
+    link: UpstreamLink,
+    file: HubFileInfo,
+    scope: string,
+    sealed: SealedUpload,
+    auth: Record<string, string>,
+    context: TransferContext,
+  ): Promise<void> {
+    const url = this.fileUrl(link, workspaceId, sealed.id);
+    const head = await fetchWithCredentials(fetch, url, {
+      method: 'HEAD',
+      headers: auth,
+      signal: AbortSignal.any([context.signal, AbortSignal.timeout(TIMEOUT_MS)]),
+    });
+    if (head.ok) return;
+    if (head.status !== 404) throw new Error(`checking it failed: ${head.status}`);
+    const path = join(this.filesDir, workspaceId, file.id);
+    async function* body() {
+      yield sealed.head;
+      let read = 0;
+      for await (const chunk of createReadStream(path) as AsyncIterable<Buffer>) {
+        read += chunk.length;
+        context.progress(read);
+        const out = sealed.sealer.push(chunk);
+        if (out.length > 0) yield out;
+      }
+      yield sealed.sealer.finish();
+    }
+    const response = await fetchWithCredentials(fetch, url, {
+      method: 'PUT',
+      headers: { ...auth, 'content-type': 'application/octet-stream', 'x-scope-id': scope },
+      body: Readable.toWeb(Readable.from(body())) as ReadableStream,
+      duplex: 'half',
+      signal: context.signal,
+    } as RequestInit & { duplex: 'half' });
+    if (response.status === 413) this.log(`${file.name} is too large for the server`);
+    else if (!response.ok) throw new Error(`the server answered ${response.status}`);
+  }
+
+  /**
+   * Fetch a sealed attachment: tried under each key this device has for its teamspace
+   * (newest first), opened as it streams in, and kept only if it matches its content hash.
+   */
+  private async downloadSealed(
+    workspaceId: string,
+    id: string,
+    candidates: SealedCandidate[],
+    auth: Record<string, string>,
+    context: TransferContext,
+  ): Promise<void> {
+    const link = this.links.get(workspaceId);
+    if (!link) throw new Error('Not signed in to the server.');
+    for (const candidate of candidates) {
+      const response = await fetchWithCredentials(
+        fetch,
+        this.fileUrl(link, workspaceId, candidate.id),
+        {
+          headers: auth,
+          signal: AbortSignal.any([context.signal, AbortSignal.timeout(60 * 60_000)]),
+        },
+      );
+      if (response.status === 404) {
+        await response.body?.cancel().catch(() => {});
+        continue;
+      }
+      if (!response.ok || !response.body) throw new Error(`the server answered ${response.status}`);
+      return this.writeSealed(workspaceId, id, candidate, response, context);
+    }
+    throw new Error('the server hasn’t it');
+  }
+
+  private async writeSealed(
+    workspaceId: string,
+    id: string,
+    candidate: SealedCandidate,
+    response: Response,
+    context: TransferContext,
+  ): Promise<void> {
+    const length = Number(response.headers.get('content-length'));
+    const total = Number.isFinite(length) && length > 0 ? length : undefined;
+    const dir = join(this.filesDir, workspaceId);
+    mkdirSync(dir, { recursive: true });
+    const target = join(dir, id);
+    const partial = `${target}.part`;
+    const out = createWriteStream(partial);
+    const hash = createHash('sha256');
+    let size = 0;
+    let received = 0;
+    let head: Uint8Array = new Uint8Array(0);
+    let opener: ReturnType<SealedCandidate['open']> | null = null;
+    // The sealed lead: u32 length | {name, mime} JSON (read, then the file's own bytes).
+    let lead: Uint8Array | null = new Uint8Array(0);
+    let meta: { name?: unknown; mime?: unknown } = {};
+    const concat = (a: Uint8Array, b: Uint8Array) => {
+      const c = new Uint8Array(a.length + b.length);
+      c.set(a);
+      c.set(b, a.length);
+      return c;
+    };
+    const write = async (bytes: Uint8Array) => {
+      if (bytes.length === 0) return;
+      hash.update(bytes);
+      size += bytes.length;
+      if (!out.write(bytes)) await once(out, 'drain');
+    };
+    const plain = async (bytes: Uint8Array) => {
+      if (lead === null) return write(bytes);
+      lead = concat(lead, bytes);
+      if (lead.length < 4) return;
+      const n = new DataView(lead.buffer, lead.byteOffset).getUint32(0);
+      if (n > 64 * 1024) throw new Error('its details are too long');
+      if (lead.length < 4 + n) return;
+      meta = JSON.parse(new TextDecoder().decode(lead.subarray(4, 4 + n))) as typeof meta;
+      const rest = lead.subarray(4 + n);
+      lead = null;
+      await write(rest);
+    };
+    try {
+      for await (const chunk of Readable.fromWeb(response.body as never) as AsyncIterable<Buffer>) {
+        received += chunk.length;
+        context.progress(received, total);
+        if (opener) {
+          await plain(opener.push(chunk));
+          continue;
+        }
+        head = concat(head, chunk);
+        if (head.length < 2) continue;
+        const n = new DataView(head.buffer, head.byteOffset).getUint16(0);
+        if (head.length < 2 + n) continue;
+        opener = candidate.open(head.subarray(2, 2 + n));
+        await plain(opener.push(head.subarray(2 + n)));
+      }
+      if (!opener) throw new Error('it was cut short');
+      await plain(opener.finish());
+      if (lead !== null) throw new Error('it was cut short');
+      out.end();
+      await once(out, 'finish');
+      if (hash.digest('hex') !== id.slice(0, 64)) throw new Error('it doesn’t match its content');
+    } catch (error) {
+      out.destroy();
+      rmSync(partial, { force: true });
+      throw error;
+    }
+    renameSync(partial, target);
+    const name = typeof meta.name === 'string' && meta.name ? meta.name.slice(0, 255) : 'Untitled';
+    const mime =
+      typeof meta.mime === 'string' && /^[\w.+-]+\/[\w.+-]+$/.test(meta.mime)
+        ? meta.mime
+        : 'application/octet-stream';
+    context.describe(name);
+    this.store.addFile(workspaceId, { id, name, mime, size }, true);
+  }
+
   /** Fetch an attachment this hub doesn't have from the server; false if it hasn't either. */
   async fetchFile(workspaceId: string, id: string): Promise<boolean> {
     if (!this.links.has(workspaceId)) return false;
@@ -630,6 +806,12 @@ export class Upstream {
     auth: Record<string, string>,
     context: TransferContext,
   ): Promise<void> {
+    // Shown by a page of an encrypted teamspace: it's there sealed.
+    const sealing = this.e2e.get(workspaceId);
+    const scope = sealing?.fileScope(id, this.scopesOf(workspaceId));
+    if (sealing && scope) {
+      return this.downloadSealed(workspaceId, id, sealing.fileCandidates(id, scope), auth, context);
+    }
     const response = await fetchWithCredentials(fetch, url, {
       headers: auth,
       signal: AbortSignal.any([context.signal, AbortSignal.timeout(60 * 60_000)]),

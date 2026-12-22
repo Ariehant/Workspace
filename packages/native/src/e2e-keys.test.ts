@@ -160,6 +160,8 @@ for (const [name, core] of cores) {
       // Lin still reads the old, not the new.
       expect(lin.open('page', before).updates).toHaveLength(1);
       expect(lin.open('page', after)).toMatchObject({ updates: [], locked: [after], scope: 's1' });
+      expect(ada.keysOf('s1').map((k) => k.epoch)).toEqual([2, 1]);
+      expect(ada.currentKey('s1')?.epoch).toBe(2);
       // Ada reads both (she has both keys).
       expect(ada.open('page', after).updates).toEqual([Uint8Array.of(2)]);
       expect(ada.open('page', before).updates).toEqual([Uint8Array.of(1)]);

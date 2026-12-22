@@ -4,7 +4,7 @@
  * the server only ever gets sealed bytes for the teamspace's pages, and a key reaches Lin's
  * computer only from a device that has it (Ada's, on her next sync).
  */
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -133,7 +133,21 @@ async function computer(name: string, token: string) {
     if (res.status !== 200) throw new Error(`Sync now: ${res.status} ${JSON.stringify(body)}`);
     return body as unknown as UpstreamStatus;
   };
-  return { app, status, syncNow };
+  const fileUrl = (id: string) =>
+    `${link.baseUrl}/api/workspaces/${seed.workspaceId}/files/${encodeURIComponent(id)}`;
+  const putFile = (id: string, bytes: Uint8Array<ArrayBuffer>, name: string, mime: string) =>
+    fetch(fileUrl(id), {
+      method: 'PUT',
+      headers: {
+        authorization: `Bearer ${hub.token}`,
+        'x-file-name': encodeURIComponent(name),
+        'x-file-mime': mime,
+      },
+      body: bytes,
+    });
+  const getFile = (id: string) =>
+    fetch(fileUrl(id), { headers: { authorization: `Bearer ${hub.token}` } });
+  return { app, status, syncNow, putFile, getFile };
 }
 
 /** Everything a raw replica gets for a doc (as the server stores it). */
@@ -223,6 +237,30 @@ describe.skipIf(!core)('Encrypted teamspace through the hub', () => {
         (u) => contains(u, 'v2') || contains(u, 'Gripper'),
       ),
     ).toBe(false);
+
+    // An attachment on the teamspace's page goes up sealed (its name inside); Lin's hub
+    // fetches it from the server when his app asks, opens it, and checks it.
+    const bytes = new Uint8Array(200_000).map((_, i) => (i * 7) % 251);
+    const fileId = `${createHash('sha256').update(bytes).digest('hex')}.pdf`;
+    expect((await ada.putFile(fileId, bytes, 'Torque curves.pdf', 'application/pdf')).status).toBe(
+      201,
+    );
+    ada.app.doc('plans').getMap('files').set('curves', fileId);
+    await until(async () => (await ada.status()).pending > 0, 'file reference pending');
+    expect(await ada.syncNow()).toMatchObject({ files: 1, error: null });
+    // The server never got it under its plain id.
+    const plainOnServer = await fetch(
+      `${server.base}/api/workspaces/${seed.workspaceId}/files/${fileId}`,
+      { headers: { authorization: `Bearer ${seed.user.token}` } },
+    );
+    expect(plainOnServer.status).toBe(404);
+    await lab.syncNow();
+    await until(() => lab.app.doc('plans').getMap('files').get('curves') === fileId, 'reference');
+    const fetched = await lab.getFile(fileId);
+    expect(fetched.status).toBe(200);
+    expect(Buffer.from(await fetched.arrayBuffer()).equals(Buffer.from(bytes))).toBe(true);
+    expect(decodeURIComponent(fetched.headers.get('x-file-name')!)).toBe('Torque curves.pdf');
+    expect(fetched.headers.get('content-type')).toBe('application/pdf');
 
     // Lin loses the teamspace: Ada's next sync makes a new key (Lin's device never gets it),
     // and what Ada writes after is sealed under it.

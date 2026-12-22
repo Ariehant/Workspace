@@ -460,6 +460,19 @@ export class HubStore implements LogStore {
   }
 
   /** The scope an app named for a new doc (the server needs it to place the doc). */
+  /** The docs placed in these scopes. */
+  docsInScopes(workspaceId: string, scopes: readonly string[]): { docId: string; scope: string }[] {
+    if (scopes.length === 0) return [];
+    return (
+      this.db
+        .prepare(
+          `SELECT doc_id, scope FROM doc_scopes WHERE workspace_id = ?
+           AND scope IN (${scopes.map(() => '?').join(', ')})`,
+        )
+        .all(workspaceId, ...scopes) as { doc_id: string; scope: string }[]
+    ).map((r) => ({ docId: r.doc_id, scope: r.scope }));
+  }
+
   /** Record a doc's scope as its sealed updates prove it (signed by a member's device). */
   learnDocScope(workspaceId: string, docId: string, scope: string): void {
     this.db

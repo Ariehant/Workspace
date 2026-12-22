@@ -8,8 +8,15 @@
  * The secure core (the addon) loads only when an encrypted scope shows up; scope keys stay
  * in memory (`E2eKeys`). A sealed update that arrives before its key is kept on disk, still
  * sealed (`HubStore.keepLocked`), and opened once the key comes.
+ *
+ * Attachments a doc of an encrypted scope shows (its state holds the file's content hash,
+ * as the server's indexer finds them) go up sealed (`sealFile`): under the id
+ * `e2e-<keyed hash of the plain id>` (so a teammate's hub, which has the doc, can work it
+ * out), as `u16 length | wrapped file key | STREAM(u32 length | {name, mime} | bytes)`. The
+ * name and type are inside; a file fetched back is checked against its content hash.
  */
 import { existsSync } from 'node:fs';
+import type { FileStream, ScopeKey, SecureCore } from '@workspace/native';
 import { E2eKeys, isEncrypted, type E2eApi, type E2eScope } from '@workspace/native/e2e-keys';
 import { addonCandidates, addonError, loadAddon } from '@workspace/native/node';
 import * as Y from 'yjs';
@@ -44,6 +51,25 @@ const WRITERS = new Set(['full', 'edit', 'content', 'create']);
 const MAX_RESENDS = 3;
 const LOCKED_PAGE = 200;
 const EMPTY_DOC = Y.encodeStateAsUpdate(new Y.Doc());
+const HASH = /[0-9a-f]{64}/g;
+/** How long the attachments-to-scopes map is reused (a sync's uploads, one after another). */
+const FILE_SCOPES_MS = 5_000;
+
+const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString('hex');
+
+/** A sealed attachment going up: its id on the server, and its bytes as they're read. */
+export interface SealedUpload {
+  id: string;
+  /** The bytes to send before the file's own (wrapped key, then the sealed name and type). */
+  head: Uint8Array;
+  sealer: FileStream;
+}
+
+/** Where to look for a sealed attachment (one per key this device has for its scope). */
+export interface SealedCandidate {
+  id: string;
+  open(wrapped: Uint8Array): FileStream;
+}
 
 function isYjs(update: Uint8Array): boolean {
   try {
@@ -56,6 +82,8 @@ function isYjs(update: Uint8Array): boolean {
 
 export class UpstreamE2e {
   private keys: E2eKeys | null = null;
+  private core: SecureCore | null = null;
+  private fileScopes: { at: number; map: Map<string, string> } | null = null;
   private failure: string | null = null;
   /** The first unsent row held back for want of a key (the rows after it wait behind it). */
   heldFrom: number | null = null;
@@ -88,6 +116,7 @@ export class UpstreamE2e {
       this.log(`e2e ${this.workspaceId}: ${this.failure}`);
       return null;
     }
+    this.core = core;
     this.keys = new E2eKeys(core, core.Device.fromSecret(this.secret), this.workspaceId, this.api, {
       name: this.deviceName,
       log: this.log,
@@ -251,6 +280,83 @@ export class UpstreamE2e {
     this.toResend.delete(docId);
     if (list.length > 0) this.resends.set(docId, (this.resends.get(docId) ?? 0) + 1);
     return list;
+  }
+
+  // --- Attachments ----------------------------------------------------------------------------
+
+  /**
+   * The encrypted scope an attachment belongs to: one whose doc shows it (its content hash
+   * is in the doc's state). Null: in none (it goes as it is).
+   */
+  fileScope(fileId: string, scopes: readonly E2eScope[]): string | null {
+    const hash = fileId.slice(0, 64);
+    if (!/^[0-9a-f]{64}$/.test(hash)) return null;
+    const encrypted = scopes.filter(isEncrypted).map((s) => s.id);
+    if (encrypted.length === 0) return null;
+    if (!this.fileScopes || Date.now() - this.fileScopes.at > FILE_SCOPES_MS) {
+      const map = new Map<string, string>();
+      for (const { docId, scope } of this.store.docsInScopes(this.workspaceId, encrypted)) {
+        const state = this.store.docStateSync(this.workspaceId, docId);
+        if (!state) continue;
+        for (const found of Buffer.from(state).toString('latin1').match(HASH) ?? []) {
+          map.set(found, scope);
+        }
+      }
+      this.fileScopes = { at: Date.now(), map };
+    }
+    return this.fileScopes.map.get(hash) ?? null;
+  }
+
+  /** Forget the attachments-to-scopes map (docs changed). */
+  filesChanged(): void {
+    this.fileScopes = null;
+  }
+
+  /** A sealed attachment's id under a key: a keyed hash of its plain id. */
+  private fileIdFor(key: ScopeKey, fileId: string): Uint8Array {
+    const hasher = new this.core!.FileIdHasher(key);
+    hasher.update(new TextEncoder().encode(fileId));
+    return hasher.finish();
+  }
+
+  /** Seal an attachment of an encrypted scope (null: no key to seal with yet). */
+  sealFile(
+    fileId: string,
+    scopeId: string,
+    meta: { name: string; mime: string },
+  ): SealedUpload | null {
+    const keys = this.ensure();
+    const key = keys?.currentKey(scopeId);
+    if (!keys || !key || !this.core) return null;
+    const id = this.fileIdFor(key, fileId);
+    const fileKey = this.core.FileKey.generate();
+    const wrapped = fileKey.wrap(key, id);
+    const sealer = new this.core.FileSealer(fileKey);
+    const info = new TextEncoder().encode(JSON.stringify(meta));
+    const lead = new Uint8Array(4 + info.length);
+    new DataView(lead.buffer).setUint32(0, info.length);
+    lead.set(info, 4);
+    const sealedLead = sealer.push(lead);
+    const head = new Uint8Array(2 + wrapped.length + sealedLead.length);
+    new DataView(head.buffer).setUint16(0, wrapped.length);
+    head.set(wrapped, 2);
+    head.set(sealedLead, 2 + wrapped.length);
+    return { id: `e2e-${hex(id)}`, head, sealer };
+  }
+
+  /** Where a sealed attachment may be: one id per key this device has, newest first. */
+  fileCandidates(fileId: string, scopeId: string): SealedCandidate[] {
+    const keys = this.ensure();
+    const core = this.core;
+    if (!keys || !core) return [];
+    return keys.keysOf(scopeId).map((key) => {
+      const id = this.fileIdFor(key, fileId);
+      return {
+        id: `e2e-${hex(id)}`,
+        open: (wrapped: Uint8Array) =>
+          new core.FileOpener(core.FileKey.unwrap(keys.ring, id, wrapped)),
+      };
+    });
   }
 
   status(scopes: readonly E2eScope[]): E2eStatus {

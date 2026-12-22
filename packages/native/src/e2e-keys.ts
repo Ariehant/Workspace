@@ -268,6 +268,23 @@ export class E2eKeys {
     return true;
   }
 
+  /** The key to seal with now for a scope, if this device has it. */
+  currentKey(scopeId: string): ScopeKey | null {
+    const epoch = this.epochs.get(scopeId);
+    return (epoch === undefined ? null : this.ring.get(scopeId, epoch)) ?? null;
+  }
+
+  /** Every key this device has for a scope, newest first. */
+  keysOf(scopeId: string): ScopeKey[] {
+    const out: ScopeKey[] = [];
+    const newest = this.ring.current(scopeId)?.epoch ?? 0;
+    for (let epoch = newest; epoch >= 1; epoch--) {
+      const key = this.ring.get(scopeId, epoch);
+      if (key) out.push(key);
+    }
+    return out;
+  }
+
   /** Seal an update of `docId` (in encrypted scope `scopeId`), or null without a key. */
   seal(docId: string, scopeId: string, update: Uint8Array): Uint8Array | null {
     const epoch = this.epochs.get(scopeId);
