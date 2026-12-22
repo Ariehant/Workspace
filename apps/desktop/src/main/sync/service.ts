@@ -13,7 +13,7 @@
  * them like any other change. Attachments upload in the background and download when
  * a page shows one this device doesn't have.
  */
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
 import { decodeInviteCode, parseNotification, type NotificationData } from '@workspace/core';
 import {
@@ -69,6 +69,8 @@ import { newSshKeyPair } from '../ssh-keys';
 const CONFIG = 'sync.config';
 const ACCOUNT = 'sync.account';
 const TOKEN = 'sync.token';
+/** This computer's device secret for encrypted teamspaces (sealed by the keyring). */
+const E2E_DEVICE = 'sync.e2eDevice';
 /** Syncing is paused (still signed in, the workspace kept): nothing goes to or comes from the server. */
 const PAUSED = 'sync.paused';
 /**
@@ -99,6 +101,16 @@ interface HubSyncStatus {
   error: string | null;
   /** Attachments between the hub and the server (an older hub doesn't say). */
   transfers?: TransferSnapshot;
+  /** Encrypted teamspaces on this computer (null: it can't use them; an older hub doesn't say). */
+  e2e?: HubE2eStatus | null;
+}
+
+interface HubE2eStatus {
+  waiting: string[];
+  held: number;
+  locked: number;
+  broken: number;
+  error: string | null;
 }
 
 /** Files still moving or waiting in a queue's snapshot. */
@@ -243,6 +255,8 @@ export class SyncService {
   private readonly uploads = new Map<string, { id: string; name: string; mime: string }>();
   /** The session token: with the keyring, or in memory for this run (`secrets.ts`). */
   private readonly tokenSlot: SecretSlot;
+  /** This computer's device secret for encrypted teamspaces (`deviceSecret()`). */
+  private readonly deviceSlot: SecretSlot;
   /** The servers signed in to before (`servers.ts`). */
   readonly servers: SavedServers;
   /** SSH tunnels to servers joined with an invite code (`tunnels.ts`). */
@@ -257,6 +271,13 @@ export class SyncService {
       load: () => deps.store.getSetting<StoredSecret>(TOKEN),
       save: (stored) =>
         stored ? deps.store.setSetting(TOKEN, stored) : deps.store.deleteSetting(TOKEN),
+    });
+    this.deviceSlot = new SecretSlot({
+      keyring: safeStorage,
+      policy: () => secretPolicy(safeStorage),
+      load: () => deps.store.getSetting<StoredSecret>(E2E_DEVICE),
+      save: (stored) =>
+        stored ? deps.store.setSetting(E2E_DEVICE, stored) : deps.store.deleteSetting(E2E_DEVICE),
     });
     deps.manager.onUpdate((_docId, _update, origin) => {
       if (origin === SYNC_ORIGIN || !this.client) return;
@@ -711,6 +732,20 @@ export class SyncService {
   }
 
   /** Give the hub the server and the token; the first time, sync at once (both sides meet). */
+  /**
+   * This computer's device secret for encrypted teamspaces, made the first time (any 64
+   * random bytes make a device): the hub seals with it. Only with a keyring to keep it:
+   * without one it would be a new device every run, waiting each time for a teammate's.
+   */
+  private deviceSecret(): string | null {
+    let secret = this.deviceSlot.get();
+    if (!secret) {
+      secret = randomBytes(64).toString('base64');
+      this.deviceSlot.set(secret);
+    }
+    return this.deviceSlot.sessionOnly ? null : secret;
+  }
+
   private async linkUpstream(): Promise<void> {
     const config = this.config;
     const account = this.account;
@@ -723,7 +758,12 @@ export class SyncService {
         link,
         'POST',
         `/hub/upstream/${config.workspaceId}`,
-        { server: account.server, token, deviceId: config.deviceId },
+        {
+          server: account.server,
+          token,
+          deviceId: config.deviceId,
+          ...this.e2eDevice(),
+        },
       );
       this.emit();
       const meet = this.meetOnLink;
@@ -735,6 +775,11 @@ export class SyncService {
     } catch (error) {
       console.warn('hub: linking the server failed:', message(error));
     }
+  }
+
+  private e2eDevice(): { deviceSecret: string; deviceName: string } | Record<string, never> {
+    const deviceSecret = this.deviceSecret();
+    return deviceSecret ? { deviceSecret, deviceName: hostname().slice(0, 100) } : {};
   }
 
   /** Ask the hub how syncing with the server stands (soon, not on every keystroke). */
@@ -925,6 +970,10 @@ export class SyncService {
     this.api = target.api();
     const local = new LocalSyncStore(this.deps.store, this.deps.manager);
     const client = new SyncClient({
+      // The hub seals and opens encrypted teamspaces itself and hands this app plain Yjs, so
+      // it may tell the app about them (protocol 9). Straight to a server, this app can't
+      // open sealed docs: the server leaves those teamspaces out.
+      sealedDocs: target.kind === 'hub',
       store: {
         cursor: () => local.cursor(),
         pending: (limit) => local.pending(limit),
@@ -1203,6 +1252,8 @@ export class SyncService {
     this.tunnels.stopAll();
     this.deps.store.deleteSetting(ACCOUNT);
     this.tokenSlot.set(null);
+    // The device was this account's on that server: the next sign-in makes another.
+    this.deviceSlot.set(null);
     // Back on the hub: this database's state goes up again (the cursor was the server's).
     const workspace = this.deps.store.getSetting<HubWorkspace>(HUB_WORKSPACE);
     if (workspace) this.deps.store.setSetting(HUB_WORKSPACE, { ...workspace, uploaded: false });
@@ -1241,6 +1292,7 @@ export class SyncService {
     }
     store.deleteSetting(ACCOUNT);
     this.tokenSlot.set(null);
+    this.deviceSlot.set(null);
     let signedIn = false;
     // Reached over SSH: its tunnel first (the sign-in is checked through it).
     if (target) await this.tunnels.ensure(target.url);
