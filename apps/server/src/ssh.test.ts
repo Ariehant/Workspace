@@ -10,7 +10,7 @@ import { PgStore } from '@workspace/storage-remote';
 import { createTestDatabase } from '@workspace/storage-remote/testing';
 import { decodeInviteCode } from '@workspace/core';
 import ssh2, { type ClientChannel } from 'ssh2';
-import { afterAll, beforeAll, describe, expect, inject, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, inject, it, vi } from 'vitest';
 import { buildServer } from './app';
 import { loadConfig } from './config';
 import { FsStorage } from './files';
@@ -25,8 +25,12 @@ const cleanups: (() => Promise<unknown> | void)[] = [];
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), 'workspace-ssh-'));
 });
+// After each test, so the database connections of one setup are closed before the next
+// (the suite runs once per gateway).
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
 afterAll(async () => {
-  for (const cleanup of cleanups.reverse()) await cleanup();
   rmSync(dir, { recursive: true, force: true });
 });
 

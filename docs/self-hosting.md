@@ -217,6 +217,16 @@ Without Docker, set `SSH_PORT` for the server process.
 | `SSH_PUBLIC_HOST`   | The address teammates connect to, put in invite codes                                       |
 | `SSH_PUBLIC_PORT`   | The port they connect to, if the router forwards another one (default the published port)   |
 | `SSH_HOST_KEY_FILE` | The gateway's host key (default `.ssh-host-key` in the attachments folder; needed with S3)  |
+| `SSH_GATEWAY`       | `go` (sshgate, the default in the Docker image) or `js` (the older gateway in the server)   |
+| `SSHGATE_BIN`       | Where sshgate is (default `/usr/local/bin/sshgate`, where the image puts it)                |
+
+**Which gateway:** the Docker image runs the gateway as its own small program, `sshgate`
+(written in Go, [native/go/sshgate](../native/go/sshgate)), beside the server. It does exactly
+what the older gateway in the server process did, and uses the same host key, so invite codes
+made before still work. `SSH_GATEWAY=js` switches back to the older one for now; it will be
+removed in the next release. Without Docker, sshgate is used when it's at `SSHGATE_BIN`
+(`cd native/go/sshgate && go build -o /usr/local/bin/sshgate ./cmd/sshgate`), and the older
+gateway otherwise.
 
 **Inviting:** with the gateway on and an address set, **Members → Invite** shows an invite code
 under each invite link. Send the code to the teammate (privately: it works once, like the link).

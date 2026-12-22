@@ -193,8 +193,18 @@ context, Quick find, buttons and automations ([integrations guide](integrations.
 
 ## Teammates over SSH
 
-The server's [SSH gateway](self-hosting.md#teammates-over-ssh) (`ssh2`, in the server) is off
-unless `SSH_PORT` is set.
+The server's [SSH gateway](self-hosting.md#teammates-over-ssh) is off unless `SSH_PORT` is
+set. In the Docker image it's `sshgate`, a separate Go program (`SSH_GATEWAY=go`); the older
+gateway inside the server process (`ssh2`, `SSH_GATEWAY=js`) follows the same rules and goes in
+the next release.
+
+- **sshgate is kept apart:** it runs as the server's user, unprivileged in the Docker image (on its
+  own it refuses to run as root; the server allows that only when it runs as root itself), never
+  sees the database, and asks the server about keys and invites over a Unix socket in a folder only
+  that user can open. Every question and answer carries an HMAC-SHA256 under a secret made at each
+  start and handed over on its stdin (in no command line or environment); requests more than 60
+  seconds off or repeating a nonce are refused. It's sent the SHA-256 of an invite's token, never
+  the token, and the server tells it about revocations on the same channel.
 
 - **What it allows:** only forwarding to the server's own HTTP port. Shells, commands,
   subsystems, remote forwards and any other destination are refused.
