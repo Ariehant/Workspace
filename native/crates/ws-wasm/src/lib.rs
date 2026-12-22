@@ -7,7 +7,8 @@
 
 use wasm_bindgen::prelude::*;
 use ws_crypto::{
-    DeviceKeys, DevicePublic, Keyring as RustKeyring, ScopeKey as RustScopeKey, envelope, update,
+    DeviceKeys, DevicePublic, Keyring as RustKeyring, ScopeKey as RustScopeKey, envelope, file,
+    recovery, update,
 };
 
 fn code(e: &ws_crypto::Error) -> &'static str {
@@ -143,6 +144,26 @@ impl Keyring {
     #[wasm_bindgen(getter)]
     pub fn size(&self) -> u32 {
         u32::try_from(self.inner.len()).unwrap_or(u32::MAX)
+    }
+
+    /// The newest epoch's key for `scope`: what new updates are sealed with.
+    pub fn current(&self, scope: &str) -> Option<ScopeKey> {
+        self.inner
+            .current(scope)
+            .map(|k| ScopeKey { inner: k.clone() })
+    }
+
+    /// The key for `scope` in `epoch`, if this ring has it.
+    pub fn get(&self, scope: &str, epoch: u32) -> Option<ScopeKey> {
+        self.inner
+            .get(scope, epoch)
+            .map(|k| ScopeKey { inner: k.clone() })
+    }
+
+    /// Forgets every epoch of `scope` (access to it was lost).
+    #[wasm_bindgen(js_name = removeScope)]
+    pub fn remove_scope(&mut self, scope: &str) {
+        self.inner.remove_scope(scope);
     }
 }
 
@@ -298,3 +319,228 @@ pub fn is_client_message(bytes: &[u8]) -> bool {
 pub fn is_server_message(bytes: &[u8]) -> bool {
     ws_proto::decode_server(bytes).is_ok()
 }
+
+fn finished() -> JsError {
+    JsError::new("WS_FINISHED: already finished")
+}
+
+/// Collects sealed updates into one bundle, as the server sends a doc's rows.
+#[wasm_bindgen]
+#[derive(Default)]
+pub struct Bundler {
+    items: Vec<Vec<u8>>,
+}
+
+#[wasm_bindgen]
+impl Bundler {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Bundler {
+        Bundler::default()
+    }
+
+    pub fn push(&mut self, sealed: &[u8]) {
+        self.items.push(sealed.to_vec());
+    }
+
+    /// The bundle: `0xB1 | count | (length | sealed)*`.
+    pub fn finish(&self) -> Result<Vec<u8>, JsError> {
+        update::bundle(self.items.iter().map(Vec::as_slice)).map_err(js)
+    }
+}
+
+/// One attachment's key. Wrapped under a scope key to travel; never seen raw by JavaScript.
+#[wasm_bindgen]
+pub struct FileKey {
+    inner: file::FileKey,
+}
+
+fn file_id(bytes: &[u8]) -> Result<file::FileId, JsError> {
+    let raw: [u8; 32] = bytes
+        .try_into()
+        .map_err(|_| js(ws_crypto::Error::Malformed))?;
+    Ok(file::FileId(raw))
+}
+
+#[wasm_bindgen]
+impl FileKey {
+    pub fn generate() -> Result<FileKey, JsError> {
+        Ok(FileKey {
+            inner: file::FileKey::generate().map_err(js)?,
+        })
+    }
+
+    /// This key wrapped under `scope`, bound to the file's 32-byte id.
+    pub fn wrap(&self, scope: &ScopeKey, file_id_bytes: &[u8]) -> Result<Vec<u8>, JsError> {
+        file::wrap_key(&scope.inner, &file_id(file_id_bytes)?, &self.inner).map_err(js)
+    }
+
+    /// Unwraps with the right epoch's key from `ring`.
+    pub fn unwrap(
+        ring: &Keyring,
+        file_id_bytes: &[u8],
+        wrapped: &[u8],
+    ) -> Result<FileKey, JsError> {
+        Ok(FileKey {
+            inner: file::unwrap_key(&ring.inner, &file_id(file_id_bytes)?, wrapped).map_err(js)?,
+        })
+    }
+}
+
+/// A file's id within a scope (keyed BLAKE3 of its plaintext), computed as it streams.
+#[wasm_bindgen]
+pub struct FileIdHasher {
+    inner: file::FileIdHasher,
+}
+
+#[wasm_bindgen]
+impl FileIdHasher {
+    #[wasm_bindgen(constructor)]
+    pub fn new(scope: &ScopeKey) -> Result<FileIdHasher, JsError> {
+        Ok(FileIdHasher {
+            inner: file::FileIdHasher::new(&scope.inner).map_err(js)?,
+        })
+    }
+
+    pub fn update(&mut self, bytes: &[u8]) {
+        self.inner.update(bytes);
+    }
+
+    /// The 32-byte id.
+    pub fn finish(&self) -> Vec<u8> {
+        self.inner.finish().0.to_vec()
+    }
+}
+
+/// Encrypts a file pushed in pieces; holds at most 64 KiB of it at a time.
+#[wasm_bindgen]
+pub struct FileSealer {
+    inner: Option<file::Sealer>,
+}
+
+#[wasm_bindgen]
+impl FileSealer {
+    #[wasm_bindgen(constructor)]
+    pub fn new(key: &FileKey) -> Result<FileSealer, JsError> {
+        Ok(FileSealer {
+            inner: Some(file::Sealer::new(&key.inner).map_err(js)?),
+        })
+    }
+
+    /// Sealed bytes ready so far (maybe none).
+    pub fn push(&mut self, plain: &[u8]) -> Result<Vec<u8>, JsError> {
+        let sealer = self.inner.as_mut().ok_or_else(finished)?;
+        sealer.push(plain).map_err(js)
+    }
+
+    /// The rest, ending with the last chunk.
+    pub fn finish(&mut self) -> Result<Vec<u8>, JsError> {
+        let sealer = self.inner.take().ok_or_else(finished)?;
+        sealer.finish().map_err(js)
+    }
+}
+
+/// Decrypts a file pushed in pieces. On an error, throw away everything it returned.
+#[wasm_bindgen]
+pub struct FileOpener {
+    inner: Option<file::Opener>,
+}
+
+#[wasm_bindgen]
+impl FileOpener {
+    #[wasm_bindgen(constructor)]
+    pub fn new(key: &FileKey) -> Result<FileOpener, JsError> {
+        Ok(FileOpener {
+            inner: Some(file::Opener::new(&key.inner).map_err(js)?),
+        })
+    }
+
+    pub fn push(&mut self, sealed: &[u8]) -> Result<Vec<u8>, JsError> {
+        let opener = self.inner.as_mut().ok_or_else(finished)?;
+        opener.push(sealed).map_err(js)
+    }
+
+    /// Checks the last chunk; throws if the file was cut short.
+    pub fn finish(&mut self) -> Result<Vec<u8>, JsError> {
+        let opener = self.inner.take().ok_or_else(finished)?;
+        opener.finish().map_err(js)
+    }
+}
+
+/// The size of a file of `plain` bytes once sealed.
+#[wasm_bindgen(js_name = sealedFileLength)]
+pub fn sealed_file_length(plain: f64) -> Result<f64, JsError> {
+    // A JS number holds integers exactly up to 2^53.
+    if !(0.0..=9_007_199_254_740_991.0).contains(&plain) || plain.fract() != 0.0 {
+        return Err(js(ws_crypto::Error::BadParams));
+    }
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let n = plain as u64;
+    #[allow(clippy::cast_precision_loss)]
+    file::sealed_len(n)
+        .filter(|&s| s <= 9_007_199_254_740_991)
+        .map(|s| s as f64)
+        .ok_or_else(|| js(ws_crypto::Error::TooLarge))
+}
+
+/// The printable recovery key: restores a person's device secret and scope keys.
+///
+/// (The Argon2id app lock is not here: the browser wraps its device secret with a
+/// non-extractable WebCrypto key instead, so the page never grows its WASM memory by 64 MiB.)
+#[wasm_bindgen]
+pub struct RecoveryKey {
+    inner: recovery::RecoveryKey,
+}
+
+#[wasm_bindgen]
+impl RecoveryKey {
+    pub fn generate() -> Result<RecoveryKey, JsError> {
+        Ok(RecoveryKey {
+            inner: recovery::RecoveryKey::generate().map_err(js)?,
+        })
+    }
+
+    /// Reads a typed recovery key (spaces, dashes and case don't matter).
+    pub fn parse(text: &str) -> Result<RecoveryKey, JsError> {
+        Ok(RecoveryKey {
+            inner: recovery::RecoveryKey::parse(text).map_err(js)?,
+        })
+    }
+
+    /// The key to show the person, once.
+    pub fn reveal(&self) -> String {
+        self.inner.reveal().to_string()
+    }
+
+    pub fn wrap(&self, secret: &[u8]) -> Result<Vec<u8>, JsError> {
+        self.inner.wrap(secret).map_err(js)
+    }
+
+    pub fn unwrap(&self, blob: &[u8]) -> Result<Vec<u8>, JsError> {
+        Ok(self.inner.unwrap(blob).map_err(js)?.to_vec())
+    }
+
+    /// Every key in `ring`, sealed under this recovery key (for the server to keep).
+    #[wasm_bindgen(js_name = sealKeyring)]
+    pub fn seal_keyring(&self, ring: &Keyring) -> Result<Vec<u8>, JsError> {
+        let bytes = ring.inner.to_bytes().map_err(js)?;
+        self.inner.wrap(&bytes).map_err(js)
+    }
+
+    /// The pair of `sealKeyring`.
+    #[wasm_bindgen(js_name = openKeyring)]
+    pub fn open_keyring(&self, blob: &[u8]) -> Result<Keyring, JsError> {
+        let bytes = self.inner.unwrap(blob).map_err(js)?;
+        Ok(Keyring {
+            inner: RustKeyring::from_bytes(&bytes).map_err(js)?,
+        })
+    }
+}
+
+redacted_debug!(
+    Bundler,
+    FileKey,
+    FileIdHasher,
+    FileSealer,
+    FileOpener,
+    RecoveryKey
+);

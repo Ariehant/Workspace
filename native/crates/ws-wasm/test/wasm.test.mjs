@@ -68,3 +68,70 @@ test('bad input throws, never crashes', () => {
   assert.equal(ws.isClientMessage(new Uint8Array([0xff, 0xff])), false);
   assert.equal(ws.isServerMessage(new Uint8Array(0)), false);
 });
+
+/** Pushes `data` through `push` in pieces of `size`, then `finish`. */
+function streamed(data, size, push, finish) {
+  const parts = [];
+  for (let at = 0; at < data.length; at += size) parts.push(push(data.subarray(at, at + size)));
+  parts.push(finish());
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.length;
+  }
+  return out;
+}
+
+test('files: streamed sealing, keyed ids, wrapped keys', () => {
+  const scope = ws.ScopeKey.generate('team', 0);
+  const ring = new ws.Keyring();
+  ring.insert(scope);
+  const plain = new Uint8Array(2 * 65536 + 9).fill(3);
+  plain.set(bytes('a marker'), 100);
+
+  const hasher = new ws.FileIdHasher(scope);
+  hasher.update(plain);
+  const id = hasher.finish();
+  assert.equal(id.length, 32);
+
+  const fileKey = ws.FileKey.generate();
+  const sealer = new ws.FileSealer(fileKey);
+  const sealed = streamed(plain, 7000, (p) => sealer.push(p), () => sealer.finish());
+  assert.equal(sealed.length, ws.sealedFileLength(plain.length));
+  assert.equal(Buffer.from(sealed).includes('a marker'), false);
+
+  const back = ws.FileKey.unwrap(ring, id, fileKey.wrap(scope, id));
+  const opener = new ws.FileOpener(back);
+  assert.deepEqual(streamed(sealed, 65553, (p) => opener.push(p), () => opener.finish()), plain);
+  const cut = new ws.FileOpener(back);
+  cut.push(sealed.subarray(0, sealed.length - 2));
+  assert.throws(() => cut.finish(), /WS_DECRYPT/);
+  assert.throws(() => ws.sealedFileLength(-1), /WS_OUT_OF_RANGE/);
+});
+
+test('keyring lookups, bundles and the recovery key', () => {
+  const alice = ws.Device.generate();
+  const key = ws.ScopeKey.generate('team', 0);
+  const ring = new ws.Keyring();
+  ring.insert(key);
+  ring.insert(key.rotate());
+  assert.equal(ring.current('team').epoch, 1);
+  assert.equal(ring.get('team', 7), undefined);
+
+  const a = ws.sealUpdate(alice, key, 'w', 'd', bytes('one'));
+  const bundler = new ws.Bundler();
+  bundler.push(a);
+  bundler.push(a);
+  const bundle = bundler.finish();
+  assert.equal(ws.bundleCount(bundle), 2);
+  assert.deepEqual(ws.bundleItem(bundle, 1), a);
+
+  const recovery = ws.RecoveryKey.generate();
+  const restored = ws.RecoveryKey.parse(recovery.reveal()).openKeyring(recovery.sealKeyring(ring));
+  assert.equal(text(ws.openUpdate(restored, 'w', 'd', a).update), 'one');
+  ring.removeScope('team');
+  assert.equal(ring.size, 0);
+  // No app lock in the browser build (WebCrypto wraps the device secret there).
+  assert.equal(ws.lockWrap, undefined);
+});

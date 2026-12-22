@@ -68,6 +68,7 @@ cargo build -p ws-node --release && cp target/release/libws_node.so target/relea
 WS_NODE_ADDON=target/release/ws_node.node node --test crates/ws-node/test/*.test.mjs
 cargo build -p ws-wasm --target wasm32-unknown-unknown --release
 wasm-bindgen --target nodejs --out-dir target/ws-wasm-pkg target/wasm32-unknown-unknown/release/ws_wasm.wasm
+echo '{"type":"commonjs"}' > target/ws-wasm-pkg/package.json   # main's root package.json is ESM
 WS_WASM_PKG=target/ws-wasm-pkg node --test crates/ws-wasm/test/*.test.mjs
 ```
 

@@ -7,7 +7,8 @@
 use napi::bindgen_prelude::{Buffer, Error, Result, Status};
 use napi_derive::napi;
 use ws_crypto::{
-    DeviceKeys, DevicePublic, Keyring as RustKeyring, ScopeKey as RustScopeKey, envelope, update,
+    DeviceKeys, DevicePublic, Keyring as RustKeyring, ScopeKey as RustScopeKey, envelope, file,
+    lock, recovery, update,
 };
 
 fn code(e: &ws_crypto::Error) -> &'static str {
@@ -161,6 +162,28 @@ impl Keyring {
     pub fn size(&self) -> u32 {
         u32::try_from(self.inner.len()).unwrap_or(u32::MAX)
     }
+
+    /// The newest epoch's key for `scope`: what new updates are sealed with.
+    #[napi]
+    pub fn current(&self, scope: String) -> Option<ScopeKey> {
+        self.inner
+            .current(&scope)
+            .map(|k| ScopeKey { inner: k.clone() })
+    }
+
+    /// The key for `scope` in `epoch`, if this ring has it.
+    #[napi]
+    pub fn get(&self, scope: String, epoch: u32) -> Option<ScopeKey> {
+        self.inner
+            .get(&scope, epoch)
+            .map(|k| ScopeKey { inner: k.clone() })
+    }
+
+    /// Forgets every epoch of `scope` (access to it was lost).
+    #[napi]
+    pub fn remove_scope(&mut self, scope: String) {
+        self.inner.remove_scope(&scope);
+    }
 }
 
 /// Seals `key` to the device with public keys `recipient` (64 bytes), signed by `sender`.
@@ -296,4 +319,284 @@ pub fn is_client_message(bytes: Buffer) -> bool {
 #[napi]
 pub fn is_server_message(bytes: Buffer) -> bool {
     ws_proto::decode_server(&bytes).is_ok()
+}
+
+/// Collects sealed updates into one bundle, as the server sends a doc's rows.
+#[napi]
+#[derive(Default)]
+pub struct Bundler {
+    items: Vec<Vec<u8>>,
+}
+
+impl core::fmt::Debug for Bundler {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("Bundler(…)")
+    }
+}
+
+#[napi]
+impl Bundler {
+    #[napi(constructor)]
+    pub fn new() -> Bundler {
+        Bundler::default()
+    }
+
+    #[napi]
+    pub fn push(&mut self, sealed: Buffer) {
+        self.items.push(sealed.to_vec());
+    }
+
+    /// The bundle: `0xB1 | count | (length | sealed)*`.
+    #[napi]
+    pub fn finish(&self) -> Result<Buffer> {
+        Ok(update::bundle(self.items.iter().map(Vec::as_slice))
+            .map_err(js)?
+            .into())
+    }
+}
+
+/// One attachment's key. Wrapped under a scope key to travel; never seen raw by JavaScript.
+#[napi]
+pub struct FileKey {
+    inner: file::FileKey,
+}
+
+impl core::fmt::Debug for FileKey {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("FileKey(…)")
+    }
+}
+
+fn file_id(bytes: &[u8]) -> Result<file::FileId> {
+    let raw: [u8; 32] = bytes
+        .try_into()
+        .map_err(|_| js(ws_crypto::Error::Malformed))?;
+    Ok(file::FileId(raw))
+}
+
+#[napi]
+impl FileKey {
+    #[napi(factory)]
+    pub fn generate() -> Result<FileKey> {
+        Ok(FileKey {
+            inner: file::FileKey::generate().map_err(js)?,
+        })
+    }
+
+    /// This key wrapped under `scope`, bound to the file's 32-byte id.
+    #[napi]
+    pub fn wrap(&self, scope: &ScopeKey, file_id_bytes: Buffer) -> Result<Buffer> {
+        Ok(
+            file::wrap_key(&scope.inner, &file_id(&file_id_bytes)?, &self.inner)
+                .map_err(js)?
+                .into(),
+        )
+    }
+
+    /// Unwraps with the right epoch's key from `ring`.
+    #[napi(factory)]
+    pub fn unwrap(ring: &Keyring, file_id_bytes: Buffer, wrapped: Buffer) -> Result<FileKey> {
+        Ok(FileKey {
+            inner: file::unwrap_key(&ring.inner, &file_id(&file_id_bytes)?, &wrapped)
+                .map_err(js)?,
+        })
+    }
+}
+
+/// A file's id within a scope (keyed BLAKE3 of its plaintext), computed as it streams.
+#[napi]
+pub struct FileIdHasher {
+    inner: file::FileIdHasher,
+}
+
+impl core::fmt::Debug for FileIdHasher {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("FileIdHasher(…)")
+    }
+}
+
+#[napi]
+impl FileIdHasher {
+    #[napi(constructor)]
+    pub fn new(scope: &ScopeKey) -> Result<FileIdHasher> {
+        Ok(FileIdHasher {
+            inner: file::FileIdHasher::new(&scope.inner).map_err(js)?,
+        })
+    }
+
+    #[napi]
+    pub fn update(&mut self, bytes: Buffer) {
+        self.inner.update(&bytes);
+    }
+
+    /// The 32-byte id.
+    #[napi]
+    pub fn finish(&self) -> Buffer {
+        self.inner.finish().0.to_vec().into()
+    }
+}
+
+/// Encrypts a file pushed in pieces; holds at most 64 KiB of it at a time.
+#[napi]
+pub struct FileSealer {
+    inner: Option<file::Sealer>,
+}
+
+impl core::fmt::Debug for FileSealer {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("FileSealer(…)")
+    }
+}
+
+fn finished() -> Error {
+    Error::new(Status::GenericFailure, "WS_FINISHED: already finished")
+}
+
+#[napi]
+impl FileSealer {
+    #[napi(constructor)]
+    pub fn new(key: &FileKey) -> Result<FileSealer> {
+        Ok(FileSealer {
+            inner: Some(file::Sealer::new(&key.inner).map_err(js)?),
+        })
+    }
+
+    /// Sealed bytes ready so far (maybe none).
+    #[napi]
+    pub fn push(&mut self, plain: Buffer) -> Result<Buffer> {
+        let sealer = self.inner.as_mut().ok_or_else(finished)?;
+        Ok(sealer.push(&plain).map_err(js)?.into())
+    }
+
+    /// The rest, ending with the last chunk.
+    #[napi]
+    pub fn finish(&mut self) -> Result<Buffer> {
+        let sealer = self.inner.take().ok_or_else(finished)?;
+        Ok(sealer.finish().map_err(js)?.into())
+    }
+}
+
+/// Decrypts a file pushed in pieces. On an error, throw away everything it returned.
+#[napi]
+pub struct FileOpener {
+    inner: Option<file::Opener>,
+}
+
+impl core::fmt::Debug for FileOpener {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("FileOpener(…)")
+    }
+}
+
+#[napi]
+impl FileOpener {
+    #[napi(constructor)]
+    pub fn new(key: &FileKey) -> Result<FileOpener> {
+        Ok(FileOpener {
+            inner: Some(file::Opener::new(&key.inner).map_err(js)?),
+        })
+    }
+
+    #[napi]
+    pub fn push(&mut self, sealed: Buffer) -> Result<Buffer> {
+        let opener = self.inner.as_mut().ok_or_else(finished)?;
+        Ok(opener.push(&sealed).map_err(js)?.into())
+    }
+
+    /// Checks the last chunk; throws if the file was cut short.
+    #[napi]
+    pub fn finish(&mut self) -> Result<Buffer> {
+        let opener = self.inner.take().ok_or_else(finished)?;
+        Ok(opener.finish().map_err(js)?.into())
+    }
+}
+
+/// The size of a file of `plain` bytes once sealed.
+#[napi]
+pub fn sealed_file_length(plain: i64) -> Result<i64> {
+    let plain = u64::try_from(plain).map_err(|_| js(ws_crypto::Error::BadParams))?;
+    file::sealed_len(plain)
+        .and_then(|n| i64::try_from(n).ok())
+        .ok_or_else(|| js(ws_crypto::Error::TooLarge))
+}
+
+/// Wraps `secret` (a device secret) under a passphrase with Argon2id (64 MiB, 3 passes).
+#[napi]
+pub fn lock_wrap(passphrase: Buffer, secret: Buffer) -> Result<Buffer> {
+    Ok(
+        lock::wrap(&passphrase, &secret, lock::LockParams::RECOMMENDED)
+            .map_err(js)?
+            .into(),
+    )
+}
+
+/// Unwraps what `lockWrap` made; throws `WS_DECRYPT` for a wrong passphrase.
+#[napi]
+pub fn lock_unwrap(passphrase: Buffer, blob: Buffer) -> Result<Buffer> {
+    Ok(lock::unwrap(&passphrase, &blob)
+        .map_err(js)?
+        .to_vec()
+        .into())
+}
+
+/// The printable recovery key: restores a person's device secret and scope keys.
+#[napi]
+pub struct RecoveryKey {
+    inner: recovery::RecoveryKey,
+}
+
+impl core::fmt::Debug for RecoveryKey {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("RecoveryKey(…)")
+    }
+}
+
+#[napi]
+impl RecoveryKey {
+    #[napi(factory)]
+    pub fn generate() -> Result<RecoveryKey> {
+        Ok(RecoveryKey {
+            inner: recovery::RecoveryKey::generate().map_err(js)?,
+        })
+    }
+
+    /// Reads a typed recovery key (spaces, dashes and case don't matter).
+    #[napi(factory)]
+    pub fn parse(text: String) -> Result<RecoveryKey> {
+        Ok(RecoveryKey {
+            inner: recovery::RecoveryKey::parse(&text).map_err(js)?,
+        })
+    }
+
+    /// The key to show the person, once.
+    #[napi]
+    pub fn reveal(&self) -> String {
+        self.inner.reveal().to_string()
+    }
+
+    #[napi]
+    pub fn wrap(&self, secret: Buffer) -> Result<Buffer> {
+        Ok(self.inner.wrap(&secret).map_err(js)?.into())
+    }
+
+    #[napi]
+    pub fn unwrap(&self, blob: Buffer) -> Result<Buffer> {
+        Ok(self.inner.unwrap(&blob).map_err(js)?.to_vec().into())
+    }
+
+    /// Every key in `ring`, sealed under this recovery key (for the server to keep).
+    #[napi]
+    pub fn seal_keyring(&self, ring: &Keyring) -> Result<Buffer> {
+        let bytes = ring.inner.to_bytes().map_err(js)?;
+        Ok(self.inner.wrap(&bytes).map_err(js)?.into())
+    }
+
+    /// The pair of `sealKeyring`.
+    #[napi]
+    pub fn open_keyring(&self, blob: Buffer) -> Result<Keyring> {
+        let bytes = self.inner.unwrap(&blob).map_err(js)?;
+        Ok(Keyring {
+            inner: RustKeyring::from_bytes(&bytes).map_err(js)?,
+        })
+    }
 }

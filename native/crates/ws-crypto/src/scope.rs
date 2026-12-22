@@ -107,4 +107,45 @@ impl Keyring {
     pub fn is_empty(&self) -> bool {
         self.keys.is_empty()
     }
+
+    /// Every key, for a backup that is encrypted straight away (the recovery key or the app
+    /// lock wraps it). The bytes are secret and zeroized when dropped.
+    ///
+    /// `u8 version | u32 count | (u16 scope length, scope | u32 epoch | 32 key)*`
+    pub fn to_bytes(&self) -> Result<Zeroizing<Vec<u8>>> {
+        let mut out = crate::bytes::Out::default();
+        out.u8(KEYRING_VERSION);
+        out.u32(u32::try_from(self.keys.len()).map_err(|_| Error::TooLarge)?);
+        for key in self.keys.values() {
+            out.id(&key.scope)?;
+            out.u32(key.epoch);
+            out.raw(&key.key);
+        }
+        Ok(Zeroizing::new(core::mem::take(&mut out.0)))
+    }
+
+    /// The pair of [`Keyring::to_bytes`].
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        let mut r = crate::bytes::In::new(bytes);
+        if r.u8()? != KEYRING_VERSION {
+            return Err(Error::Unsupported);
+        }
+        let count = r.u32()?;
+        // Each key takes at least 2 + 1 + 4 + 32 bytes: refuse a count the input can't hold
+        // before looping on it.
+        if usize::try_from(count).map_err(|_| Error::Malformed)? > r.remaining() / 39 {
+            return Err(Error::Malformed);
+        }
+        let mut ring = Keyring::new();
+        for _ in 0..count {
+            let scope = r.id()?;
+            let epoch = r.u32()?;
+            let key: [u8; 32] = r.array()?;
+            ring.insert(ScopeKey::from_parts(scope, epoch, key)?);
+        }
+        r.end()?;
+        Ok(ring)
+    }
 }
+
+const KEYRING_VERSION: u8 = 1;

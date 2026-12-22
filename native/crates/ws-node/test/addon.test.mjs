@@ -71,3 +71,101 @@ test('bad input throws, never crashes', () => {
     'scope',
   ]);
 });
+
+/** Pushes `bytes` through `push` in pieces of `size`, then `finish`. */
+function streamed(bytes, size, push, finish) {
+  const out = [];
+  for (let at = 0; at < bytes.length; at += size) out.push(push(bytes.subarray(at, at + size)));
+  out.push(finish());
+  return Buffer.concat(out);
+}
+
+test('files: streamed sealing, keyed ids, wrapped keys', () => {
+  const scope = ws.ScopeKey.generate('team', 0);
+  const ring = new ws.Keyring();
+  ring.insert(scope);
+  const plain = Buffer.alloc(3 * 65536 + 123, 7);
+  plain.write('a marker');
+
+  const hasher = new ws.FileIdHasher(scope);
+  hasher.update(plain.subarray(0, 1000));
+  hasher.update(plain.subarray(1000));
+  const id = hasher.finish();
+  assert.equal(id.length, 32);
+  const again = new ws.FileIdHasher(scope);
+  again.update(plain);
+  assert.deepEqual(again.finish(), id);
+
+  const fileKey = ws.FileKey.generate();
+  const sealer = new ws.FileSealer(fileKey);
+  const sealed = streamed(plain, 10_000, (p) => sealer.push(p), () => sealer.finish());
+  assert.equal(sealed.length, ws.sealedFileLength(plain.length));
+  assert.equal(sealed.includes('a marker'), false);
+  assert.throws(() => sealer.finish(), /WS_FINISHED/);
+
+  const wrapped = fileKey.wrap(scope, id);
+  const back = ws.FileKey.unwrap(ring, id, wrapped);
+  const opener = new ws.FileOpener(back);
+  assert.deepEqual(
+    streamed(sealed, 4096, (p) => opener.push(p), () => opener.finish()),
+    plain,
+  );
+  // Bound to the id, and cut-short files fail.
+  assert.throws(() => ws.FileKey.unwrap(ring, Buffer.alloc(32), wrapped), /WS_DECRYPT/);
+  const cut = new ws.FileOpener(back);
+  cut.push(sealed.subarray(0, sealed.length - 1));
+  assert.throws(() => cut.finish(), /WS_DECRYPT/);
+  assert.throws(() => ws.FileKey.unwrap(ring, Buffer.alloc(3), wrapped), /WS_MALFORMED/);
+});
+
+test('keyring lookups and bundles', () => {
+  const alice = ws.Device.generate();
+  const key = ws.ScopeKey.generate('team', 0);
+  const next = key.rotate();
+  const ring = new ws.Keyring();
+  ring.insert(key);
+  ring.insert(next);
+  assert.equal(ring.current('team').epoch, 1);
+  assert.equal(ring.get('team', 0).epoch, 0);
+  assert.equal(ring.get('team', 9), null);
+  assert.equal(ring.current('other'), null);
+
+  const a = ws.sealUpdate(alice, key, 'w', 'd', Buffer.from('one'));
+  const b = ws.sealUpdate(alice, ring.current('team'), 'w', 'd', Buffer.from('two'));
+  const bundler = new ws.Bundler();
+  bundler.push(a);
+  bundler.push(b);
+  const bundle = bundler.finish();
+  assert.deepEqual(ws.unbundle(bundle), [a, b]);
+  assert.deepEqual(
+    ws.unbundle(bundle).map((s) => ws.openUpdate(ring, 'w', 'd', s).update.toString()),
+    ['one', 'two'],
+  );
+
+  ring.removeScope('team');
+  assert.equal(ring.size, 0);
+});
+
+test('the recovery key restores a device secret and its keyring; the app lock wraps a secret', () => {
+  const device = ws.Device.generate();
+  const ring = new ws.Keyring();
+  const key = ws.ScopeKey.generate('team', 4);
+  ring.insert(key);
+
+  const recovery = ws.RecoveryKey.generate();
+  const typed = recovery.reveal().toLowerCase();
+  const parsed = ws.RecoveryKey.parse(typed);
+  const secret = parsed.unwrap(recovery.wrap(device.secret()));
+  assert.deepEqual(ws.Device.fromSecret(secret).publicKeys, device.publicKeys);
+
+  const restored = parsed.openKeyring(recovery.sealKeyring(ring));
+  assert.equal(restored.current('team').epoch, 4);
+  const sealed = ws.sealUpdate(device, key, 'w', 'd', Buffer.from('kept'));
+  assert.equal(ws.openUpdate(restored, 'w', 'd', sealed).update.toString(), 'kept');
+  assert.throws(() => ws.RecoveryKey.generate().openKeyring(recovery.sealKeyring(ring)), /WS_DECRYPT/);
+  assert.throws(() => ws.RecoveryKey.parse('not a key'), /WS_MALFORMED/);
+
+  const locked = ws.lockWrap(Buffer.from('correct horse'), device.secret());
+  assert.deepEqual(ws.lockUnwrap(Buffer.from('correct horse'), locked), device.secret());
+  assert.throws(() => ws.lockUnwrap(Buffer.from('wrong'), locked), /WS_DECRYPT/);
+});

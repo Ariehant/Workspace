@@ -200,6 +200,184 @@ pub fn open_stream(key: &FileKey, mut input: impl Read, mut output: impl Write) 
     Ok(total)
 }
 
+/// Encrypts a file pushed in pieces of any size, for callers that are handed chunks (a Node
+/// stream, a browser `ReadableStream`) rather than a reader. The output is byte-for-byte the
+/// format [`seal_stream`] writes, and holds at most one chunk of plaintext at a time.
+pub struct Sealer {
+    stream_key: zeroize::Zeroizing<[u8; 32]>,
+    header: [u8; HEADER],
+    prefix: [u8; PREFIX],
+    header_sent: bool,
+    buf: zeroize::Zeroizing<Vec<u8>>,
+    index: u32,
+}
+
+impl core::fmt::Debug for Sealer {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("Sealer(…)")
+    }
+}
+
+impl Sealer {
+    pub fn new(key: &FileKey) -> Result<Self> {
+        let prefix: [u8; PREFIX] = random()?;
+        let mut header = Out::default();
+        header.u8(VERSION).u8(CHUNK_LOG2).raw(&prefix);
+        Ok(Sealer {
+            stream_key: key.stream_key()?,
+            header: header
+                .0
+                .as_slice()
+                .try_into()
+                .map_err(|_| Error::Malformed)?,
+            prefix,
+            header_sent: false,
+            buf: zeroize::Zeroizing::new(Vec::with_capacity(CHUNK)),
+            index: 0,
+        })
+    }
+
+    fn start(&mut self, out: &mut Vec<u8>) {
+        if !self.header_sent {
+            out.extend_from_slice(&self.header);
+            self.header_sent = true;
+        }
+    }
+
+    fn chunk(&mut self, out: &mut Vec<u8>, plain: &[u8], last: bool) -> Result<()> {
+        out.extend_from_slice(&aead::seal(
+            &self.stream_key,
+            &nonce(&self.prefix, self.index, last),
+            &self.header,
+            plain,
+        )?);
+        if !last {
+            self.index = self.index.checked_add(1).ok_or(Error::TooLarge)?;
+        }
+        Ok(())
+    }
+
+    /// Takes more plaintext; returns the sealed bytes ready so far (maybe none). A full
+    /// chunk is held back until more arrives, because only then is it known not to be last.
+    pub fn push(&mut self, mut plain: &[u8]) -> Result<Vec<u8>> {
+        let mut out = Vec::new();
+        self.start(&mut out);
+        while !plain.is_empty() {
+            let room = CHUNK.saturating_sub(self.buf.len());
+            if room == 0 {
+                // A full chunk, and more is coming: it isn't the last.
+                let full = core::mem::replace(
+                    &mut self.buf,
+                    zeroize::Zeroizing::new(Vec::with_capacity(CHUNK)),
+                );
+                self.chunk(&mut out, &full, false)?;
+                continue;
+            }
+            let (now, later) = plain.split_at(room.min(plain.len()));
+            self.buf.extend_from_slice(now);
+            plain = later;
+        }
+        Ok(out)
+    }
+
+    /// Seals what's left as the last chunk.
+    pub fn finish(mut self) -> Result<Vec<u8>> {
+        let mut out = Vec::new();
+        self.start(&mut out);
+        let rest = core::mem::take(&mut *self.buf);
+        let rest = zeroize::Zeroizing::new(rest);
+        self.chunk(&mut out, &rest, true)?;
+        Ok(out)
+    }
+}
+
+/// Decrypts a file pushed in pieces of any size: the pair of [`Sealer`].
+///
+/// Plaintext comes out as each chunk checks, so on an error everything returned so far must
+/// be thrown away (a correct prefix of a file that isn't whole).
+pub struct Opener {
+    stream_key: zeroize::Zeroizing<[u8; 32]>,
+    header: Vec<u8>,
+    prefix: [u8; PREFIX],
+    buf: Vec<u8>,
+    index: u32,
+}
+
+impl core::fmt::Debug for Opener {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("Opener(…)")
+    }
+}
+
+impl Opener {
+    pub fn new(key: &FileKey) -> Result<Self> {
+        Ok(Opener {
+            stream_key: key.stream_key()?,
+            header: Vec::with_capacity(HEADER),
+            prefix: [0; PREFIX],
+            buf: Vec::with_capacity(CT_CHUNK),
+            index: 0,
+        })
+    }
+
+    fn chunk(&mut self, out: &mut Vec<u8>, sealed: &[u8], last: bool) -> Result<()> {
+        let plain = zeroize::Zeroizing::new(aead::open(
+            &self.stream_key,
+            &nonce(&self.prefix, self.index, last),
+            &self.header,
+            sealed,
+        )?);
+        out.extend_from_slice(&plain);
+        if !last {
+            self.index = self.index.checked_add(1).ok_or(Error::TooLarge)?;
+        }
+        Ok(())
+    }
+
+    /// Takes more sealed bytes; returns the plaintext of the chunks that checked.
+    pub fn push(&mut self, mut sealed: &[u8]) -> Result<Vec<u8>> {
+        let mut out = Vec::new();
+        if self.header.len() < HEADER {
+            let need = HEADER.saturating_sub(self.header.len());
+            let (now, later) = sealed.split_at(need.min(sealed.len()));
+            self.header.extend_from_slice(now);
+            sealed = later;
+            if self.header.len() < HEADER {
+                return Ok(out);
+            }
+            let mut h = In(&self.header);
+            if h.u8()? != VERSION || h.u8()? != CHUNK_LOG2 {
+                return Err(Error::Unsupported);
+            }
+            self.prefix = h.array()?;
+        }
+        while !sealed.is_empty() {
+            let room = CT_CHUNK.saturating_sub(self.buf.len());
+            if room == 0 {
+                // A full chunk with more after it: not the last.
+                let full = core::mem::replace(&mut self.buf, Vec::with_capacity(CT_CHUNK));
+                self.chunk(&mut out, &full, false)?;
+                continue;
+            }
+            let (now, later) = sealed.split_at(room.min(sealed.len()));
+            self.buf.extend_from_slice(now);
+            sealed = later;
+        }
+        Ok(out)
+    }
+
+    /// Opens the last chunk. Fails if the file was cut short.
+    pub fn finish(mut self) -> Result<Vec<u8>> {
+        if self.header.len() < HEADER || self.buf.len() < aead::TAG {
+            return Err(Error::Malformed);
+        }
+        let mut out = Vec::new();
+        let rest = core::mem::take(&mut self.buf);
+        self.chunk(&mut out, &rest, true)?;
+        Ok(out)
+    }
+}
+
 /// Encrypts a whole file in memory.
 pub fn seal(key: &FileKey, plain: &[u8]) -> Result<Vec<u8>> {
     let mut out = Vec::with_capacity(

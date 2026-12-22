@@ -496,3 +496,117 @@ fn bundles_flatten_and_refuse_bad_bytes() {
     assert!(update::unbundle(&[update::BUNDLE, 0, 0, 0, 1, 0, 0, 0, 1, 9]).is_err());
     assert!(update::unbundle(b"").is_err());
 }
+
+/// Feeds `bytes` to `push` in pieces of the given sizes, cycling.
+fn pushed(
+    bytes: &[u8],
+    pieces: &[usize],
+    mut push: impl FnMut(&[u8]) -> Result<Vec<u8>, Error>,
+) -> Result<Vec<u8>, Error> {
+    let mut out = Vec::new();
+    let mut rest = bytes;
+    let mut i = 0;
+    while !rest.is_empty() {
+        let n = pieces[i % pieces.len()].min(rest.len());
+        out.extend(push(&rest[..n])?);
+        rest = &rest[n..];
+        i += 1;
+    }
+    Ok(out)
+}
+
+#[test]
+fn pushed_files_match_the_stream_format_at_every_boundary() {
+    let key = FileKey::generate().unwrap();
+    for len in [
+        0,
+        1,
+        file::CHUNK - 1,
+        file::CHUNK,
+        file::CHUNK + 1,
+        2 * file::CHUNK,
+        3 * file::CHUNK + 7,
+    ] {
+        let plain: Vec<u8> = (0..len).map(|i| (i * 13 % 251) as u8).collect();
+        for pieces in [&[1usize][..], &[7, 65_536, 3], &[1 << 20], &[file::CHUNK]] {
+            if len > 70_000 && pieces == [1] {
+                continue; // byte at a time is slow and proves nothing more at this size
+            }
+            // Pushed in, opened by the stream reader.
+            let mut sealer = file::Sealer::new(&key).unwrap();
+            let mut sealed = pushed(&plain, pieces, |p| sealer.push(p)).unwrap();
+            sealed.extend(sealer.finish().unwrap());
+            assert_eq!(
+                sealed.len() as u64,
+                file::sealed_len(len as u64).unwrap(),
+                "len {len} pieces {pieces:?}"
+            );
+            assert_eq!(file::open(&key, &sealed).unwrap(), plain, "len {len}");
+
+            // Sealed by the stream writer, pushed out.
+            let sealed = file::seal(&key, &plain).unwrap();
+            let mut opener = file::Opener::new(&key).unwrap();
+            let mut back = pushed(&sealed, pieces, |p| opener.push(p)).unwrap();
+            back.extend(opener.finish().unwrap());
+            assert_eq!(back, plain, "len {len} pieces {pieces:?}");
+        }
+    }
+}
+
+#[test]
+fn pushed_opener_refuses_what_the_stream_reader_refuses() {
+    let key = FileKey::generate().unwrap();
+    let plain = vec![9u8; 2 * file::CHUNK + 5];
+    let sealed = file::seal(&key, &plain).unwrap();
+    let open = |bytes: &[u8]| -> Result<Vec<u8>, Error> {
+        let mut o = file::Opener::new(&key)?;
+        let mut out = o.push(bytes)?;
+        out.extend(o.finish()?);
+        Ok(out)
+    };
+    assert_eq!(open(&sealed).unwrap(), plain);
+    // Cut at a chunk boundary, cut mid-chunk, header only, nothing.
+    let ct = file::CHUNK + 16;
+    assert!(open(&sealed[..file::HEADER + 2 * ct]).is_err());
+    assert!(open(&sealed[..sealed.len() - 1]).is_err());
+    assert!(open(&sealed[..file::HEADER]).is_err());
+    assert!(open(&[]).is_err());
+    // Extended, flipped, wrong key, wrong version.
+    let mut longer = sealed.clone();
+    longer.push(0);
+    assert!(open(&longer).is_err());
+    for i in [0, 1, 5, file::HEADER, file::HEADER + ct, sealed.len() - 1] {
+        let mut bad = sealed.clone();
+        bad[i] ^= 1;
+        assert!(open(&bad).is_err(), "flip at {i}");
+    }
+    let mut other = file::Opener::new(&FileKey::generate().unwrap()).unwrap();
+    let r = other.push(&sealed).and_then(|_| other.finish());
+    assert!(r.is_err());
+}
+
+#[test]
+fn keyrings_round_trip_through_bytes_and_refuse_junk() {
+    let mut ring = Keyring::new();
+    let a = ScopeKey::generate(SCOPE, 0).unwrap();
+    ring.insert(a.clone());
+    ring.insert(a.rotate().unwrap());
+    ring.insert(ScopeKey::generate("private:u1", 3).unwrap());
+    let bytes = ring.to_bytes().unwrap();
+    let back = Keyring::from_bytes(&bytes).unwrap();
+    assert_eq!(back.len(), 3);
+    assert_eq!(back.current(SCOPE).unwrap().epoch(), 1);
+    // Same keys: what one seals, the other opens.
+    let me = DeviceKeys::generate().unwrap();
+    let sealed = update::seal(&me, ring.current(SCOPE).unwrap(), "ws", "d", b"x").unwrap();
+    assert!(update::open(&back, "ws", "d", &sealed).is_ok());
+
+    assert!(Keyring::from_bytes(&[]).is_err());
+    assert!(Keyring::from_bytes(&bytes[..bytes.len() - 1]).is_err());
+    let mut longer = bytes.to_vec();
+    longer.push(0);
+    assert!(Keyring::from_bytes(&longer).is_err());
+    // A count far beyond what the bytes hold is refused before looping.
+    assert!(Keyring::from_bytes(&[1, 0xff, 0xff, 0xff, 0xff]).is_err());
+    assert_eq!(Keyring::from_bytes(&[1, 0, 0, 0, 0]).unwrap().len(), 0);
+}
