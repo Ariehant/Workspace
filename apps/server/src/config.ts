@@ -1,4 +1,5 @@
 /** Server settings, read from the environment (see infra/.env.example). */
+import { existsSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { join } from 'node:path';
 import { keyFromBody, type BuiltinProvider } from '@workspace/core';
@@ -105,8 +106,18 @@ export interface Config {
     publicHost: string | null;
     publicPort: number;
     relay: RelayConfig | null;
+    /**
+     * Which gateway runs (SSH_GATEWAY): `go`, the sshgate program (SSHGATE_BIN, in the Docker
+     * image), or `js`, the one in this process (ssh2), kept for one release. Go when sshgate
+     * is there, unless told otherwise.
+     */
+    gateway: 'go' | 'js';
+    sshgateBin: string;
   } | null;
 }
+
+/** Where the Docker image puts sshgate. */
+export const DEFAULT_SSHGATE_BIN = '/usr/local/bin/sshgate';
 
 /** The VPS relay (SSH_RELAY_*). Keys are OpenSSH private keys. */
 export interface RelayConfig {
@@ -287,6 +298,20 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     ? int('SSH_PUBLIC_PORT', 0, 1, 65535)
     : (sshPort ?? 0);
   const relay = readRelay(env, problems, sshPort !== null);
+  const sshgateBin = env.SSHGATE_BIN?.trim() || DEFAULT_SSHGATE_BIN;
+  const sshGatewayEnv = env.SSH_GATEWAY?.trim() || '';
+  if (sshGatewayEnv && sshGatewayEnv !== 'go' && sshGatewayEnv !== 'js') {
+    problems.push('SSH_GATEWAY must be go or js');
+  }
+  const sshGateway: 'go' | 'js' =
+    sshGatewayEnv === 'js' || sshGatewayEnv === 'go'
+      ? sshGatewayEnv
+      : existsSync(sshgateBin)
+        ? 'go'
+        : 'js';
+  if (sshPort && sshGatewayEnv === 'go' && !existsSync(sshgateBin)) {
+    problems.push(`SSH_GATEWAY=go needs sshgate at ${sshgateBin} (SSHGATE_BIN)`);
+  }
   const smtpFrom = env.SMTP_FROM?.trim() || null;
   if (smtpUrl && !smtpFrom) problems.push('SMTP_FROM is required with SMTP_URL');
   const config: Config = {
@@ -316,6 +341,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
             publicHost: sshPublicHost,
             publicPort: sshPublicPort,
             relay,
+            gateway: sshGateway,
+            sshgateBin,
           }
         : null,
     webhooks: {
