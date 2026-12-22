@@ -10,6 +10,7 @@
  */
 import {
   CloseCode,
+  OLDEST_PROTOCOL_VERSION,
   PROTOCOL_VERSION,
   decodeServer,
   encodeClient,
@@ -42,6 +43,11 @@ export interface PartialClientOptions extends PresenceHooks {
   scopeOf?: (docId: string) => string | null;
   backoff?: { minMs: number; maxMs: number };
   onError?: (error: unknown) => void;
+  /**
+   * This client seals and opens the docs of end-to-end encrypted scopes (protocol 9).
+   * Without it, it says protocol 8, and the server never sends it those scopes or their docs.
+   */
+  sealedDocs?: boolean;
   /** A notification for the signed-in user arrived (JSON). */
   onNotify?: (payload: string) => void;
   /** The pushes not acknowledged yet changed (to keep them, e.g. across a reload offline). */
@@ -96,6 +102,7 @@ export class PartialClient {
       | 'scopeOf'
       | 'onNotify'
       | 'onPending'
+      | 'sealedDocs'
       | keyof PresenceHooks
     >
   > &
@@ -214,7 +221,7 @@ export class PartialClient {
         if (!current() || !this.socket) return;
         this.send({
           type: 'hello',
-          protocol: PROTOCOL_VERSION,
+          protocol: this.o.sealedDocs ? PROTOCOL_VERSION : OLDEST_PROTOCOL_VERSION,
           mode: 'partial',
           cursor: 0,
           deviceId: this.o.deviceId,
