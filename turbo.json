@@ -9,7 +9,7 @@
       "dependsOn": ["^typecheck"]
     },
     "test": {
-      "passThroughEnv": ["SSHGATE_REQUIRED", "SSHGATE_BIN"]
+      "passThroughEnv": ["SSHGATE_REQUIRED", "SSHGATE_BIN", "WORKSPACE_NATIVE"]
     }
   }
 }

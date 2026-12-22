@@ -27,8 +27,9 @@ async function shot(page: Page, name: string) {
 const coreBuilt = existsSync(
   fileURLToPath(new URL('../../../packages/native/dist/wasm-web/ws_wasm.js', import.meta.url)),
 );
+// CI builds it first (WORKSPACE_NATIVE=required): there it must run, not skip.
 test.skip(
-  !coreBuilt,
+  !coreBuilt && process.env.WORKSPACE_NATIVE !== 'required',
   'the secure core is not built (pnpm --filter @workspace/native build:native)',
 );
 
@@ -47,20 +48,22 @@ async function signUp(page: Page, name: string, email: string) {
   await page.getByRole('button', { name: 'Create account' }).click();
 }
 
-/** Does the server's database hold this text anywhere in its docs' updates? */
+/** A count from the test server's database. */
+function query(sql: string): number {
+  const out = spawnSync('psql', [server.databaseUrl, '-tAc', sql], { encoding: 'utf8' });
+  if (out.status !== 0) throw new Error(out.stderr);
+  return Number(out.stdout.trim());
+}
+
+/** Whether the server has these bytes anywhere it keeps updates, plain or sealed. */
 function stored(text: string): boolean {
   const hex = Buffer.from(text).toString('hex');
-  const out = spawnSync(
-    'psql',
-    [
-      server.databaseUrl,
-      '-tAc',
-      `SELECT count(*) FROM doc_updates WHERE position('\\x${hex}'::bytea in data) > 0`,
-    ],
-    { encoding: 'utf8' },
+  const where = `WHERE position('\\x${hex}'::bytea in data) > 0`;
+  return (
+    query(`SELECT count(*) FROM doc_updates ${where}`) +
+      query(`SELECT count(*) FROM sealed_updates ${where}`) >
+    0
   );
-  if (out.status !== 0) throw new Error(out.stderr);
-  return Number(out.stdout.trim()) > 0;
 }
 
 test('an encrypted teamspace: sealed on the server, keys handed between browsers', async ({
@@ -124,6 +127,8 @@ test('an encrypted teamspace: sealed on the server, keys handed between browsers
   await ada.getByLabel('Page title').press('Enter');
   await ada.keyboard.insertText('Pizza on Fridays.');
   await expect.poll(() => stored('Pizza on Fridays.'), { timeout: 20_000 }).toBe(true);
+  // The vault page did reach the server, sealed:
+  expect(query('SELECT count(*) FROM sealed_updates')).toBeGreaterThan(0);
   expect(stored('Wrist joint stays under 4.2 Nm.')).toBe(false);
   expect(stored('Gripper torque limits')).toBe(false);
 

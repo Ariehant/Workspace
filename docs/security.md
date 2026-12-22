@@ -257,10 +257,14 @@ gateway (its host key is pinned in invite codes as before).
 
 ## The native core
 
-`native/` is the secure core, written in Rust (with a Go SSH gateway and a little C++). It is
-in the repository and in the desktop packages, but nothing user-facing uses it yet: the first
-feature on it will be end-to-end encrypted teamspaces, where the server stores only sealed
-updates and files it can't read.
+`native/` is the secure core, written in Rust (with a Go SSH gateway and a little C++). The
+desktop and its local hub load it as a Node addon, the web app as WebAssembly (only once the
+person has an encrypted teamspace; the page's CSP allows `'wasm-unsafe-eval'` for it, which
+compiles WASM and never evaluates script). Its first feature is
+[encrypted teamspaces](encryption.md) (`E2E_TEAMSPACES=on`): the server stores only sealed
+updates and files for them, and checks each sealed update's signature, epoch and author's
+access before keeping it. Content readers (search, the API, MCP, automations, forms,
+publishing, export, history) skip their pages.
 
 - **Memory-safe by construction.** The crates forbid `unsafe`, except where they cross into
   another language: the C ABI (`ws-ffi`) and the calls into the C++ chunker (`ws-fast`) keep

@@ -179,113 +179,117 @@ async function serverCopy(token: string, docId: string): Promise<Uint8Array[]> {
 const contains = (haystack: Uint8Array, text: string) =>
   Buffer.from(haystack).includes(Buffer.from(text));
 
-describe.skipIf(!core)('Encrypted teamspace through the hub', () => {
-  it('seals what goes to the server, waits for a key, and opens once one arrives', async () => {
-    const vault = (
-      await api<{ scope: { id: string } }>(
-        'POST',
-        `/api/workspaces/${seed.workspaceId}/teamspaces`,
+// CI builds the secure core first (WORKSPACE_NATIVE=required): there it must run, not skip.
+describe.skipIf(!core && process.env.WORKSPACE_NATIVE !== 'required')(
+  'Encrypted teamspace through the hub',
+  () => {
+    it('seals what goes to the server, waits for a key, and opens once one arrives', async () => {
+      const vault = (
+        await api<{ scope: { id: string } }>(
+          'POST',
+          `/api/workspaces/${seed.workspaceId}/teamspaces`,
+          seed.user.token,
+          { name: 'Vault', encrypted: true },
+        )
+      ).scope.id;
+      const ada = await computer('ada', seed.user.token);
+      const lab = await computer('lin', lin.token);
+
+      // Ada writes a page in the teamspace (and one outside it); her first sync makes its key.
+      ada.app.place('plans', vault);
+      ada.app.doc('plans').getText('t').insert(0, 'Gripper torque limits');
+      ada.app.doc('notes').getText('t').insert(0, 'Lunch at noon');
+      await until(async () => (await ada.status()).pending >= 2, 'pending on Ada’s hub');
+      const sent = await ada.syncNow();
+      expect(sent).toMatchObject({ pending: 0, error: null });
+      expect(sent.e2e).toMatchObject({ waiting: [], held: 0, broken: 0, error: null });
+
+      // The server has only sealed bytes for the teamspace's page; the other page is plain.
+      const stored = await serverCopy(seed.user.token, 'plans');
+      expect(stored.length).toBeGreaterThan(0);
+      expect(stored.every((u) => u[0] === 0xb1 && !contains(u, 'Gripper'))).toBe(true);
+      expect((await serverCopy(seed.user.token, 'notes')).some((u) => contains(u, 'Lunch'))).toBe(
+        true,
+      );
+
+      // Lin's computer syncs: the plain page arrives; the sealed one waits for a key.
+      const first = await lab.syncNow();
+      await until(() => lab.app.text('notes') === 'Lunch at noon', 'plain page on Lin’s computer');
+      expect(first.e2e).toMatchObject({ waiting: [vault] });
+      expect(first.e2e!.locked).toBeGreaterThan(0);
+      expect(lab.app.text('plans')).toBe('');
+
+      // Ada's next sync hands the key to Lin's device; Lin's next sync opens what waited.
+      await ada.syncNow();
+      const second = await lab.syncNow();
+      await until(() => lab.app.text('plans') === 'Gripper torque limits', 'opened on Lin’s');
+      expect((await lab.status()).e2e).toMatchObject({ waiting: [], locked: 0, broken: 0 });
+      expect(second.error).toBeNull();
+
+      // And back: Lin's edit goes sealed, and reaches Ada.
+      lab.app.doc('plans').getText('t').insert(0, 'v2: ');
+      await until(async () => (await lab.status()).pending > 0, 'pending on Lin’s hub');
+      await lab.syncNow();
+      await ada.syncNow();
+      await until(
+        () => ada.app.text('plans') === 'v2: Gripper torque limits',
+        'Lin’s edit on Ada’s computer',
+      );
+      expect(
+        (await serverCopy(seed.user.token, 'plans')).some(
+          (u) => contains(u, 'v2') || contains(u, 'Gripper'),
+        ),
+      ).toBe(false);
+
+      // An attachment on the teamspace's page goes up sealed (its name inside); Lin's hub
+      // fetches it from the server when his app asks, opens it, and checks it.
+      const bytes = new Uint8Array(200_000).map((_, i) => (i * 7) % 251);
+      const fileId = `${createHash('sha256').update(bytes).digest('hex')}.pdf`;
+      expect(
+        (await ada.putFile(fileId, bytes, 'Torque curves.pdf', 'application/pdf')).status,
+      ).toBe(201);
+      ada.app.doc('plans').getMap('files').set('curves', fileId);
+      await until(async () => (await ada.status()).pending > 0, 'file reference pending');
+      expect(await ada.syncNow()).toMatchObject({ files: 1, error: null });
+      // The server never got it under its plain id.
+      const plainOnServer = await fetch(
+        `${server.base}/api/workspaces/${seed.workspaceId}/files/${fileId}`,
+        { headers: { authorization: `Bearer ${seed.user.token}` } },
+      );
+      expect(plainOnServer.status).toBe(404);
+      await lab.syncNow();
+      await until(() => lab.app.doc('plans').getMap('files').get('curves') === fileId, 'reference');
+      const fetched = await lab.getFile(fileId);
+      expect(fetched.status).toBe(200);
+      expect(Buffer.from(await fetched.arrayBuffer()).equals(Buffer.from(bytes))).toBe(true);
+      expect(decodeURIComponent(fetched.headers.get('x-file-name')!)).toBe('Torque curves.pdf');
+      expect(fetched.headers.get('content-type')).toBe('application/pdf');
+
+      // Lin loses the teamspace: Ada's next sync makes a new key (Lin's device never gets it),
+      // and what Ada writes after is sealed under it.
+      await api(
+        'PUT',
+        `/api/workspaces/${seed.workspaceId}/scopes/${vault}/access`,
         seed.user.token,
-        { name: 'Vault', encrypted: true },
-      )
-    ).scope.id;
-    const ada = await computer('ada', seed.user.token);
-    const lab = await computer('lin', lin.token);
-
-    // Ada writes a page in the teamspace (and one outside it); her first sync makes its key.
-    ada.app.place('plans', vault);
-    ada.app.doc('plans').getText('t').insert(0, 'Gripper torque limits');
-    ada.app.doc('notes').getText('t').insert(0, 'Lunch at noon');
-    await until(async () => (await ada.status()).pending >= 2, 'pending on Ada’s hub');
-    const sent = await ada.syncNow();
-    expect(sent).toMatchObject({ pending: 0, error: null });
-    expect(sent.e2e).toMatchObject({ waiting: [], held: 0, broken: 0, error: null });
-
-    // The server has only sealed bytes for the teamspace's page; the other page is plain.
-    const stored = await serverCopy(seed.user.token, 'plans');
-    expect(stored.length).toBeGreaterThan(0);
-    expect(stored.every((u) => u[0] === 0xb1 && !contains(u, 'Gripper'))).toBe(true);
-    expect((await serverCopy(seed.user.token, 'notes')).some((u) => contains(u, 'Lunch'))).toBe(
-      true,
-    );
-
-    // Lin's computer syncs: the plain page arrives; the sealed one waits for a key.
-    const first = await lab.syncNow();
-    await until(() => lab.app.text('notes') === 'Lunch at noon', 'plain page on Lin’s computer');
-    expect(first.e2e).toMatchObject({ waiting: [vault] });
-    expect(first.e2e!.locked).toBeGreaterThan(0);
-    expect(lab.app.text('plans')).toBe('');
-
-    // Ada's next sync hands the key to Lin's device; Lin's next sync opens what waited.
-    await ada.syncNow();
-    const second = await lab.syncNow();
-    await until(() => lab.app.text('plans') === 'Gripper torque limits', 'opened on Lin’s');
-    expect((await lab.status()).e2e).toMatchObject({ waiting: [], locked: 0, broken: 0 });
-    expect(second.error).toBeNull();
-
-    // And back: Lin's edit goes sealed, and reaches Ada.
-    lab.app.doc('plans').getText('t').insert(0, 'v2: ');
-    await until(async () => (await lab.status()).pending > 0, 'pending on Lin’s hub');
-    await lab.syncNow();
-    await ada.syncNow();
-    await until(
-      () => ada.app.text('plans') === 'v2: Gripper torque limits',
-      'Lin’s edit on Ada’s computer',
-    );
-    expect(
-      (await serverCopy(seed.user.token, 'plans')).some(
-        (u) => contains(u, 'v2') || contains(u, 'Gripper'),
-      ),
-    ).toBe(false);
-
-    // An attachment on the teamspace's page goes up sealed (its name inside); Lin's hub
-    // fetches it from the server when his app asks, opens it, and checks it.
-    const bytes = new Uint8Array(200_000).map((_, i) => (i * 7) % 251);
-    const fileId = `${createHash('sha256').update(bytes).digest('hex')}.pdf`;
-    expect((await ada.putFile(fileId, bytes, 'Torque curves.pdf', 'application/pdf')).status).toBe(
-      201,
-    );
-    ada.app.doc('plans').getMap('files').set('curves', fileId);
-    await until(async () => (await ada.status()).pending > 0, 'file reference pending');
-    expect(await ada.syncNow()).toMatchObject({ files: 1, error: null });
-    // The server never got it under its plain id.
-    const plainOnServer = await fetch(
-      `${server.base}/api/workspaces/${seed.workspaceId}/files/${fileId}`,
-      { headers: { authorization: `Bearer ${seed.user.token}` } },
-    );
-    expect(plainOnServer.status).toBe(404);
-    await lab.syncNow();
-    await until(() => lab.app.doc('plans').getMap('files').get('curves') === fileId, 'reference');
-    const fetched = await lab.getFile(fileId);
-    expect(fetched.status).toBe(200);
-    expect(Buffer.from(await fetched.arrayBuffer()).equals(Buffer.from(bytes))).toBe(true);
-    expect(decodeURIComponent(fetched.headers.get('x-file-name')!)).toBe('Torque curves.pdf');
-    expect(fetched.headers.get('content-type')).toBe('application/pdf');
-
-    // Lin loses the teamspace: Ada's next sync makes a new key (Lin's device never gets it),
-    // and what Ada writes after is sealed under it.
-    await api(
-      'PUT',
-      `/api/workspaces/${seed.workspaceId}/scopes/${vault}/access`,
-      seed.user.token,
-      { principal: 'workspace', role: null },
-    );
-    ada.app.doc('plans').getText('t').insert(0, 'v3: ');
-    await until(async () => (await ada.status()).pending > 0, 'pending on Ada’s hub');
-    expect(await ada.syncNow()).toMatchObject({ pending: 0, error: null });
-    const devices = await api<{ devices: { id: string }[] }>(
-      'GET',
-      '/api/devices',
-      seed.user.token,
-    );
-    const keys = await api<{ epoch: number; envelopes: { epoch: number }[] }>(
-      'GET',
-      `/api/workspaces/${seed.workspaceId}/scopes/${vault}/keys?device=${devices.devices[0]!.id}`,
-      seed.user.token,
-    );
-    expect(keys.epoch).toBe(2);
-    expect(keys.envelopes.map((e) => e.epoch).sort()).toEqual([1, 2]);
-    expect((await lab.syncNow()).error).toBeNull();
-    expect(await serverCopy(lin.token, 'plans')).toEqual([]);
-  }, 180_000);
-});
+        { principal: 'workspace', role: null },
+      );
+      ada.app.doc('plans').getText('t').insert(0, 'v3: ');
+      await until(async () => (await ada.status()).pending > 0, 'pending on Ada’s hub');
+      expect(await ada.syncNow()).toMatchObject({ pending: 0, error: null });
+      const devices = await api<{ devices: { id: string }[] }>(
+        'GET',
+        '/api/devices',
+        seed.user.token,
+      );
+      const keys = await api<{ epoch: number; envelopes: { epoch: number }[] }>(
+        'GET',
+        `/api/workspaces/${seed.workspaceId}/scopes/${vault}/keys?device=${devices.devices[0]!.id}`,
+        seed.user.token,
+      );
+      expect(keys.epoch).toBe(2);
+      expect(keys.envelopes.map((e) => e.epoch).sort()).toEqual([1, 2]);
+      expect((await lab.syncNow()).error).toBeNull();
+      expect(await serverCopy(lin.token, 'plans')).toEqual([]);
+    }, 180_000);
+  },
+);

@@ -1,9 +1,21 @@
 # syntax=docker/dockerfile:1
 # Build from the repository root: docker build -f apps/server/Dockerfile .
 
-# The build makes JavaScript bundles only (no native modules), and Go cross-compiles, so both
-# run on the builder's own platform; only the small final stage is made per platform
-# (linux/amd64, linux/arm64).
+# The build makes JavaScript bundles only (no native modules), Go cross-compiles and the
+# secure core's WebAssembly is the same everywhere, so all run on the builder's own platform;
+# only the small final stage is made per platform (linux/amd64, linux/arm64).
+
+# The secure core's WebAssembly (native/, browser target) for the web app's encrypted
+# teamspaces; the browser fetches it only once someone has one.
+FROM --platform=$BUILDPLATFORM rust:1.89-bookworm AS wasm
+RUN rustup target add wasm32-unknown-unknown \
+    && cargo install wasm-bindgen-cli --version 0.2.130 --locked
+WORKDIR /src/native
+COPY native ./
+RUN cargo build -p ws-wasm --target wasm32-unknown-unknown --release --locked \
+    && wasm-bindgen --target web --out-dir /out/wasm-web \
+       target/wasm32-unknown-unknown/release/ws_wasm.wasm
+
 FROM --platform=$BUILDPLATFORM node:22-bookworm-slim AS build
 WORKDIR /src
 RUN corepack enable
@@ -13,6 +25,7 @@ COPY packages packages
 COPY apps/server apps/server
 COPY apps/web apps/web
 RUN pnpm install --frozen-lockfile --filter "@workspace/server..." --filter "@workspace/web..." --ignore-scripts
+COPY --from=wasm /out/wasm-web packages/native/dist/wasm-web
 # The maintainers' installed-app OAuth clients (docs/oauth-apps.md), from the release's secrets:
 # BuildKit secrets, so they're in no layer, build argument or image history (the bundle has
 # them, as any installed app's client does). Without them the image still builds, with none.
