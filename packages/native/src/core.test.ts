@@ -61,6 +61,12 @@ for (const [name, core] of cores) {
       const sealed = ws.sealUpdate(ada, key, 'ws', 'doc', enc('hello'));
       expect(ws.verifyUpdate('ws', 'doc', sealed).epoch).toBe(0);
       expect(dec(ws.openUpdate(ring, 'ws', 'doc', sealed).update)).toBe('hello');
+      const { header } = ws.openUpdate(ring, 'ws', 'doc', sealed);
+      expect(header.scope).toBe(key.scope);
+      expect(header.epoch).toBe(key.epoch);
+      expect(Array.from(header.author)).toEqual(
+        Array.from(ws.verifyUpdate('ws', 'doc', sealed).author),
+      );
       // Moved to another doc: refused, with a code the app can act on.
       try {
         ws.verifyUpdate('ws', 'other', sealed);
