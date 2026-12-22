@@ -179,6 +179,8 @@ export function e2eRoutes(app: FastifyInstance, ctx: ServerContext): E2eKeys {
         const { device, created } = await store.e2e.addDevice(userId, publicKeys, name);
         if (created) {
           await tellUser(userId, { e2e: 'device', deviceId: device.id, name, revoked: false });
+          // Teammates' devices hand it the keys of the encrypted teamspaces it may read.
+          for (const w of await store.workspacesOf(userId)) await keys.askHandout(w.id, userId);
         }
         return reply.code(created ? 201 : 200).send({ device: view(device) });
       } catch (error) {

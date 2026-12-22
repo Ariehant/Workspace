@@ -50,6 +50,25 @@ export class E2eKeys {
       lost.add(scopeId);
     }
     await this.needRotation(workspaceId, [...lost]);
+    // Someone may have been given a scope: its holders hand its key to their devices.
+    await this.askHandout(workspaceId);
+  }
+
+  /**
+   * Ask the holders of encrypted scopes' current keys to hand them to devices that need
+   * them (`keys`): those of everyone who may read them, or of `userId` only (a new device).
+   * Holders' devices online check who's waiting (`GET …/pending-devices`) and hand over.
+   */
+  async askHandout(workspaceId: string, userId?: string): Promise<void> {
+    const holders = await this.ctx.store.e2e.holdersIn(workspaceId);
+    if (holders.length === 0) return;
+    const access = await this.ctx.access.workspace(workspaceId);
+    const byScope = new Map<string, string[]>();
+    for (const h of holders) byScope.set(h.scopeId, [...(byScope.get(h.scopeId) ?? []), h.userId]);
+    for (const [scopeId, holding] of byScope) {
+      if (userId && !atLeast(access.roles(userId).get(scopeId), 'view')) continue;
+      this.signal(workspaceId, holding, { e2e: 'keys', scopeId });
+    }
   }
 
   /** These scopes need a new key: mark them, and tell who can make it. */

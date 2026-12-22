@@ -402,7 +402,10 @@ export class SyncService {
     const path =
       request.path === 'me' || request.path.startsWith('me/') || request.path === 'config'
         ? `/api/auth/${request.path}`
-        : request.path.startsWith('unsplash/') || request.path.startsWith('agents/connections')
+        : request.path.startsWith('unsplash/') ||
+            request.path.startsWith('agents/connections') ||
+            request.path === 'devices' ||
+            request.path.startsWith('devices/')
           ? `/api/${request.path}`
           : `/api/workspaces/${config.workspaceId}/${request.path}`;
     try {
@@ -484,6 +487,8 @@ export class SyncService {
         this.syncing !== null ||
         (viaHub && state === 'live' && (!!this.hubStatus?.syncing || this.hubBehind())),
       scopes: config ? (store.getSetting<SyncScope[]>(SYNC_ACCESS) ?? null) : null,
+      // Encrypted teamspaces go through the hub (null: this computer can't open them).
+      e2e: viaHub ? (this.hubStatus?.e2e ?? null) : null,
       servers: this.savedServers(),
     };
   }

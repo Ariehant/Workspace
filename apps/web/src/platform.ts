@@ -464,13 +464,24 @@ export function createWebPlatform(options: {
         return () => void notificationListeners.delete(listener);
       },
     },
+    ...(e2e
+      ? {
+          e2e: {
+            get: async () => e2e.status(),
+            onChange: (listener: (status: ReturnType<WebE2e['status']>) => void) =>
+              e2e.onChange(() => listener(e2e.status())),
+          },
+        }
+      : {}),
     team: {
       request: (method, path, body) =>
         api(
           method,
           path === 'me' || path.startsWith('me/') || path === 'config'
             ? `/api/auth/${path}`
-            : path.startsWith('agents/connections')
+            : path.startsWith('agents/connections') ||
+                path === 'devices' ||
+                path.startsWith('devices/')
               ? `/api/${path}`
               : `/api/workspaces/${workspace.id}/${path}`,
           body,

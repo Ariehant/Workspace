@@ -8,6 +8,16 @@ import type { DatabaseRules } from '@workspace/database';
 import { useMemo } from 'react';
 import type { AutomationRun, Platform, SyncInfo, TeamPlatform } from './platform';
 
+/** One of the person's devices (a computer's hub, a browser) for encrypted teamspaces. */
+export interface DeviceInfo {
+  id: string;
+  name: string;
+  /** To compare with what the device itself shows (the same code: the same keys). */
+  safetyCode: string;
+  createdAt: number;
+  revokedAt: number | null;
+}
+
 export interface MemberInfo {
   id: string;
   name: string;
@@ -422,7 +432,12 @@ export function teamApi(team: TeamPlatform) {
       visibility?: ScopeVisibility;
       joinRole?: ScopeRole;
       everyone?: ScopeRole | null;
+      /** End-to-end encrypted (only where the server allows it; can't be changed later). */
+      encrypted?: boolean;
     }) => r<{ scope: ScopeDetails }>('POST', 'teamspaces', input),
+    // This person's devices (encrypted teamspaces): their safety codes, and revoking one.
+    devices: () => r<{ devices: DeviceInfo[] }>('GET', 'devices'),
+    revokeDevice: (id: string) => r<unknown>('DELETE', `devices/${id}`),
     updateScope: (
       id: string,
       change: Partial<
@@ -694,6 +709,8 @@ export function teamApi(team: TeamPlatform) {
     ) => r<{ ok: true }>('POST', `mail/accounts/${account}/send`, message),
     // AI apps over MCP: where they connect, one's own connections, and the workspace's switch.
     mcpUrl: async () => (await r<{ mcpUrl?: string }>('GET', 'config')).mcpUrl ?? null,
+    /** The server's public settings (what it allows). */
+    config: () => r<{ e2eTeamspaces?: boolean }>('GET', 'config'),
     agentConnections: () => r<{ connections: AgentConnectionInfo[] }>('GET', 'agents/connections'),
     disconnectAgent: (id: string) => r<{ ok: true }>('DELETE', `agents/connections/${id}`),
     agentsAllowed: () => r<{ allowed: boolean; canChange: boolean }>('GET', 'agents'),
