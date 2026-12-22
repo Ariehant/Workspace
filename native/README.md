@@ -5,8 +5,8 @@ Rust, Go and (where speed demands it) C/C++. It has none of main's files or hist
 part is ready, it is copied into main as `native/` and the TypeScript app calls it through
 napi-rs (desktop, hub), WASM (web), or as a process (the SSH gateway).
 
-- [Threat model](docs/threat-model.md): who this defends against, and what it doesn't promise.
-- [E2E design](docs/e2e-design.md): keys, envelopes, updates, files, epochs.
+- [Threat model](../docs/native/threat-model.md): who this defends against, and what it doesn't promise.
+- [E2E design](../docs/native/e2e-design.md): keys, envelopes, updates, files, epochs.
 
 ## Status
 

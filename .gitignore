@@ -11,3 +11,6 @@ playwright-report/
 # Performance runs (packages/perf)
 perf-results.json
 perf-baseline.json
+
+# Native core (native/)
+target/
