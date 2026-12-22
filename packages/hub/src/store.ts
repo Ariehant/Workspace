@@ -34,6 +34,15 @@ CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 ) WITHOUT ROWID;
+-- Sealed updates from the server with no key here yet (encrypted teamspaces): opened and
+-- moved into the log once a key arrives.
+CREATE TABLE IF NOT EXISTS sealed_inbox (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  workspace_id TEXT NOT NULL,
+  doc_id TEXT NOT NULL,
+  data BLOB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS sealed_inbox_ws ON sealed_inbox (workspace_id, id);
 CREATE TABLE IF NOT EXISTS doc_scopes (
   workspace_id TEXT NOT NULL,
   doc_id TEXT NOT NULL,
@@ -287,7 +296,13 @@ export class HubStore implements LogStore {
     if (docIds.length === 0) return;
     this.transaction(() => {
       const drop = this.db.prepare('DELETE FROM updates WHERE workspace_id = ? AND doc_id = ?');
-      for (const docId of docIds) drop.run(workspaceId, docId);
+      const dropLocked = this.db.prepare(
+        'DELETE FROM sealed_inbox WHERE workspace_id = ? AND doc_id = ?',
+      );
+      for (const docId of docIds) {
+        drop.run(workspaceId, docId);
+        dropLocked.run(workspaceId, docId);
+      }
     });
   }
 
@@ -371,18 +386,90 @@ export class HubStore implements LogStore {
     ).map((r) => ({ seq: r.seq, docId: r.doc_id, data: r.data, deviceId: r.device_id }));
   }
 
-  unsentCount(workspaceId: string): number {
+  /** How many rows made here the server doesn't have yet (from `fromSeq` on, if given). */
+  unsentCount(workspaceId: string, fromSeq = 0): number {
     const { pushedSeq } = this.upstream(workspaceId);
     const row = this.db
       .prepare(
         `SELECT count(*) AS n FROM updates
          WHERE workspace_id = ? AND seq > ? AND (device_id IS NULL OR device_id <> ?)`,
       )
-      .get(workspaceId, pushedSeq, FROM_SERVER) as { n: number };
+      .get(workspaceId, Math.max(pushedSeq, fromSeq - 1), FROM_SERVER) as { n: number };
     return row.n;
   }
 
+  /** Some rows of the log, by seq (those still there). */
+  rowsAt(
+    workspaceId: string,
+    seqs: readonly number[],
+  ): { seq: number; docId: string; data: Uint8Array }[] {
+    const get = this.db.prepare(
+      'SELECT seq, doc_id, data FROM updates WHERE workspace_id = ? AND seq = ?',
+    );
+    const out: { seq: number; docId: string; data: Uint8Array }[] = [];
+    for (const seq of seqs) {
+      const row = get.get(workspaceId, seq) as
+        { seq: number; doc_id: string; data: Uint8Array } | undefined;
+      if (row) out.push({ seq: row.seq, docId: row.doc_id, data: row.data });
+    }
+    return out;
+  }
+
+  // --- Sealed updates with no key yet (encrypted teamspaces) ---------------------------------
+
+  keepLocked(workspaceId: string, items: readonly { docId: string; data: Uint8Array }[]): void {
+    if (items.length === 0) return;
+    this.transaction(() => {
+      const add = this.db.prepare(
+        'INSERT INTO sealed_inbox (workspace_id, doc_id, data) VALUES (?, ?, ?)',
+      );
+      for (const item of items) add.run(workspaceId, item.docId, item.data);
+    });
+  }
+
+  /** The oldest locked updates after `afterId`, at most `limit`. */
+  locked(
+    workspaceId: string,
+    afterId: number,
+    limit: number,
+  ): { id: number; docId: string; data: Uint8Array }[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT id, doc_id, data FROM sealed_inbox WHERE workspace_id = ? AND id > ?
+           ORDER BY id LIMIT ?`,
+        )
+        .all(workspaceId, afterId, limit) as { id: number; doc_id: string; data: Uint8Array }[]
+    ).map((r) => ({ id: r.id, docId: r.doc_id, data: r.data }));
+  }
+
+  dropLocked(workspaceId: string, ids: readonly number[]): void {
+    if (ids.length === 0) return;
+    this.transaction(() => {
+      const drop = this.db.prepare('DELETE FROM sealed_inbox WHERE workspace_id = ? AND id = ?');
+      for (const id of ids) drop.run(workspaceId, id);
+    });
+  }
+
+  lockedCount(workspaceId: string): number {
+    return (
+      this.db
+        .prepare('SELECT count(*) AS n FROM sealed_inbox WHERE workspace_id = ?')
+        .get(workspaceId) as { n: number }
+    ).n;
+  }
+
   /** The scope an app named for a new doc (the server needs it to place the doc). */
+  /** Record a doc's scope as its sealed updates prove it (signed by a member's device). */
+  learnDocScope(workspaceId: string, docId: string, scope: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO doc_scopes (workspace_id, doc_id, scope) VALUES (?, ?, ?)
+         ON CONFLICT (workspace_id, doc_id) DO UPDATE SET scope = excluded.scope`,
+      )
+      .run(workspaceId, docId, scope);
+  }
+
   setDocScope(workspaceId: string, docId: string, scope: string): void {
     this.db
       .prepare(

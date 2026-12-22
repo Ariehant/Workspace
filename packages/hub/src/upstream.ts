@@ -26,6 +26,8 @@ import {
   type TransferSnapshot,
 } from '@workspace/sync';
 import WebSocket from 'ws';
+import type { E2eApi } from '@workspace/native/e2e-keys';
+import { secureCoreAvailable, UpstreamE2e, type E2eStatus } from './e2e';
 import { credentialUrlProblem, fetchWithCredentials } from './secure-url';
 import type { HubFileInfo, HubStore } from './store';
 
@@ -35,6 +37,12 @@ export interface UpstreamLink {
   token: string;
   /** This computer's device id on the server. */
   deviceId: string;
+  /**
+   * This computer's device secret for encrypted teamspaces (64 bytes; the app keeps it in
+   * the OS's secret store, and passes it here, kept in memory only), and its name.
+   */
+  deviceSecret?: Uint8Array;
+  deviceName?: string;
 }
 
 export interface SyncSummary {
@@ -58,6 +66,8 @@ export interface UpstreamStatus {
   error: string | null;
   /** Attachments going to and coming from the server, in order (`TransferQueue`). */
   transfers: TransferSnapshot;
+  /** Encrypted teamspaces on this computer (null when it can't use them). */
+  e2e: E2eStatus | null;
 }
 
 /** Changes of the server's access to pass on to the apps here. */
@@ -75,6 +85,19 @@ export class UpstreamError extends Error {
     message: string,
   ) {
     super(message);
+  }
+}
+
+/** The device id of changes sent again after the server refused them (`UpstreamE2e.denied`). */
+const RESEND_DEVICE = 'hub-resend';
+
+/** A notification that teamspace keys moved (`E2eSignal` in @workspace/core). */
+function keysMoved(payload: string): boolean {
+  try {
+    const signal = JSON.parse(payload) as { e2e?: unknown };
+    return signal.e2e === 'keys' || signal.e2e === 'rotate' || signal.e2e === 'epoch';
+  } catch {
+    return false;
   }
 }
 
@@ -104,6 +127,8 @@ export class Upstream {
     ready: (request) => request.direction === 'down' || this.filesMayGo(request.group ?? ''),
   });
   private readonly uploadInfo = new Map<string, HubFileInfo>();
+  /** Encrypted teamspaces, per workspace (when the app gave a device secret). */
+  private readonly e2e = new Map<string, UpstreamE2e>();
 
   constructor(
     private readonly store: HubStore,
@@ -120,6 +145,27 @@ export class Upstream {
     this.store.ensureWorkspace(workspaceId);
     this.store.setUpstream(workspaceId, link.server);
     this.links.set(workspaceId, link);
+    const secret = link.deviceSecret;
+    const e2e = this.e2e.get(workspaceId);
+    if (!secret || secret.byteLength !== 64 || !secureCoreAvailable()) {
+      this.e2e.delete(workspaceId);
+    } else if (
+      !e2e ||
+      before?.server !== link.server ||
+      !Buffer.from(before.deviceSecret ?? []).equals(Buffer.from(secret))
+    ) {
+      this.e2e.set(
+        workspaceId,
+        new UpstreamE2e(
+          this.store,
+          workspaceId,
+          secret,
+          link.deviceName ?? 'Desktop',
+          this.e2eApi(workspaceId),
+          this.log,
+        ),
+      );
+    }
     if (this.auto && (!before || before.token !== link.token || before.server !== link.server)) {
       this.live.get(workspaceId)?.stop();
       this.live.delete(workspaceId);
@@ -130,6 +176,7 @@ export class Upstream {
   /** Forget the server for now (the app paused syncing): nothing is sent or fetched until it links again. */
   unlink(workspaceId: string): void {
     this.links.delete(workspaceId);
+    this.e2e.delete(workspaceId);
     this.live.get(workspaceId)?.stop();
     this.live.delete(workspaceId);
     this.transfers.cancel(workspaceId);
@@ -149,7 +196,71 @@ export class Upstream {
       lastSyncedAt: state.lastSyncedAt,
       error: this.errors.get(workspaceId) ?? null,
       transfers: this.transfers.snapshot(workspaceId),
+      e2e: this.e2e.get(workspaceId)?.status(this.scopesOf(workspaceId)) ?? null,
     };
+  }
+
+  private scopesOf(workspaceId: string): AccessScope[] {
+    return (this.store.upstream(workspaceId).scopes as AccessScope[] | null) ?? [];
+  }
+
+  /** Changes made here that can go now (not those waiting for a teamspace key). */
+  private sendable(workspaceId: string, oversized: number): number {
+    const heldFrom = this.e2e.get(workspaceId)?.heldFrom ?? null;
+    const held = heldFrom === null ? 0 : this.store.unsentCount(workspaceId, heldFrom);
+    return this.store.unsentCount(workspaceId) - oversized - held;
+  }
+
+  /** The server's key routes, with this workspace's link (`E2eKeys`). */
+  private e2eApi(workspaceId: string): E2eApi {
+    return {
+      request: async <T>(method: string, path: string, body?: unknown) => {
+        const link = this.links.get(workspaceId);
+        if (!link) throw new UpstreamError('not_linked', 'Sign in to the server first.');
+        const response = await fetchWithCredentials(fetch, `${link.server}${path}`, {
+          method,
+          headers: {
+            authorization: `Bearer ${link.token}`,
+            ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+          },
+          body: body === undefined ? undefined : JSON.stringify(body),
+          signal: AbortSignal.timeout(TIMEOUT_MS),
+        });
+        const text = await response.text();
+        let parsed: unknown = {};
+        try {
+          parsed = text ? JSON.parse(text) : {};
+        } catch {
+          // Not JSON: the status says enough.
+        }
+        return { status: response.status, body: parsed as T };
+      },
+    };
+  }
+
+  /**
+   * Bring a workspace's teamspace keys up to date (after access changed, or the server said
+   * keys moved), add what that opened to the log, and send what was waiting for a key.
+   */
+  private refreshKeys(workspaceId: string): Promise<void> {
+    const e2e = this.e2e.get(workspaceId);
+    if (!e2e) return Promise.resolve();
+    return e2e
+      .refresh(this.scopesOf(workspaceId))
+      .then(async (opened) => {
+        await this.fromServer(workspaceId, opened);
+        this.live.get(workspaceId)?.flush();
+      })
+      .catch((error: unknown) => this.log(`e2e ${workspaceId}: ${String(error)}`));
+  }
+
+  private fromServer(workspaceId: string, items: { docId: string; update: Uint8Array }[]) {
+    return items.length > 0
+      ? this.sync.appendFromServer(
+          workspaceId,
+          items.map((i) => ({ docId: i.docId, data: i.update })),
+        )
+      : Promise.resolve([]);
   }
 
   /** A live link (auto mode) connected and still taking the server's changes. */
@@ -231,10 +342,10 @@ export class Upstream {
             reject(new UpstreamError('failed', 'The sync took too long.'));
             return;
           }
-          if (client.state.state !== 'live') return;
+          if (client.state.state !== 'live' || this.e2e.get(workspaceId)?.busy) return;
           // Changes made here meanwhile go too.
           client.flush();
-          if (this.store.unsentCount(workspaceId) - oversized <= 0) {
+          if (this.sendable(workspaceId, oversized) <= 0) {
             clearInterval(timer);
             resolve();
           }
@@ -278,20 +389,20 @@ export class Upstream {
     onOversized: () => void,
   ): SyncClient {
     const { store, sync } = this;
+    const e2e = () => this.e2e.get(workspaceId);
+    // Sealed docs come in bundles: opened here (`UpstreamE2e`), or never sent at all.
     const fromServer = (items: { docId: string; update: Uint8Array }[]) =>
-      items.length > 0
-        ? sync.appendFromServer(
-            workspaceId,
-            items.map((i) => ({ docId: i.docId, data: i.update })),
-          )
-        : Promise.resolve([]);
-    const scopes = () => (store.upstream(workspaceId).scopes as AccessScope[] | null) ?? [];
+      this.fromServer(workspaceId, e2e()?.open(items) ?? items);
+    const scopes = () => this.scopesOf(workspaceId);
     const clientStore: ClientStore = {
       cursor: () => store.upstream(workspaceId).cursor,
-      pending: (limit) =>
-        store
-          .unsent(workspaceId, limit)
-          .map((row) => ({ localId: row.seq, docId: row.docId, update: row.data })),
+      pending: (limit) => {
+        const rows = store.unsent(workspaceId, limit);
+        const sealing = e2e();
+        return sealing
+          ? sealing.seal(rows, scopes())
+          : rows.map((row) => ({ localId: row.seq, docId: row.docId, update: row.data }));
+      },
       acknowledge: (ids) => {
         if (ids.length === 0) return;
         store.setPushed(workspaceId, Math.max(...ids));
@@ -306,11 +417,22 @@ export class Upstream {
       },
       denied: (items) => {
         this.log(`server refused ${items.length} change(s) in ${workspaceId}`);
+        if (e2e()?.denied(items, scopes())) void this.refreshKeys(workspaceId);
       },
       // The server's copy of a doc it refused changes to: it replaces this computer's, here
-      // and in the apps (which keep the refused changes in the page's history).
-      reset: (docId, state) => {
-        store.replaceDoc(workspaceId, docId, state);
+      // and in the apps (which keep the refused changes in the page's history). In an
+      // encrypted teamspace, changes refused for an old key go again on top.
+      reset: async (docId, state) => {
+        const sealing = e2e();
+        store.replaceDoc(workspaceId, docId, sealing ? sealing.resetState(docId, state) : state);
+        const again = sealing?.takeResend(docId) ?? [];
+        if (again.length > 0) {
+          await sync.appendAs(
+            workspaceId,
+            again.map((data) => ({ docId, data })),
+            RESEND_DEVICE,
+          );
+        }
         sync.notify(workspaceId);
         this.onAccess(workspaceId, { reset: [docId] });
       },
@@ -323,15 +445,25 @@ export class Upstream {
       },
       setAccess: (next) => {
         store.setScopes(workspaceId, next);
+        const sealing = e2e();
+        if (sealing) sealing.accessSeen = true;
         this.onAccess(workspaceId, { scopes: next });
+        void this.refreshKeys(workspaceId);
       },
       knownScopes: () => scopes().map((s) => s.id),
       scopeOf: (docId) => store.docScope(workspaceId, docId),
     };
     const url = `${link.server.replace(/^http/, 'ws')}/api/sync/${workspaceId}`;
-    return new SyncClient({
+    const fresh = e2e();
+    if (fresh) fresh.accessSeen = false;
+    const client: SyncClient = new SyncClient({
       store: clientStore,
       deviceId: link.deviceId,
+      // Encrypted teamspaces only with a device to seal with (else the server hides them).
+      sealedDocs: this.e2e.has(workspaceId),
+      onNotify: (payload) => {
+        if (keysMoved(payload)) void this.refreshKeys(workspaceId);
+      },
       backoff: { minMs: 1_000, maxMs: 30_000 },
       onOversized,
       onServerBehind: () => {
@@ -371,6 +503,14 @@ export class Upstream {
         return { send: (data) => ws.send(data), close: () => ws.close() };
       },
     });
+    // Each connection gets the scopes anew (see `UpstreamE2e.accessSeen`).
+    client.onStatus((status) => {
+      const sealing = e2e();
+      if (sealing && status.state !== 'live' && status.state !== 'catching-up') {
+        sealing.accessSeen = false;
+      }
+    });
+    return client;
   }
 
   // --- Attachments --------------------------------------------------------------------------
@@ -387,7 +527,7 @@ export class Upstream {
     if (!live || this.running.has(workspaceId)) return true;
     return (
       live.state.state === 'live' &&
-      this.store.unsentCount(workspaceId) - (this.oversized.get(workspaceId) ?? 0) <= 0
+      this.sendable(workspaceId, this.oversized.get(workspaceId) ?? 0) <= 0
     );
   }
 

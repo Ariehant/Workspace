@@ -683,6 +683,9 @@ importers:
       '@workspace/mcp':
         specifier: workspace:*
         version: link:../mcp
+      '@workspace/native':
+        specifier: workspace:*
+        version: link:../native
       '@workspace/sync':
         specifier: workspace:*
         version: link:../sync
