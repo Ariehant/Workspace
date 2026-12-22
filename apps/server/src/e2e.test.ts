@@ -510,4 +510,47 @@ describe('encrypted teamspaces', () => {
       ).status,
     ).toBe(400);
   });
+
+  it('sealed attachments: uploaded to a teamspace you can edit, read by its readers only', async () => {
+    const w = await world();
+    const { scopeId } = await vault(w);
+    const fileId = `e2e-${'ab'.repeat(32)}`;
+    const ciphertext = Buffer.from('not readable by the server');
+    const upload = (token: string, scope: string | undefined, id = fileId) =>
+      w.app.inject({
+        method: 'PUT',
+        url: `/api/workspaces/${w.ws}/files/${id}`,
+        payload: ciphertext,
+        headers: {
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/octet-stream',
+          'x-file-name': 'payroll.pdf',
+          ...(scope ? { 'x-scope-id': scope } : {}),
+        },
+      });
+    // No (or a plain) teamspace named: refused.
+    expect((await upload(w.ada.token, undefined)).statusCode).toBe(403);
+    const access = await w.call('GET', `/api/workspaces/${w.ws}/scopes`, w.ada.token);
+    const plain = access.body.scopes.find(
+      (s: { encrypted: boolean; kind: string }) => s.kind === 'teamspace' && !s.encrypted,
+    ).id;
+    expect((await upload(w.ada.token, plain)).statusCode).toBe(403);
+    // No hash check (it's a keyed hash of what's inside), and no name kept.
+    const ok = await upload(w.ada.token, scopeId);
+    expect(ok.statusCode).toBe(201);
+    expect((await w.store.getFile(w.ws, fileId))?.name).toBe('Encrypted file');
+    const get = (token: string) =>
+      w.app.inject({
+        url: `/api/workspaces/${w.ws}/files/${fileId}`,
+        headers: { authorization: `Bearer ${token}` },
+      });
+    expect((await get(w.mo.token)).body).toBe(ciphertext.toString());
+    // Mo loses access: the file is gone for him.
+    await w.call('PUT', `/api/workspaces/${w.ws}/scopes/${scopeId}/access`, w.ada.token, {
+      principal: 'workspace',
+      role: null,
+    });
+    expect((await get(w.mo.token)).statusCode).toBe(404);
+    expect((await get(w.ada.token)).statusCode).toBe(200);
+  });
 });
