@@ -33,10 +33,12 @@ export const isEncrypted = (scope: { flags?: number }) => ((scope.flags ?? 0) & 
 export interface Opened {
   /** The Yjs updates inside, in order. */
   updates: Uint8Array[];
-  /** How many couldn't be opened yet (no key for their epoch). */
-  locked: number;
+  /** Sealed updates with no key here yet (for their epoch): keep them, and try again later. */
+  locked: Uint8Array[];
   /** How many were refused (forged, bound elsewhere, broken). */
   broken: number;
+  /** The scope they're sealed in (signed, and bound to this doc), if any could be checked. */
+  scope: string | null;
 }
 
 interface KeysResponse {
@@ -274,9 +276,12 @@ export class E2eKeys {
     return plain(this.core.sealUpdate(this.device, key, this.workspaceId, docId, update));
   }
 
-  /** Open a sealed doc's bytes from the server (a bundle, or one sealed update). */
+  /**
+   * Open a sealed doc's bytes from the server: a bundle (`0xB1 | u32 count | (u32 len |
+   * sealed)*`, how the server always sends them), or one sealed update (as kept locked).
+   */
   open(docId: string, data: Uint8Array): Opened {
-    const result: Opened = { updates: [], locked: 0, broken: 0 };
+    const result: Opened = { updates: [], locked: [], broken: 0, scope: null };
     let items: Uint8Array[];
     try {
       items = this.core.unbundle(data);
@@ -286,19 +291,39 @@ export class E2eKeys {
     }
     for (const sealed of items) {
       try {
-        result.updates.push(
-          plain(this.core.openUpdate(this.ring, this.workspaceId, docId, sealed).update),
-        );
+        const opened = this.core.openUpdate(this.ring, this.workspaceId, docId, sealed);
+        result.updates.push(plain(opened.update));
+        result.scope ??= opened.header.scope;
       } catch (error) {
-        if (errorCode(error) === 'WS_NO_KEY') result.locked++;
-        else result.broken++;
+        if (errorCode(error) !== 'WS_NO_KEY') {
+          result.broken++;
+          continue;
+        }
+        // No key yet: still check it's genuine (signed, for this doc) before keeping it.
+        try {
+          result.scope ??= this.core.verifyUpdate(this.workspaceId, docId, sealed).scope;
+          result.locked.push(plain(sealed));
+        } catch {
+          result.broken++;
+        }
       }
     }
     return result;
   }
 
-  /** Does `data` look like sealed bytes (a bundle, or a sealed update's version byte)? */
-  static looksSealed(data: Uint8Array): boolean {
-    return data[0] === 0xb1;
+  /** Is a key refresh running (sealing waits for it: the epoch may be about to change)? */
+  get busy(): boolean {
+    return this.refreshing !== null;
+  }
+
+  /** Is `data` a bundle of sealed updates (how the server sends a sealed doc)? */
+  isBundle(data: Uint8Array): boolean {
+    if (data[0] !== 0xb1) return false;
+    try {
+      this.core.unbundle(data);
+      return true;
+    } catch {
+      return false;
+    }
   }
 }

@@ -123,15 +123,19 @@ for (const [name, core] of cores) {
       expect(lin.canSeal('s1')).toBe(true);
 
       const sealed = ada.seal('page', 's1', Uint8Array.of(7, 7))!;
-      expect(E2eKeys.looksSealed(sealed)).toBe(false); // one sealed update, not a bundle
+      expect(lin.isBundle(sealed)).toBe(false); // one sealed update, not a bundle
+      expect(lin.isBundle(Uint8Array.of(0xb1, 0, 0))).toBe(false);
       const bundle = new c.Bundler();
       bundle.push(sealed);
       bundle.push(lin.seal('page', 's1', Uint8Array.of(8))!);
-      const opened = lin.open('page', bundle.finish());
+      const both = bundle.finish();
+      expect(lin.isBundle(both)).toBe(true);
+      const opened = lin.open('page', both);
       expect(opened).toEqual({
         updates: [Uint8Array.of(7, 7), Uint8Array.of(8)],
-        locked: 0,
+        locked: [],
         broken: 0,
+        scope: 's1',
       });
       // Bound to its doc: under another doc id it's refused.
       expect(lin.open('other', sealed).broken).toBe(1);
@@ -155,7 +159,7 @@ for (const [name, core] of cores) {
       const after = ada.seal('page', 's1', Uint8Array.of(2))!;
       // Lin still reads the old, not the new.
       expect(lin.open('page', before).updates).toHaveLength(1);
-      expect(lin.open('page', after)).toMatchObject({ updates: [], locked: 1 });
+      expect(lin.open('page', after)).toMatchObject({ updates: [], locked: [after], scope: 's1' });
       // Ada reads both (she has both keys).
       expect(ada.open('page', after).updates).toEqual([Uint8Array.of(2)]);
       expect(ada.open('page', before).updates).toEqual([Uint8Array.of(1)]);
