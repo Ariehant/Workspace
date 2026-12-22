@@ -20,6 +20,8 @@ const freePort = () =>
 
 export interface TestServer {
   base: string;
+  /** Its database (to check what it stores). */
+  databaseUrl: string;
   /** The server goes away (its database and files stay), as if the network did. */
   pause(): Promise<void>;
   /** Back, at the same address. */
@@ -78,6 +80,7 @@ export async function startServer(env: Record<string, string> = {}): Promise<Tes
   await launch();
   return {
     base,
+    databaseUrl,
     pause: halt,
     resume: launch,
     async stop() {

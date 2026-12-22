@@ -10,7 +10,8 @@
     "./wasm": "./src/wasm.ts",
     "./verify": "./src/verify.ts",
     "./testing": "./src/testing.ts",
-    "./e2e-keys": "./src/e2e-keys.ts"
+    "./e2e-keys": "./src/e2e-keys.ts",
+    "./wasm-bindings": "./src/wasm-bindings.ts"
   },
   "scripts": {
     "build:native": "node scripts/build-native.mjs",

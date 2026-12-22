@@ -386,6 +386,9 @@ importers:
       '@workspace/mail':
         specifier: workspace:*
         version: link:../../packages/mail
+      '@workspace/native':
+        specifier: workspace:*
+        version: link:../../packages/native
       '@workspace/storage-remote':
         specifier: workspace:*
         version: link:../../packages/storage-remote
