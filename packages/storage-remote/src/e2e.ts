@@ -180,7 +180,7 @@ export class E2eStore {
   }
 
   /**
-   * Store envelopes for the scope's current epoch (an envelope already there is kept:
+   * Store envelopes for one of the scope's epochs, up to the current one (an envelope already there is kept:
    * each device's key is handed over once). Returns how many were new. The caller checked
    * each one's signature, sender and recipient.
    */
@@ -193,7 +193,7 @@ export class E2eStore {
     const { rowCount } = await this.pool.query(
       `INSERT INTO key_envelopes (scope_id, epoch, device_id, envelope)
        SELECT $1, $2, * FROM unnest($3::uuid[], $4::bytea[])
-       WHERE EXISTS (SELECT 1 FROM scopes WHERE id = $1 AND encrypted AND epoch = $2)
+       WHERE EXISTS (SELECT 1 FROM scopes WHERE id = $1 AND encrypted AND epoch >= $2)
        ON CONFLICT DO NOTHING`,
       [
         scopeId,

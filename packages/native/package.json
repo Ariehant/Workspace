@@ -9,7 +9,8 @@
     "./node": "./src/node.ts",
     "./wasm": "./src/wasm.ts",
     "./verify": "./src/verify.ts",
-    "./testing": "./src/testing.ts"
+    "./testing": "./src/testing.ts",
+    "./e2e-keys": "./src/e2e-keys.ts"
   },
   "scripts": {
     "build:native": "node scripts/build-native.mjs",

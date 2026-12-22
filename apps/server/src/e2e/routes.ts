@@ -9,8 +9,9 @@
  *   encrypted scope it held a key for need a new key.
  * - `GET …/scopes/:scopeId/keys?device=`: your device's envelopes, the current epoch, and
  *   whether a new key is needed.
- * - `POST …/scopes/:scopeId/keys` (`epoch`, `envelopes`): hand the current key to devices of
- *   people who may read the scope (made by a device of yours that has it).
+ * - `POST …/scopes/:scopeId/keys` (`epoch`, `envelopes`): hand a key (the current one, or an
+ *   earlier one for what was written before) to devices of people who may read the scope,
+ *   made by a device of yours that has it.
  * - `GET …/scopes/:scopeId/pending-devices`: devices of readers still without the current key.
  * - `POST …/scopes/:scopeId/rotate` (`from`, `envelopes`): the next key (full access).
  * - `POST …/docs/:docId/compact` (`upTo`, `snapshot`): replace a sealed doc's updates up to
@@ -277,33 +278,31 @@ export function e2eRoutes(app: FastifyInstance, ctx: ServerContext): E2eKeys {
       const found = await encryptedScope(request, reply);
       if (!found) return reply;
       const { access, scope, userId } = found;
-      if (request.body.epoch !== scope.epoch) {
-        return fail(reply, 409, 'stale_epoch', 'The teamspace has a newer key: fetch it first.');
+      // The current key, or an earlier one (a new member reads what was written before).
+      const epoch = request.body.epoch;
+      if (epoch > scope.epoch) {
+        return fail(reply, 409, 'stale_epoch', 'No such key yet.');
       }
-      const checked = await checkHandouts(
-        access,
-        scope.id,
-        scope.epoch,
-        null,
-        request.body.envelopes,
-      );
+      const checked = await checkHandouts(access, scope.id, epoch, null, request.body.envelopes);
       if ('problem' in checked) return fail(reply, 400, 'invalid', checked.problem);
       const sender = await ownDevice(userId, checked.sender);
       if (!sender)
         return fail(reply, 403, 'forbidden', 'Envelopes must come from a device of yours.');
-      // Handed over by a device that has the key; the very first one by someone with full access.
-      const holders = await store.e2e.holders(scope.id, scope.epoch);
-      const first = holders.size === 0 && atLeast(access.roles(userId).get(scope.id), 'full');
+      // Handed over by a device that has that key; the very first one by someone with full
+      // access (only the first epoch starts with nobody holding it).
+      const holders = await store.e2e.holders(scope.id, epoch);
+      const first =
+        epoch === 1 && holders.size === 0 && atLeast(access.roles(userId).get(scope.id), 'full');
       if (!holders.has(sender.id) && !first) {
         return fail(reply, 403, 'forbidden', 'Only a device that has the key can hand it over.');
       }
-      const added = await store.e2e.putEnvelopes(scope.id, scope.epoch, checked.items);
+      const added = await store.e2e.putEnvelopes(scope.id, epoch, checked.items);
       keys.signal(
         access.workspaceId,
         checked.items
           .filter((i) => i.userId !== userId || i.deviceId !== sender.id)
           .map((i) => i.userId),
-        { e2e: 'epoch', scopeId: scope.id, epoch: scope.epoch },
+        { e2e: 'epoch', scopeId: scope.id, epoch },
       );
       return { added };
     },
