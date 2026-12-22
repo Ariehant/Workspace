@@ -1,9 +1,10 @@
 # Workspace secure core
 
-A separate branch for making Workspace **more secure, encrypted and memory safe**, written in
-Rust, Go and (where speed demands it) C/C++. It has none of main's files or history. When a
-part is ready, it is copied into main as `native/` and the TypeScript app calls it through
-napi-rs (desktop, hub), WASM (web), or as a process (the SSH gateway).
+The part of Workspace that makes it **more secure, encrypted and memory safe**, written in
+Rust, Go and (where speed demands it) C/C++. It was built on a branch of its own and merged
+into main here, with its history. The TypeScript app calls it through `packages/native`:
+napi-rs in the desktop and hub, WASM on the server and in the browser, and as a process (the
+SSH gateway). The app still runs when it isn't built.
 
 - [Threat model](../docs/native/threat-model.md): who this defends against, and what it doesn't promise.
 - [E2E design](../docs/native/e2e-design.md): keys, envelopes, updates, files, epochs.
@@ -87,13 +88,14 @@ The protocol vectors come from main's TypeScript codec, and the Yjs update vecto
 it). To regenerate them:
 
 ```sh
-node --experimental-transform-types tools/gen-vectors.mjs /path/to/a/main/checkout
-node tools/gen-yjs-vectors.mjs /path/to/a/main/checkout   # needs main's node_modules
+node --experimental-transform-types tools/gen-vectors.mjs ..
+node tools/gen-yjs-vectors.mjs ..   # needs the repo's node_modules (pnpm install)
 ```
 
-CI (`.github/workflows/native.yml`) runs all of the above on every push. It also checks that the
-vectors here still match what main's encoder makes, so a protocol change on main shows up
-as a failing check here.
+CI (`.github/workflows/native.yml`) runs all of the above when `native/` or `packages/native`
+changes, and Miri and fuzzing weekly (`native-deep.yml`). It also checks that the vectors here
+still match what `packages/sync` makes in the same commit, so a protocol change there that
+isn't made here too fails the pull request.
 
 ## C/C++ vs Rust: benchmarks
 
@@ -114,7 +116,7 @@ Two other C candidates from the plan were not added:
 - **BLAKE3**: the `blake3` crate already ships the official SIMD (SSE4.1, AVX2, AVX-512, NEON)
   kernels, so a separate C build would only add a second copy.
 
-## Rules for code on this branch
+## Rules for code in native/
 
 - No `unsafe` outside `ws-ffi` (all pointer access in its `src/raw.rs`) and `ws-fast`'s `cpp`
   feature. Each other crate says `#![forbid(unsafe_code)]`, and every `unsafe` block that is

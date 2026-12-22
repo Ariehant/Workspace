@@ -98,7 +98,7 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-      - run: pnpm install --frozen-lockfile --filter @workspace/sync
+      - run: pnpm install --frozen-lockfile
         working-directory: .
       # The same commit's TypeScript codec and yjs: a protocol change in packages/sync without
       # the matching change here fails this PR.
@@ -209,7 +209,7 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-      - run: pnpm install --frozen-lockfile --filter @workspace/native...
+      - run: pnpm install --frozen-lockfile
         working-directory: .
       - name: Build both (packages/native/dist)
         run: pnpm --filter @workspace/native build:native
