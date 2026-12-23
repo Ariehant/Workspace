@@ -97,7 +97,11 @@ for (const [name, core] of cores) {
       const sealed = streamed(plain, 30_000, new ws.FileSealer(fileKey));
       expect(sealed.length).toBe(ws.sealedFileLength(plain.length));
       const back = ws.FileKey.unwrap(ring, id, fileKey.wrap(scope, id));
-      expect(streamed(sealed, 9_999, new ws.FileOpener(back))).toEqual(plain);
+      const opened = streamed(sealed, 9_999, new ws.FileOpener(back));
+      // Compared as bytes: toEqual walks 200 000 elements one by one, which alone took
+      // seconds on a busy CI runner.
+      expect(opened.length).toBe(plain.length);
+      expect(Buffer.compare(opened, plain)).toBe(0);
     });
 
     it('restores a device and its keys from the recovery key', () => {

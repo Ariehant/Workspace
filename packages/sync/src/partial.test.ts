@@ -245,8 +245,15 @@ describe('PartialClient', () => {
       linHasKey = true;
       lin.client.resend();
       lin.client.reload(['s:page']);
-      await until(() => contents(lin.docs.get('s:page')!).t === 'lin: secret', 5000, 'lin reads');
-      await until(() => contents(page).t === 'lin: secret', 5000, 'ada gets lin’s edit');
+      // Both wrote at the start of an empty page without seeing each other, so Yjs orders the
+      // two inserts by client id: 'lin: secret' or 'secretlin: ', either is right.
+      const both = (t: string) => t.length === 11 && t.includes('lin: ') && t.includes('secret');
+      await until(() => both(contents(lin.docs.get('s:page')!).t), 5000, 'lin reads');
+      await until(
+        () => contents(page).t === contents(lin.docs.get('s:page')!).t,
+        5000,
+        'ada gets lin’s edit',
+      );
       expect(lin.client.unsent).toBe(0);
     });
   });
