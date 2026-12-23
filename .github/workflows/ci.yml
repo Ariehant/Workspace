@@ -418,12 +418,14 @@ jobs:
         run: ./scripts/test-windows-update.ps1 -App desktop
 
   # One app for Intel and Apple Silicon Macs (universal), signed ad hoc (docs/desktop.md, "On
-  # a Mac"). Each job checks both halves are in it, then runs the app from the mounted .dmg,
-  # and the Intel half under Rosetta where the runner has it.
+  # a Mac"). Each job checks both halves are in it, then runs the app from the mounted .dmg.
+  # On an Intel runner: Apple Silicon runners (macos-15) were never free for these jobs (not
+  # acquired in 15 minutes; macos-14 is gone), and Rust builds the Apple Silicon half there
+  # too. An Apple Silicon runner, if one is used again, also runs the Intel half (Rosetta).
   package-mac:
     name: Package Workspace (macOS)
     needs: check
-    runs-on: macos-15
+    runs-on: macos-15-intel
     env:
       # The apps' own Google client (docs/google-oauth.md); empty without the secrets.
       GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
@@ -465,8 +467,12 @@ jobs:
             | tee smoke.log
           test -f "$WORKSPACE_DATA_DIR/workspace.db"
           grep -q 'smoke-test: secure core ok (addon)' smoke.log
-      - name: The Intel half runs too (Rosetta)
+      - name: The Intel half runs too (Rosetta, on an Apple Silicon runner)
         run: |
+          if [ "$(uname -m)" != arm64 ]; then
+            echo "On an Intel runner: the smoke test above ran the Intel half."
+            exit 0
+          fi
           if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
             echo "::notice::No Rosetta on this runner: the Intel half wasn't run."
             exit 0
@@ -484,7 +490,7 @@ jobs:
   package-calendar-mac:
     name: Package the calendar (macOS)
     needs: check
-    runs-on: macos-15
+    runs-on: macos-15-intel
     env:
       # The apps' own Google client (docs/google-oauth.md); empty without the secrets.
       GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
@@ -506,8 +512,12 @@ jobs:
         run: |
           bash scripts/smoke-mac-dmg.sh apps/calendar/dist/Workspace-Calendar-*-universal.dmg \
             "Workspace Calendar.app" "Workspace Calendar"
-      - name: The Intel half runs too (Rosetta)
+      - name: The Intel half runs too (Rosetta, on an Apple Silicon runner)
         run: |
+          if [ "$(uname -m)" != arm64 ]; then
+            echo "On an Intel runner: the smoke test above ran the Intel half."
+            exit 0
+          fi
           if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
             echo "::notice::No Rosetta on this runner: the Intel half wasn't run."
             exit 0
