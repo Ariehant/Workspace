@@ -8,9 +8,11 @@
  * directly and live, as before.
  */
 import { spawn } from 'node:child_process';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defaultHubDir } from '@workspace/hub';
 import { ensureHub, type HubLink } from '@workspace/hub/client';
+import { ADDON_FILE } from '@workspace/native/node';
 import { app } from 'electron';
 
 export type { HubLink };
@@ -36,6 +38,11 @@ function startHubProcess(): void {
       ELECTRON_RUN_AS_NODE: '1',
       WORKSPACE_HUB_DIR: defaultHubDir(),
       WORKSPACE_HUB_VERSION: app.getVersion(),
+      // The secure core, for encrypted teamspaces (the hub loads it only once one shows up).
+      ...(app.isPackaged &&
+        !process.env.WORKSPACE_NATIVE_ADDON && {
+          WORKSPACE_NATIVE_ADDON: join(process.resourcesPath, 'native', ADDON_FILE),
+        }),
     },
   });
   child.on('error', (error) => console.warn('hub: could not start:', error.message));

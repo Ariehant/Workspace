@@ -47,13 +47,36 @@ jobs:
         with:
           go-version-file: native/go/sshgate/go.mod
           cache-dependency-path: native/go/sshgate/go.sum
+      # The secure core (addon and WASM, native/): the hub's and the web app's encrypted
+      # teamspace tests need it, and with WORKSPACE_NATIVE=required they fail rather than skip.
+      - name: Rust (the secure core, native/)
+        run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown && rustup default stable
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/wasm-bindgen
+            native/target
+          key: native-bindings-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}
+          restore-keys: native-bindings-${{ runner.os }}-
+      - name: wasm-bindgen (the CLI must match the crate's pinned version)
+        run: |
+          if ! wasm-bindgen --version 2>/dev/null | grep -q 0.2.130; then
+            cargo install wasm-bindgen-cli --version 0.2.130 --locked --force
+          fi
+      - name: Build the secure core
+        run: pnpm --filter @workspace/native build:native
+        env:
+          WORKSPACE_NATIVE: required
       - run: pnpm format:check
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
         env:
-          # The Go gateway's tests must run here, not skip.
+          # The Go gateway's and the secure core's tests must run here, not skip.
           SSHGATE_REQUIRED: '1'
+          WORKSPACE_NATIVE: required
       # The browser extension, as a release would attach it.
       - run: pnpm --filter @workspace/clipper build
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -82,6 +105,28 @@ jobs:
       # free port with its own keys (apps/server/src/ssh/test-sshd.ts); they skip without one.
       - name: Install OpenSSH's sshd (for the VPS relay's tests)
         run: test -x /usr/sbin/sshd || (sudo apt-get update && sudo apt-get install -y openssh-server)
+      # The secure core (addon and WASM, native/): the hub's and the web app's encrypted
+      # teamspace tests need it, and with WORKSPACE_NATIVE=required they fail rather than skip.
+      - name: Rust (the secure core, native/)
+        run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown && rustup default stable
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/wasm-bindgen
+            native/target
+          key: native-bindings-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}
+          restore-keys: native-bindings-${{ runner.os }}-
+      - name: wasm-bindgen (the CLI must match the crate's pinned version)
+        run: |
+          if ! wasm-bindgen --version 2>/dev/null | grep -q 0.2.130; then
+            cargo install wasm-bindgen-cli --version 0.2.130 --locked --force
+          fi
+      - name: Build the secure core
+        run: pnpm --filter @workspace/native build:native
+        env:
+          WORKSPACE_NATIVE: required
       - run: pnpm --filter @workspace/desktop build
       # The sync tests serve the web app and drive it in Chromium too.
       - run: pnpm --filter @workspace/web build
@@ -89,6 +134,8 @@ jobs:
       - run: xvfb-run -a pnpm test:e2e
       - name: Web app end-to-end (Chromium)
         run: pnpm test:e2e:web
+        env:
+          WORKSPACE_NATIVE: required
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
         with:

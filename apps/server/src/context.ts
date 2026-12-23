@@ -33,6 +33,14 @@ export interface Realtime {
    * new access (`removed` false); after being removed they're told they have no access.
    */
   disconnect(workspaceId: string, userId: string, removed: boolean): void;
+  /**
+   * Tell a user's open connections something about encrypted teamspaces' keys (a JSON
+   * `notify` that isn't a stored notification; see `@workspace/core`'s `E2eSignal`).
+   * Nothing happens if they aren't connected.
+   */
+  signal?(workspaceId: string, userId: string, payload: string): void;
+  /** The log changed outside sync (a compaction): send connections what's new. */
+  logChanged?(workspaceId: string): void;
 }
 
 /** What route handlers share. */

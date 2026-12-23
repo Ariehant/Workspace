@@ -14,6 +14,8 @@ export function device(
   let cursor = 0;
   let scopes: AccessScope[] = [];
   let next = 1;
+  /** Where new docs go (the scope sent with their first push). */
+  const places = new Map<string, string>();
   const REMOTE = Symbol('remote');
   const doc = (id: string) => {
     let d = docs.get(id);
@@ -41,6 +43,17 @@ export function device(
       for (const item of items) Y.applyUpdate(doc(item.docId), item.update, REMOTE);
       cursor = c;
     },
+    applyBackfill: (items) => {
+      for (const item of items) Y.applyUpdate(doc(item.docId), item.update, REMOTE);
+    },
+    reset: (docId, state) => {
+      const fresh = new Y.Doc();
+      Y.applyUpdate(fresh, state);
+      docs.delete(docId);
+      const replaced = doc(docId);
+      Y.applyUpdate(replaced, Y.encodeStateAsUpdate(fresh), REMOTE);
+    },
+    scopeOf: (docId) => places.get(docId) ?? null,
   };
   const client = new SyncClient({
     store,
@@ -64,5 +77,7 @@ export function device(
     text: (id: string) => doc(id).getText('t').toString(),
     pending: () => outbox.length,
     scopes: () => scopes,
+    /** Put a new doc in a scope (before its first change). */
+    place: (docId: string, scope: string) => places.set(docId, scope),
   };
 }

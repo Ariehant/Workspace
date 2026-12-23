@@ -101,6 +101,11 @@ const platform: Platform = {
   localAgents: api.agents,
   desktop: api.desktop,
   lock: api.lock,
+  // Encrypted teamspaces go through the local hub; its state comes with the sync status.
+  e2e: {
+    get: async () => (await api.sync.status()).e2e ?? null,
+    onChange: (listener) => api.sync.onChange((info) => listener(info.e2e ?? null)),
+  },
   // The scopes come with the sync status (from the server's last `access`).
   scopes: {
     get: async () => (await api.sync.status()).scopes,

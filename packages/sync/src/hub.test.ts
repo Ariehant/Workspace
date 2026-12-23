@@ -1,10 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
-import { SyncHub, type Access, type DocPolicy, type HubOptions, type Peer } from './hub';
+import {
+  EMPTY_BUNDLE,
+  SyncHub,
+  bundleSealed,
+  unbundleSealed,
+  type Access,
+  type DocPolicy,
+  type HubOptions,
+  type Peer,
+} from './hub';
 import { MemoryLogStore } from './memory';
 import {
   CloseCode,
   PROTOCOL_VERSION,
+  ProtocolError,
+  SCOPE_ENCRYPTED,
   decodeServer,
   encodeClient,
   type ClientMessage,
@@ -51,7 +62,8 @@ function setup(options: HubOptions = {}) {
       cursor = 0,
       deviceId = 'dev',
       mode: 'replica' | 'partial' | 'signal' = 'replica',
-    ) => send({ type: 'hello', protocol: PROTOCOL_VERSION, mode, cursor, deviceId, known: [] });
+      protocol = PROTOCOL_VERSION,
+    ) => send({ type: 'hello', protocol, mode, cursor, deviceId, known: [] });
     return { received, peer, connection, send, hello, hub };
   };
   return { store, hub, open };
@@ -713,5 +725,170 @@ describe('SyncHub', () => {
     // Ada loses access to p: she stops watching it, and her cursor goes.
     ada.connection.reauthorize({ policy: policy(['q']), scopes: [], gained: [], lost: ['p'] });
     await until(() => awarenessOf(late).some((e) => e.clientID === 11 && e.state === null));
+  });
+
+  describe('sealed docs (end-to-end encrypted scopes)', () => {
+    // Docs `s:…` are in an encrypted scope; a "sealed update" here is any bytes starting
+    // with 0xEE (the real check is the server's verifyUpdate), sealed under epoch 3.
+    const sealed = (...rest: number[]) => Uint8Array.from([0xee, ...rest]);
+    const policy = (): DocPolicy => ({
+      canRead: () => true,
+      canWrite: () => true,
+      sealed: (d) => d.startsWith('s:'),
+      checkSealed: (_d, update) => (update[0] === 0xee ? 3 : null),
+    });
+    const scopes = [
+      {
+        id: 'p',
+        kind: 'teamspace' as const,
+        name: 'Plain',
+        treeDoc: 't',
+        parent: '',
+        role: 'edit' as const,
+      },
+      {
+        id: 's',
+        kind: 'teamspace' as const,
+        name: 'Sealed',
+        treeDoc: 's:tree',
+        parent: '',
+        role: 'edit' as const,
+        flags: SCOPE_ENCRYPTED,
+      },
+    ];
+
+    it('stores them as they are and passes them on as bundles, never merged', async () => {
+      const { store, open } = setup();
+      const ada = open({ policy: policy(), scopes });
+      const lin = open({ policy: policy(), scopes });
+      const web = open({ policy: policy(), scopes });
+      ada.hello(0, 'A');
+      lin.hello(0, 'L');
+      web.hello(0, 'W', 'partial');
+      await until(() => ofType(web.received, 'caught-up').length > 0);
+      expect(ofType(lin.received, 'access')[0]).toEqual({ type: 'access', scopes });
+
+      ada.send({
+        type: 'push',
+        items: [
+          { localId: 1, docId: 's:page', update: sealed(10) },
+          { localId: 2, docId: 's:page', update: sealed(11) },
+          { localId: 3, docId: 'plain', update: edit('hi') },
+        ],
+      });
+      await until(() => ofType(ada.received, 'ack').length > 0);
+      expect(ofType(ada.received, 'ack')[0]!.items.map((i) => i.denied)).toEqual([
+        false,
+        false,
+        false,
+      ]);
+      expect(await store.sealedRows(WS, 's:page')).toEqual([sealed(10), sealed(11)]);
+      expect(await store.docState(WS, 's:page')).toBeNull();
+
+      await until(() => ofType(lin.received, 'updates').some((m) => m.items.length > 0));
+      const got = ofType(lin.received, 'updates').flatMap((m) => m.items);
+      const page = got.find((i) => i.docId === 's:page')!;
+      expect(unbundleSealed(page.update)).toEqual([sealed(10), sealed(11)]);
+      expect(contentsOf(got.find((i) => i.docId === 'plain')!.update).t).toBe('hi');
+
+      web.send({ type: 'open', docId: 's:page' });
+      web.send({ type: 'open', docId: 's:empty' });
+      await until(() => ofType(web.received, 'state').length === 2);
+      const [opened, empty] = ofType(web.received, 'state');
+      expect(unbundleSealed(opened!.update)).toEqual([sealed(10), sealed(11)]);
+      expect(empty!.update).toEqual(EMPTY_BUNDLE);
+    });
+
+    it('refuses what the policy can’t verify, and plain updates for sealed docs', async () => {
+      const { store, open } = setup();
+      const ada = open({ policy: policy(), scopes });
+      ada.hello(0, 'A');
+      await until(() => ofType(ada.received, 'caught-up').length > 0);
+      ada.send({ type: 'push', items: [{ localId: 1, docId: 's:page', update: sealed(1) }] });
+      await until(() => ofType(ada.received, 'ack').length === 1);
+      ada.send({
+        type: 'push',
+        items: [
+          { localId: 2, docId: 's:page', update: Uint8Array.from([9, 9]) }, // forged
+          { localId: 3, docId: 's:other', update: edit('plain text, not sealed') },
+        ],
+      });
+      await until(() => ofType(ada.received, 'ack').length === 2);
+      expect(ofType(ada.received, 'ack')[1]!.items.map((i) => i.denied)).toEqual([true, true]);
+      // The server's copy to start again from: the bundle of what it has.
+      const states = ofType(ada.received, 'state');
+      expect(unbundleSealed(states.find((m) => m.docId === 's:page')!.update)).toEqual([sealed(1)]);
+      expect(states.find((m) => m.docId === 's:other')!.update).toEqual(EMPTY_BUNDLE);
+      expect(await store.sealedRows(WS, 's:page')).toEqual([sealed(1)]);
+      expect(await store.sealedRows(WS, 's:other')).toEqual([]);
+      // Bytes that aren't Yjs for a plain doc are still a protocol error.
+      ada.send({ type: 'push', items: [{ localId: 4, docId: 'plain', update: sealed(1) }] });
+      await until(() => ada.peer.closed !== null);
+      expect(ada.peer.closed!.code).toBe(CloseCode.protocol);
+    });
+
+    it('a new doc must land where its kind fits (sealed bytes never placed in a plain scope)', async () => {
+      const { store, open } = setup();
+      const placed = new Map<string, string>();
+      const placing: DocPolicy = {
+        canRead: () => true,
+        // Placement ignores the asked scope: everything new goes to the plain one.
+        canWrite: (d) => (placed.has(d) || placed.set(d, 'p'), true),
+        sealed: (d, scope) => (placed.has(d) ? placed.get(d) === 's' : scope === 's'),
+        checkSealed: () => 3,
+      };
+      const ada = open({ policy: placing, scopes });
+      ada.hello(0, 'A');
+      await until(() => ofType(ada.received, 'caught-up').length > 0);
+      ada.send({
+        type: 'push',
+        items: [{ localId: 1, docId: 'new', update: sealed(5), scope: 's' }],
+      });
+      await until(() => ofType(ada.received, 'ack').length === 1);
+      expect(ofType(ada.received, 'ack')[0]!.items[0]!.denied).toBe(true);
+      expect(await store.sealedRows(WS, 'new')).toEqual([]);
+      expect(await store.docState(WS, 'new')).toBeNull();
+    });
+
+    it('still takes version 8 clients, who are never sent sealed docs or encrypted scopes', async () => {
+      const { store, open } = setup();
+      await store.append(WS, [
+        { docId: 's:page', data: sealed(1), deviceId: null, sealedEpoch: 3 },
+        { docId: 'plain', data: edit('old app'), deviceId: null },
+      ]);
+      const old = open({ policy: policy(), scopes });
+      old.hello(0, 'OLD', 'replica', 8);
+      await until(() => ofType(old.received, 'caught-up').length > 0);
+      expect(old.peer.closed).toBeNull();
+      expect(ofType(old.received, 'access')[0]).toEqual({ type: 'access', scopes: [scopes[0]] });
+      const docs = ofType(old.received, 'updates').flatMap((m) => m.items.map((i) => i.docId));
+      expect(docs).toEqual(['plain']);
+      const web = open({ policy: policy(), scopes });
+      web.hello(0, 'OLDW', 'partial', 8);
+      await until(() => ofType(web.received, 'caught-up').length > 0);
+      web.send({ type: 'open', docId: 's:page' });
+      await until(() => ofType(web.received, 'refused').length > 0);
+      // Older than 8 is still refused.
+      const older = open({ policy: policy(), scopes });
+      older.hello(0, 'ANCIENT', 'replica', 7);
+      await until(() => older.peer.closed !== null);
+      expect(older.peer.closed!.code).toBe(CloseCode.protocol);
+    });
+
+    it('bundles: flattened, framed, and malformed ones refused', () => {
+      const a = sealed(1, 2);
+      const b = sealed(3);
+      const ab = bundleSealed([a, b]);
+      expect(ab[0]).toBe(0xb1);
+      expect(unbundleSealed(ab)).toEqual([a, b]);
+      expect(unbundleSealed(bundleSealed([ab, sealed(4)]))).toEqual([a, b, sealed(4)]);
+      expect(unbundleSealed(a)).toEqual([a]);
+      expect(unbundleSealed(EMPTY_BUNDLE)).toEqual([]);
+      expect(() => unbundleSealed(ab.subarray(0, ab.length - 1))).toThrow(ProtocolError);
+      expect(() => unbundleSealed(Uint8Array.from([0xb1, 0xff, 0xff, 0xff, 0xff]))).toThrow(
+        ProtocolError,
+      );
+      expect(() => unbundleSealed(Uint8Array.from([...ab, 0]))).toThrow(ProtocolError);
+    });
   });
 });

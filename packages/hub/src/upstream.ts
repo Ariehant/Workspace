@@ -9,7 +9,9 @@
  * `WORKSPACE_SYNC_AUTO=1` keeps the connection open instead, syncing as changes
  * are made (as without the hub; the end-to-end tests of collaboration use it).
  */
-import { createReadStream, createWriteStream, mkdirSync, renameSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { createReadStream, createWriteStream, mkdirSync, renameSync, rmSync } from 'node:fs';
+import { once } from 'node:events';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -26,6 +28,14 @@ import {
   type TransferSnapshot,
 } from '@workspace/sync';
 import WebSocket from 'ws';
+import type { E2eApi } from '@workspace/native/e2e-keys';
+import {
+  secureCoreAvailable,
+  UpstreamE2e,
+  type E2eStatus,
+  type SealedCandidate,
+  type SealedUpload,
+} from './e2e';
 import { credentialUrlProblem, fetchWithCredentials } from './secure-url';
 import type { HubFileInfo, HubStore } from './store';
 
@@ -35,6 +45,12 @@ export interface UpstreamLink {
   token: string;
   /** This computer's device id on the server. */
   deviceId: string;
+  /**
+   * This computer's device secret for encrypted teamspaces (64 bytes; the app keeps it in
+   * the OS's secret store, and passes it here, kept in memory only), and its name.
+   */
+  deviceSecret?: Uint8Array;
+  deviceName?: string;
 }
 
 export interface SyncSummary {
@@ -58,6 +74,8 @@ export interface UpstreamStatus {
   error: string | null;
   /** Attachments going to and coming from the server, in order (`TransferQueue`). */
   transfers: TransferSnapshot;
+  /** Encrypted teamspaces on this computer (null when it can't use them). */
+  e2e: E2eStatus | null;
 }
 
 /** Changes of the server's access to pass on to the apps here. */
@@ -75,6 +93,19 @@ export class UpstreamError extends Error {
     message: string,
   ) {
     super(message);
+  }
+}
+
+/** The device id of changes sent again after the server refused them (`UpstreamE2e.denied`). */
+const RESEND_DEVICE = 'hub-resend';
+
+/** A notification that teamspace keys moved (`E2eSignal` in @workspace/core). */
+function keysMoved(payload: string): boolean {
+  try {
+    const signal = JSON.parse(payload) as { e2e?: unknown };
+    return signal.e2e === 'keys' || signal.e2e === 'rotate' || signal.e2e === 'epoch';
+  } catch {
+    return false;
   }
 }
 
@@ -104,6 +135,8 @@ export class Upstream {
     ready: (request) => request.direction === 'down' || this.filesMayGo(request.group ?? ''),
   });
   private readonly uploadInfo = new Map<string, HubFileInfo>();
+  /** Encrypted teamspaces, per workspace (when the app gave a device secret). */
+  private readonly e2e = new Map<string, UpstreamE2e>();
 
   constructor(
     private readonly store: HubStore,
@@ -120,6 +153,27 @@ export class Upstream {
     this.store.ensureWorkspace(workspaceId);
     this.store.setUpstream(workspaceId, link.server);
     this.links.set(workspaceId, link);
+    const secret = link.deviceSecret;
+    const e2e = this.e2e.get(workspaceId);
+    if (!secret || secret.byteLength !== 64 || !secureCoreAvailable()) {
+      this.e2e.delete(workspaceId);
+    } else if (
+      !e2e ||
+      before?.server !== link.server ||
+      !Buffer.from(before.deviceSecret ?? []).equals(Buffer.from(secret))
+    ) {
+      this.e2e.set(
+        workspaceId,
+        new UpstreamE2e(
+          this.store,
+          workspaceId,
+          secret,
+          link.deviceName ?? 'Desktop',
+          this.e2eApi(workspaceId),
+          this.log,
+        ),
+      );
+    }
     if (this.auto && (!before || before.token !== link.token || before.server !== link.server)) {
       this.live.get(workspaceId)?.stop();
       this.live.delete(workspaceId);
@@ -130,6 +184,7 @@ export class Upstream {
   /** Forget the server for now (the app paused syncing): nothing is sent or fetched until it links again. */
   unlink(workspaceId: string): void {
     this.links.delete(workspaceId);
+    this.e2e.delete(workspaceId);
     this.live.get(workspaceId)?.stop();
     this.live.delete(workspaceId);
     this.transfers.cancel(workspaceId);
@@ -149,7 +204,71 @@ export class Upstream {
       lastSyncedAt: state.lastSyncedAt,
       error: this.errors.get(workspaceId) ?? null,
       transfers: this.transfers.snapshot(workspaceId),
+      e2e: this.e2e.get(workspaceId)?.status(this.scopesOf(workspaceId)) ?? null,
     };
+  }
+
+  private scopesOf(workspaceId: string): AccessScope[] {
+    return (this.store.upstream(workspaceId).scopes as AccessScope[] | null) ?? [];
+  }
+
+  /** Changes made here that can go now (not those waiting for a teamspace key). */
+  private sendable(workspaceId: string, oversized: number): number {
+    const heldFrom = this.e2e.get(workspaceId)?.heldFrom ?? null;
+    const held = heldFrom === null ? 0 : this.store.unsentCount(workspaceId, heldFrom);
+    return this.store.unsentCount(workspaceId) - oversized - held;
+  }
+
+  /** The server's key routes, with this workspace's link (`E2eKeys`). */
+  private e2eApi(workspaceId: string): E2eApi {
+    return {
+      request: async <T>(method: string, path: string, body?: unknown) => {
+        const link = this.links.get(workspaceId);
+        if (!link) throw new UpstreamError('not_linked', 'Sign in to the server first.');
+        const response = await fetchWithCredentials(fetch, `${link.server}${path}`, {
+          method,
+          headers: {
+            authorization: `Bearer ${link.token}`,
+            ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+          },
+          body: body === undefined ? undefined : JSON.stringify(body),
+          signal: AbortSignal.timeout(TIMEOUT_MS),
+        });
+        const text = await response.text();
+        let parsed: unknown = {};
+        try {
+          parsed = text ? JSON.parse(text) : {};
+        } catch {
+          // Not JSON: the status says enough.
+        }
+        return { status: response.status, body: parsed as T };
+      },
+    };
+  }
+
+  /**
+   * Bring a workspace's teamspace keys up to date (after access changed, or the server said
+   * keys moved), add what that opened to the log, and send what was waiting for a key.
+   */
+  private refreshKeys(workspaceId: string): Promise<void> {
+    const e2e = this.e2e.get(workspaceId);
+    if (!e2e) return Promise.resolve();
+    return e2e
+      .refresh(this.scopesOf(workspaceId))
+      .then(async (opened) => {
+        await this.fromServer(workspaceId, opened);
+        this.live.get(workspaceId)?.flush();
+      })
+      .catch((error: unknown) => this.log(`e2e ${workspaceId}: ${String(error)}`));
+  }
+
+  private fromServer(workspaceId: string, items: { docId: string; update: Uint8Array }[]) {
+    return items.length > 0
+      ? this.sync.appendFromServer(
+          workspaceId,
+          items.map((i) => ({ docId: i.docId, data: i.update })),
+        )
+      : Promise.resolve([]);
   }
 
   /** A live link (auto mode) connected and still taking the server's changes. */
@@ -231,10 +350,10 @@ export class Upstream {
             reject(new UpstreamError('failed', 'The sync took too long.'));
             return;
           }
-          if (client.state.state !== 'live') return;
+          if (client.state.state !== 'live' || this.e2e.get(workspaceId)?.busy) return;
           // Changes made here meanwhile go too.
           client.flush();
-          if (this.store.unsentCount(workspaceId) - oversized <= 0) {
+          if (this.sendable(workspaceId, oversized) <= 0) {
             clearInterval(timer);
             resolve();
           }
@@ -278,20 +397,20 @@ export class Upstream {
     onOversized: () => void,
   ): SyncClient {
     const { store, sync } = this;
+    const e2e = () => this.e2e.get(workspaceId);
+    // Sealed docs come in bundles: opened here (`UpstreamE2e`), or never sent at all.
     const fromServer = (items: { docId: string; update: Uint8Array }[]) =>
-      items.length > 0
-        ? sync.appendFromServer(
-            workspaceId,
-            items.map((i) => ({ docId: i.docId, data: i.update })),
-          )
-        : Promise.resolve([]);
-    const scopes = () => (store.upstream(workspaceId).scopes as AccessScope[] | null) ?? [];
+      this.fromServer(workspaceId, e2e()?.open(items) ?? items);
+    const scopes = () => this.scopesOf(workspaceId);
     const clientStore: ClientStore = {
       cursor: () => store.upstream(workspaceId).cursor,
-      pending: (limit) =>
-        store
-          .unsent(workspaceId, limit)
-          .map((row) => ({ localId: row.seq, docId: row.docId, update: row.data })),
+      pending: (limit) => {
+        const rows = store.unsent(workspaceId, limit);
+        const sealing = e2e();
+        return sealing
+          ? sealing.seal(rows, scopes())
+          : rows.map((row) => ({ localId: row.seq, docId: row.docId, update: row.data }));
+      },
       acknowledge: (ids) => {
         if (ids.length === 0) return;
         store.setPushed(workspaceId, Math.max(...ids));
@@ -306,11 +425,22 @@ export class Upstream {
       },
       denied: (items) => {
         this.log(`server refused ${items.length} change(s) in ${workspaceId}`);
+        if (e2e()?.denied(items, scopes())) void this.refreshKeys(workspaceId);
       },
       // The server's copy of a doc it refused changes to: it replaces this computer's, here
-      // and in the apps (which keep the refused changes in the page's history).
-      reset: (docId, state) => {
-        store.replaceDoc(workspaceId, docId, state);
+      // and in the apps (which keep the refused changes in the page's history). In an
+      // encrypted teamspace, changes refused for an old key go again on top.
+      reset: async (docId, state) => {
+        const sealing = e2e();
+        store.replaceDoc(workspaceId, docId, sealing ? sealing.resetState(docId, state) : state);
+        const again = sealing?.takeResend(docId) ?? [];
+        if (again.length > 0) {
+          await sync.appendAs(
+            workspaceId,
+            again.map((data) => ({ docId, data })),
+            RESEND_DEVICE,
+          );
+        }
         sync.notify(workspaceId);
         this.onAccess(workspaceId, { reset: [docId] });
       },
@@ -323,15 +453,25 @@ export class Upstream {
       },
       setAccess: (next) => {
         store.setScopes(workspaceId, next);
+        const sealing = e2e();
+        if (sealing) sealing.accessSeen = true;
         this.onAccess(workspaceId, { scopes: next });
+        void this.refreshKeys(workspaceId);
       },
       knownScopes: () => scopes().map((s) => s.id),
       scopeOf: (docId) => store.docScope(workspaceId, docId),
     };
     const url = `${link.server.replace(/^http/, 'ws')}/api/sync/${workspaceId}`;
-    return new SyncClient({
+    const fresh = e2e();
+    if (fresh) fresh.accessSeen = false;
+    const client: SyncClient = new SyncClient({
       store: clientStore,
       deviceId: link.deviceId,
+      // Encrypted teamspaces only with a device to seal with (else the server hides them).
+      sealedDocs: this.e2e.has(workspaceId),
+      onNotify: (payload) => {
+        if (keysMoved(payload)) void this.refreshKeys(workspaceId);
+      },
       backoff: { minMs: 1_000, maxMs: 30_000 },
       onOversized,
       onServerBehind: () => {
@@ -371,6 +511,14 @@ export class Upstream {
         return { send: (data) => ws.send(data), close: () => ws.close() };
       },
     });
+    // Each connection gets the scopes anew (see `UpstreamE2e.accessSeen`).
+    client.onStatus((status) => {
+      const sealing = e2e();
+      if (sealing && status.state !== 'live' && status.state !== 'catching-up') {
+        sealing.accessSeen = false;
+      }
+    });
+    return client;
   }
 
   // --- Attachments --------------------------------------------------------------------------
@@ -387,7 +535,7 @@ export class Upstream {
     if (!live || this.running.has(workspaceId)) return true;
     return (
       live.state.state === 'live' &&
-      this.store.unsentCount(workspaceId) - (this.oversized.get(workspaceId) ?? 0) <= 0
+      this.sendable(workspaceId, this.oversized.get(workspaceId) ?? 0) <= 0
     );
   }
 
@@ -396,6 +544,8 @@ export class Upstream {
    * went. One that fails after a few tries fails the sync, and is tried again next time.
    */
   private async uploadFiles(workspaceId: string): Promise<number> {
+    // Which go sealed is worked out afresh (the docs may have changed since).
+    this.e2e.get(workspaceId)?.filesChanged();
     const outcomes = this.store.filesToUpload(workspaceId).map((file) => {
       const key = `${workspaceId}:${file.id}`;
       this.uploadInfo.set(key, file);
@@ -433,6 +583,17 @@ export class Upstream {
     if (request.direction === 'down') return this.download(workspaceId, id, url, auth, context);
     const file = this.uploadInfo.get(request.key);
     if (!file) throw new Error('Not queued.');
+    // Shown by a page of an encrypted teamspace: it goes sealed.
+    const sealing = this.e2e.get(workspaceId);
+    const scope = sealing?.fileScope(file.id, this.scopesOf(workspaceId));
+    if (sealing && scope) {
+      const sealed = sealing.sealFile(file.id, scope, { name: file.name, mime: file.mime });
+      if (!sealed) throw new Error('it waits for the teamspace’s key');
+      await this.uploadSealed(workspaceId, link, file, scope, sealed, auth, context);
+      this.store.markUploaded(workspaceId, file.id);
+      this.uploadInfo.delete(request.key);
+      return;
+    }
     const head = await fetchWithCredentials(fetch, url, {
       method: 'HEAD',
       headers: auth,
@@ -467,6 +628,161 @@ export class Upstream {
     this.uploadInfo.delete(request.key);
   }
 
+  /** Send a sealed attachment (`UpstreamE2e.sealFile`), unless the server has it already. */
+  private async uploadSealed(
+    workspaceId: string,
+    link: UpstreamLink,
+    file: HubFileInfo,
+    scope: string,
+    sealed: SealedUpload,
+    auth: Record<string, string>,
+    context: TransferContext,
+  ): Promise<void> {
+    const url = this.fileUrl(link, workspaceId, sealed.id);
+    const head = await fetchWithCredentials(fetch, url, {
+      method: 'HEAD',
+      headers: auth,
+      signal: AbortSignal.any([context.signal, AbortSignal.timeout(TIMEOUT_MS)]),
+    });
+    if (head.ok) return;
+    if (head.status !== 404) throw new Error(`checking it failed: ${head.status}`);
+    const path = join(this.filesDir, workspaceId, file.id);
+    async function* body() {
+      yield sealed.head;
+      let read = 0;
+      for await (const chunk of createReadStream(path) as AsyncIterable<Buffer>) {
+        read += chunk.length;
+        context.progress(read);
+        const out = sealed.sealer.push(chunk);
+        if (out.length > 0) yield out;
+      }
+      yield sealed.sealer.finish();
+    }
+    const response = await fetchWithCredentials(fetch, url, {
+      method: 'PUT',
+      headers: { ...auth, 'content-type': 'application/octet-stream', 'x-scope-id': scope },
+      body: Readable.toWeb(Readable.from(body())) as ReadableStream,
+      duplex: 'half',
+      signal: context.signal,
+    } as RequestInit & { duplex: 'half' });
+    if (response.status === 413) this.log(`${file.name} is too large for the server`);
+    else if (!response.ok) throw new Error(`the server answered ${response.status}`);
+  }
+
+  /**
+   * Fetch a sealed attachment: tried under each key this device has for its teamspace
+   * (newest first), opened as it streams in, and kept only if it matches its content hash.
+   */
+  private async downloadSealed(
+    workspaceId: string,
+    id: string,
+    candidates: SealedCandidate[],
+    auth: Record<string, string>,
+    context: TransferContext,
+  ): Promise<void> {
+    const link = this.links.get(workspaceId);
+    if (!link) throw new Error('Not signed in to the server.');
+    for (const candidate of candidates) {
+      const response = await fetchWithCredentials(
+        fetch,
+        this.fileUrl(link, workspaceId, candidate.id),
+        {
+          headers: auth,
+          signal: AbortSignal.any([context.signal, AbortSignal.timeout(60 * 60_000)]),
+        },
+      );
+      if (response.status === 404) {
+        await response.body?.cancel().catch(() => {});
+        continue;
+      }
+      if (!response.ok || !response.body) throw new Error(`the server answered ${response.status}`);
+      return this.writeSealed(workspaceId, id, candidate, response, context);
+    }
+    throw new Error('the server hasn’t it');
+  }
+
+  private async writeSealed(
+    workspaceId: string,
+    id: string,
+    candidate: SealedCandidate,
+    response: Response,
+    context: TransferContext,
+  ): Promise<void> {
+    const length = Number(response.headers.get('content-length'));
+    const total = Number.isFinite(length) && length > 0 ? length : undefined;
+    const dir = join(this.filesDir, workspaceId);
+    mkdirSync(dir, { recursive: true });
+    const target = join(dir, id);
+    const partial = `${target}.part`;
+    const out = createWriteStream(partial);
+    const hash = createHash('sha256');
+    let size = 0;
+    let received = 0;
+    let head: Uint8Array = new Uint8Array(0);
+    let opener: ReturnType<SealedCandidate['open']> | null = null;
+    // The sealed lead: u32 length | {name, mime} JSON (read, then the file's own bytes).
+    let lead: Uint8Array | null = new Uint8Array(0);
+    let meta: { name?: unknown; mime?: unknown } = {};
+    const concat = (a: Uint8Array, b: Uint8Array) => {
+      const c = new Uint8Array(a.length + b.length);
+      c.set(a);
+      c.set(b, a.length);
+      return c;
+    };
+    const write = async (bytes: Uint8Array) => {
+      if (bytes.length === 0) return;
+      hash.update(bytes);
+      size += bytes.length;
+      if (!out.write(bytes)) await once(out, 'drain');
+    };
+    const plain = async (bytes: Uint8Array) => {
+      if (lead === null) return write(bytes);
+      lead = concat(lead, bytes);
+      if (lead.length < 4) return;
+      const n = new DataView(lead.buffer, lead.byteOffset).getUint32(0);
+      if (n > 64 * 1024) throw new Error('its details are too long');
+      if (lead.length < 4 + n) return;
+      meta = JSON.parse(new TextDecoder().decode(lead.subarray(4, 4 + n))) as typeof meta;
+      const rest = lead.subarray(4 + n);
+      lead = null;
+      await write(rest);
+    };
+    try {
+      for await (const chunk of Readable.fromWeb(response.body as never) as AsyncIterable<Buffer>) {
+        received += chunk.length;
+        context.progress(received, total);
+        if (opener) {
+          await plain(opener.push(chunk));
+          continue;
+        }
+        head = concat(head, chunk);
+        if (head.length < 2) continue;
+        const n = new DataView(head.buffer, head.byteOffset).getUint16(0);
+        if (head.length < 2 + n) continue;
+        opener = candidate.open(head.subarray(2, 2 + n));
+        await plain(opener.push(head.subarray(2 + n)));
+      }
+      if (!opener) throw new Error('it was cut short');
+      await plain(opener.finish());
+      if (lead !== null) throw new Error('it was cut short');
+      out.end();
+      await once(out, 'finish');
+      if (hash.digest('hex') !== id.slice(0, 64)) throw new Error('it doesn’t match its content');
+    } catch (error) {
+      out.destroy();
+      rmSync(partial, { force: true });
+      throw error;
+    }
+    renameSync(partial, target);
+    const name = typeof meta.name === 'string' && meta.name ? meta.name.slice(0, 255) : 'Untitled';
+    const mime =
+      typeof meta.mime === 'string' && /^[\w.+-]+\/[\w.+-]+$/.test(meta.mime)
+        ? meta.mime
+        : 'application/octet-stream';
+    context.describe(name);
+    this.store.addFile(workspaceId, { id, name, mime, size }, true);
+  }
+
   /** Fetch an attachment this hub doesn't have from the server; false if it hasn't either. */
   async fetchFile(workspaceId: string, id: string): Promise<boolean> {
     if (!this.links.has(workspaceId)) return false;
@@ -490,6 +806,12 @@ export class Upstream {
     auth: Record<string, string>,
     context: TransferContext,
   ): Promise<void> {
+    // Shown by a page of an encrypted teamspace: it's there sealed.
+    const sealing = this.e2e.get(workspaceId);
+    const scope = sealing?.fileScope(id, this.scopesOf(workspaceId));
+    if (sealing && scope) {
+      return this.downloadSealed(workspaceId, id, sealing.fileCandidates(id, scope), auth, context);
+    }
     const response = await fetchWithCredentials(fetch, url, {
       headers: auth,
       signal: AbortSignal.any([context.signal, AbortSignal.timeout(60 * 60_000)]),

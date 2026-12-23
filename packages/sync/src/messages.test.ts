@@ -4,10 +4,13 @@ import {
   MAX_PUSH_ITEMS,
   MAX_UPDATE_BYTES,
   ProtocolError,
+  SCOPE_ENCRYPTED,
   decodeClient,
   decodeServer,
   encodeClient,
   encodeServer,
+  isEncryptedScope,
+  type AccessScope,
   type ClientMessage,
   type ServerMessage,
 } from './messages';
@@ -85,6 +88,42 @@ describe('messages', () => {
       { type: 'notify', payload: '{"kind":"mention","text":"Ada → ✓"}' },
     ];
     for (const m of server) expect(decodeServer(encodeServer(m))).toEqual(m);
+  });
+
+  it('tells a version 9 client scope flags, and a version 8 one no encrypted scope', () => {
+    const scopes: AccessScope[] = [
+      { id: 'a', kind: 'teamspace', name: 'Plain', treeDoc: 'ta', parent: '', role: 'edit' },
+      {
+        id: 'b',
+        kind: 'teamspace',
+        name: 'Sealed',
+        treeDoc: 'tb',
+        parent: '',
+        role: 'edit',
+        flags: SCOPE_ENCRYPTED,
+      },
+    ];
+    const now = decodeServer(encodeServer({ type: 'access', scopes }));
+    expect(now).toEqual({ type: 'access', scopes });
+    const old = encodeServer({ type: 'access', scopes }, 8);
+    expect(old[0]).toBe(16); // the version 8 message type
+    expect(decodeServer(old)).toEqual({ type: 'access', scopes: [scopes[0]] });
+    expect(isEncryptedScope(scopes[1]!)).toBe(true);
+    expect(isEncryptedScope(scopes[0]!)).toBe(false);
+  });
+
+  it('refuses scope flags it does not know', () => {
+    const e = encoding.createEncoder();
+    encoding.writeVarUint(e, 23);
+    encoding.writeVarUint(e, 1);
+    encoding.writeVarString(e, 's');
+    encoding.writeVarUint(e, 0);
+    encoding.writeVarString(e, 'n');
+    encoding.writeVarString(e, 't');
+    encoding.writeVarString(e, '');
+    encoding.writeVarUint(e, 0);
+    encoding.writeVarUint(e, 2);
+    expect(() => decodeServer(encoding.toUint8Array(e))).toThrow(/Unknown scope flags/);
   });
 
   it('copies updates out of the message buffer', () => {

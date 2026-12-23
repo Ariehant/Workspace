@@ -1,21 +1,31 @@
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
-import { SyncHub, type DocPolicy } from './hub';
+import { SyncHub, unbundleSealed, type DocPolicy } from './hub';
+import { SCOPE_ENCRYPTED } from './messages';
 import { MemoryLogStore } from './memory';
-import { NoAccessError, PartialClient } from './partial';
+import { NoAccessError, PartialClient, type PartialCodec } from './partial';
 import { TestNet, seeded, until } from './test-net';
 import { Replica, contents } from './test-replica';
 
 const WS = 'ws';
 
 /** A browser tab: a Y.Doc per open doc, wired to a PartialClient. */
-function tab(net: TestNet, id: string, policy?: DocPolicy) {
+function tab(
+  net: TestNet,
+  id: string,
+  policy?: DocPolicy,
+  codec?: PartialCodec,
+  scopes = [] as never[],
+) {
   const docs = new Map<string, Y.Doc>();
   const REMOTE = Symbol('remote');
   const events: string[] = [];
   const client = new PartialClient({
-    connect: net.connector(id, WS, policy ? { policy } : {}),
+    connect: net.connector(id, WS, policy ? { policy, scopes } : {}),
     deviceId: id,
+    sealedDocs: !!codec,
+    codec,
+    scopeOf: (docId) => (docId.startsWith('s:') ? 's' : null),
     backoff: { minMs: 1, maxMs: 10 },
     onUpdate: (docId, update) => {
       const doc = docs.get(docId);
@@ -161,5 +171,83 @@ describe('PartialClient', () => {
     expect(page.getText('t').toString().split(' ').filter(Boolean)).toHaveLength(60);
     web.client.stop();
     desktop.client.stop();
+  });
+
+  describe('with a codec (end-to-end encrypted scopes)', () => {
+    // Docs `s:…` are sealed: here "sealing" puts 0xEE before the Yjs bytes, for a tab that
+    // has the key (the hub only checks that first byte, as the server checks a signature).
+    const policy = (): DocPolicy => ({
+      canRead: () => true,
+      canWrite: () => true,
+      sealed: (d) => d.startsWith('s:'),
+      checkSealed: (_d, update) => (update[0] === 0xee ? 1 : null),
+    });
+    const scopes = [
+      {
+        id: 's',
+        kind: 'teamspace',
+        name: 'Vault',
+        treeDoc: 's:tree',
+        parent: '',
+        role: 'edit',
+        flags: SCOPE_ENCRYPTED,
+      },
+    ] as never[];
+    const codec = (hasKey: () => boolean): PartialCodec => ({
+      seal: (docId, update) =>
+        !docId.startsWith('s:') ? update : hasKey() ? Uint8Array.from([0xee, ...update]) : null,
+      open: (_docId, data) => {
+        if (data[0] !== 0xb1) return data;
+        if (!hasKey()) return null;
+        const items = unbundleSealed(data).map((u) => u.subarray(1));
+        return items.length === 0 ? null : Y.mergeUpdates(items);
+      },
+    });
+
+    it('seals what it sends, holds back what it can’t seal yet, and reads once it can', async () => {
+      const store = new MemoryLogStore();
+      const net = new TestNet(new SyncHub(store));
+      const ada = tab(
+        net,
+        'ada',
+        policy(),
+        codec(() => true),
+        scopes,
+      );
+      let linHasKey = false;
+      const lin = tab(
+        net,
+        'lin',
+        policy(),
+        codec(() => linHasKey),
+        scopes,
+      );
+      ada.client.start();
+      lin.client.start();
+
+      const page = await ada.open('s:page');
+      page.getText('t').insert(0, 'secret');
+      await until(() => ada.client.unsent === 0, 5000, 'ada sent it');
+      // Stored sealed, as sent.
+      const rows = await store.sealedRows(WS, 's:page');
+      expect(rows.length).toBeGreaterThan(0);
+      expect(rows.every((r) => r[0] === 0xee)).toBe(true);
+
+      // Lin has no key: the page opens empty, and his edit waits.
+      const linPage = await lin.open('s:page');
+      expect(contents(linPage).t).toBe('');
+      linPage.getText('t').insert(0, 'lin: ');
+      await new Promise((r) => setTimeout(r, 50));
+      expect(lin.client.unsent).toBe(1);
+      expect((await store.sealedRows(WS, 's:page')).length).toBe(rows.length);
+
+      // The key arrives: what waited goes, and the page is asked for again.
+      linHasKey = true;
+      lin.client.resend();
+      lin.client.reload(['s:page']);
+      await until(() => contents(lin.docs.get('s:page')!).t === 'lin: secret', 5000, 'lin reads');
+      await until(() => contents(page).t === 'lin: secret', 5000, 'ada gets lin’s edit');
+      expect(lin.client.unsent).toBe(0);
+    });
   });
 });

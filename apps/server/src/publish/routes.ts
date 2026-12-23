@@ -117,6 +117,9 @@ export function pageRoutes(
       },
     },
     async (request, reply) => {
+      if ((await ctx.access.workspace(request.params.id)).isSealed(request.params.pageId)) {
+        return fail(reply, 400, 'encrypted', 'Pages of an encrypted teamspace can’t be published.');
+      }
       const role = await roleOn(request, reply, request.params.pageId);
       if (!role) return reply;
       if (role !== 'full') {
