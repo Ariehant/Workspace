@@ -459,21 +459,38 @@ jobs:
           name: android-apk
           path: apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 14
+      # Watches the emulator while it boots: if it exits, or hasn't booted in 10 minutes, the
+      # step stops there with its log (a bare `adb wait-for-device` waited out the job's hour).
       - name: Start an emulator (KVM)
+        timeout-minutes: 15
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+          "$ANDROID_HOME/emulator/emulator" -accel-check || true
+          df -h "$HOME" | tail -1
           echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --force -n ci \
             -k "system-images;android-35;google_apis;x86_64"
+          log="$RUNNER_TEMP/emulator.log"
           nohup "$ANDROID_HOME/emulator/emulator" -avd ci -no-window -no-audio -no-boot-anim \
-            -no-snapshot -gpu swiftshader_indirect -memory 4096 > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          adb wait-for-device
-          for _ in $(seq 120); do
-            [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break
+            -no-snapshot -gpu swiftshader_indirect -memory 4096 > "$log" 2>&1 &
+          emu=$!
+          start=$SECONDS
+          until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do
+            if ! kill -0 "$emu" 2>/dev/null; then
+              echo "::error::The emulator exited before it booted"
+              cat "$log"
+              exit 1
+            fi
+            if [ $((SECONDS - start)) -ge 600 ]; then
+              echo "::error::The emulator didn't boot in 10 minutes"
+              tail -200 "$log"
+              exit 1
+            fi
             sleep 5
           done
-          adb shell getprop sys.boot_completed | grep -q 1
+          echo "Booted in $((SECONDS - start)) s"
           adb shell settings put global window_animation_scale 0
           adb shell settings put global transition_animation_scale 0
           adb shell settings put global animator_duration_scale 0
@@ -485,12 +502,12 @@ jobs:
       - name: Drive the app (apps/mobile/e2e/android.spec.ts)
         run: pnpm --filter @workspace/mobile test:android
       - name: Logs
-        if: failure()
+        if: failure() || cancelled()
         run: |
           adb logcat -d -t 2000 | grep -iE 'chromium|capacitor|workspace|AndroidRuntime' | tail -300 || true
           tail -100 "$RUNNER_TEMP/emulator.log" || true
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: failure()
+        if: failure() || cancelled()
         with:
           name: android-playwright-report
           path: apps/mobile/playwright-report
