@@ -7,6 +7,7 @@ import {
   MenuRadioGroup,
   MenuRadioItem,
   MenuTrigger,
+  keyLabel,
   useAppliedTheme,
 } from '@workspace/ui';
 import {
@@ -485,7 +486,7 @@ export function App() {
               </MenuRadioGroup>
             </MenuContent>
           </Menu>
-          <IconButton label="Command bar (Ctrl+K)" onClick={() => setDialog('command')}>
+          <IconButton label={keyLabel('Command bar (Ctrl+K)')} onClick={() => setDialog('command')}>
             <CommandIcon className="size-4" />
           </IconButton>
           <IconButton label="Settings" onClick={() => setDialog('settings')}>

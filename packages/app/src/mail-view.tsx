@@ -39,6 +39,7 @@ import type {
   MailThreadSummary,
   TeamApi,
 } from './team';
+import { keyLabel } from './keys';
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const field =
@@ -754,7 +755,7 @@ export function MailView({
     <main className="flex min-w-0 flex-1 flex-col bg-surface" data-testid="mail">
       <header className="flex h-11 shrink-0 items-center gap-1 px-3 text-sm">
         {!chrome.sidebarOpen && (
-          <IconButton label="Open sidebar (Ctrl+\)" onClick={chrome.onOpenSidebar}>
+          <IconButton label={keyLabel('Open sidebar (Ctrl+\\)')} onClick={chrome.onOpenSidebar}>
             <ChevronsRight size={18} />
           </IconButton>
         )}

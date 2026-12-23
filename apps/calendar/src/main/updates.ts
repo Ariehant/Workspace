@@ -1,28 +1,32 @@
 /**
- * Updates (the Windows installer, the AppImage and the .deb), from the project's GitHub releases
+ * Updates (the Windows installer, the AppImage, the .deb and the Mac app), from the project's GitHub releases
  * through the feed in update-channel.ts (electron-updater): a new version downloads in the
  * background, Settings and the tray say so, and it's installed on restart, or when the calendar
  * next quits. The .deb is installed with the person's password (pkexec, then dpkg), so only on
- * Restart to update, never on quit. The Snap and the Flatpak update through their stores.
+ * Restart to update, never on quit. The Snap and the Flatpak update through their stores. An
+ * unsigned Mac build only says a new version is out (Download opens its .dmg).
  * `CALENDAR_UPDATE_URL` points it at another feed (tests). Only updates signed with the
  * project's key are installed (update-signature.ts in the hub package); a build without the key
  * doesn't update itself.
  */
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   installKind,
+  macDownloadUrl,
+  macSignedForUpdates,
   publicKeyFrom,
   signedInstalls,
   updatePlatform,
   type InstallKind,
 } from '@workspace/hub/update-signature';
-import { app, BrowserWindow, ipcMain } from 'electron';
+import { app, BrowserWindow, ipcMain, shell } from 'electron';
 import electronUpdater from 'electron-updater';
 import { IPC, type UpdateState } from '../shared/ipc';
 import { UPDATE_FEED, updateChannel } from './update-channel';
 
-const { AppImageUpdater, DebUpdater, NsisUpdater } = electronUpdater;
+const { AppImageUpdater, DebUpdater, MacUpdater, NsisUpdater } = electronUpdater;
 
 /** How this copy was installed (`resources/package-type` says `deb` in the .deb). */
 function thisInstall(): InstallKind | null {
@@ -35,8 +39,9 @@ function thisInstall(): InstallKind | null {
   return installKind(process.platform, process.env, packageType, app.isPackaged);
 }
 
-let chosen: InstanceType<typeof DebUpdater | typeof AppImageUpdater | typeof NsisUpdater> | null =
-  null;
+let chosen: InstanceType<
+  typeof DebUpdater | typeof AppImageUpdater | typeof NsisUpdater | typeof MacUpdater
+> | null = null;
 /** The updater for this install, chosen here rather than guessed from the files around it. */
 function updater() {
   const kind = thisInstall();
@@ -45,9 +50,31 @@ function updater() {
       ? new DebUpdater()
       : kind === 'appimage'
         ? new AppImageUpdater()
-        : new NsisUpdater();
+        : kind === 'mac'
+          ? new MacUpdater()
+          : new NsisUpdater();
   return chosen;
 }
+
+let signedMac: boolean | null = null;
+/**
+ * An unsigned (ad hoc) Mac build can't swap itself: it says a new version is out, and the
+ * person installs its .dmg. One signed with a Developer ID updates itself from the .zip.
+ */
+function manual(): boolean {
+  if (thisInstall() !== 'mac') return false;
+  if (signedMac === null) {
+    const bundle = join(process.execPath, '..', '..', '..');
+    const result = spawnSync('/usr/bin/codesign', ['-dv', '--verbose=2', bundle], {
+      encoding: 'utf8',
+      timeout: 10_000,
+    });
+    signedMac = macSignedForUpdates(`${result.stdout ?? ''}${result.stderr ?? ''}`);
+  }
+  return !signedMac;
+}
+
+const feedUrl = () => process.env.CALENDAR_UPDATE_URL || UPDATE_FEED;
 
 /** pkexec's password dialog was dismissed (126) or the person isn't allowed (127). */
 const noPassword = (error: Error) => /pkexec|exit code 12[67]|status 12[67]/i.test(error.message);
@@ -86,18 +113,15 @@ export function canUpdate(feed = process.env.CALENDAR_UPDATE_URL): boolean {
 /** Set up the updater; installs wait for the downloaded update's signature to check out. */
 function configure() {
   const autoUpdater = updater();
-  autoUpdater.setFeedURL({
-    provider: 'generic',
-    url: process.env.CALENDAR_UPDATE_URL || UPDATE_FEED,
-  });
+  autoUpdater.setFeedURL({ provider: 'generic', url: feedUrl() });
   // Release candidates follow calendar-rc, releases calendar. Setting a channel allows
   // downgrades; never go back to an older version.
   autoUpdater.channel = updateChannel(app.getVersion());
   autoUpdater.allowDowngrade = false;
   autoUpdater.logger = null;
-  autoUpdater.autoDownload = true;
+  autoUpdater.autoDownload = !manual();
   // The .deb asks for a password to install: only when the person chooses to.
-  autoUpdater.autoInstallOnAppQuit = thisInstall() !== 'deb';
+  autoUpdater.autoInstallOnAppQuit = thisInstall() !== 'deb' && !manual();
   return signedInstalls(autoUpdater, updateKey(), 'calendar', updatePlatform(thisInstall()));
 }
 
@@ -115,6 +139,7 @@ export class Updates {
       version: null,
       progress: null,
       error: null,
+      download: null,
     };
     ipcMain.handle(IPC.updatesGet, () => this.state);
     ipcMain.handle(IPC.updatesCheck, () => this.check());
@@ -125,6 +150,19 @@ export class Updates {
     updater().on('checking-for-update', () => this.set({ status: 'checking', error: null }));
     updater().on('update-not-available', () => this.set({ status: 'none' }));
     updater().on('update-available', (info) => {
+      if (manual()) {
+        const download = macDownloadUrl(info.files, feedUrl());
+        options.log('info', `update ${info.version} available to download`);
+        this.set(
+          download
+            ? { status: 'available', version: info.version, download }
+            : {
+                status: 'error',
+                error: `Version ${info.version} is out, but its .dmg isn't listed.`,
+              },
+        );
+        return;
+      }
       installs.refuse();
       this.set({ status: 'downloading', version: info.version, progress: 0 });
     });
@@ -193,6 +231,10 @@ export class Updates {
 
   /** Restart into the downloaded version. */
   install() {
+    if (this.state.status === 'available' && this.state.download) {
+      void shell.openExternal(this.state.download);
+      return;
+    }
     if (this.state.status !== 'ready') return;
     this.options.log('info', `installing update ${this.state.version}`);
     this.set({ error: null });
@@ -221,6 +263,12 @@ export function runUpdateCheck(): void {
     return;
   }
   const installs = configure();
+  // An unsigned Mac build only finds it (the person installs the .dmg).
+  updater().on('update-available', (info) => {
+    if (!manual()) return;
+    console.log(`update-check: available ${info.version}`);
+    app.exit(0);
+  });
   updater().on('update-not-available', () => {
     console.log('update-check: none');
     app.exit(0);

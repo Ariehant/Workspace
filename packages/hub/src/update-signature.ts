@@ -27,12 +27,13 @@ export const signatureField = (
   platform === 'linux-deb' ? DEB_SIGNATURE_FIELD : SIGNATURE_FIELD;
 
 /** How this copy is installed, as far as updating itself goes (null: it doesn't). */
-export type InstallKind = 'nsis' | 'appimage' | 'deb';
+export type InstallKind = 'nsis' | 'appimage' | 'deb' | 'mac';
 
 /**
  * The installer that put this copy here: the Windows installer, an AppImage, or the .deb
  * (electron-builder leaves `resources/package-type` saying `deb` in it). A Snap or a Flatpak
- * updates through its store, even if built from the same files.
+ * updates through its store, even if built from the same files. On macOS, the app (see
+ * `macSignedForUpdates` for whether it can swap itself, or only offer the download).
  */
 export function installKind(
   platform: string,
@@ -41,6 +42,7 @@ export function installKind(
   packaged: boolean,
 ): InstallKind | null {
   if (platform === 'win32') return packaged ? 'nsis' : null;
+  if (platform === 'darwin') return packaged ? 'mac' : null;
   if (platform !== 'linux') return null;
   if (env.APPIMAGE) return 'appimage';
   if (env.SNAP || env.FLATPAK_ID) return null;
@@ -50,6 +52,22 @@ export function installKind(
 /** The platform an install kind's updates are signed for. */
 export const updatePlatform = (kind: InstallKind | null, platform: string = process.platform) =>
   kind === 'deb' ? 'linux-deb' : platform;
+
+/**
+ * Whether a Mac app can update itself in place: macOS (Squirrel) swaps in a new version only
+ * when both are signed with a Developer ID. `codesign -dv`'s report for an unsigned build says
+ * `Signature=adhoc`; such a build offers the new .dmg to download instead.
+ */
+export const macSignedForUpdates = (codesignReport: string): boolean =>
+  /^Authority=Developer ID Application:/m.test(codesignReport) &&
+  !/^Signature=adhoc$/m.test(codesignReport);
+
+/** The .dmg a Mac update feed lists (its `files`), as a full address; null if it lists none. */
+export function macDownloadUrl(files: readonly { url: string }[], feed: string): string | null {
+  const dmg = files.find((file) => file.url.toLowerCase().endsWith('.dmg'));
+  if (!dmg) return null;
+  return new URL(dmg.url, feed.endsWith('/') ? feed : `${feed}/`).toString();
+}
 
 export type UpdateApp = 'desktop' | 'calendar';
 

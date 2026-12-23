@@ -34,6 +34,7 @@ import { useDisplayContext, useRegistryVersion } from './database/hooks';
 import type { Platform, SearchHit } from './platform';
 import type { IntegrationHit, TeamApi } from './team';
 import type { SidebarSection } from './sections';
+import { keyLabel } from './keys';
 
 export interface QuickFindProps {
   workspace: PageTree;
@@ -406,7 +407,7 @@ export function QuickFind({
         <div className="flex gap-4 border-t border-line px-4 py-2 text-xs text-faint">
           <span>↑↓ Select</span>
           <span>↵ Open</span>
-          <span>Ctrl+↵ Open in new window</span>
+          <span>{keyLabel('Ctrl+↵')} Open in new window</span>
         </div>
       </DialogContent>
     </Dialog>

@@ -30,7 +30,7 @@ import { registerNotifications } from './notifications';
 import { registerPresence } from './presence';
 import { ReminderScheduler, appWindows, openPage } from './reminders';
 import { buildMenu } from './menu';
-import { resolveDataDir } from './paths';
+import { macPath, resolveDataDir } from './paths';
 import { broadcastSync, isRemoteSetup, registerSyncIpc } from './sync/ipc';
 import { SyncService, type CarrySettings } from './sync/service';
 import { registerUpdates } from './updates';
@@ -53,6 +53,9 @@ if (smokeTest) {
     app.exit(1);
   });
 }
+
+// A Mac app opened from the Finder doesn't get the Terminal's PATH (docker, Homebrew's ssh).
+if (process.platform === 'darwin') process.env.PATH = macPath(process.env.PATH);
 
 const dataDir = resolveDataDir();
 mkdirSync(dataDir, { recursive: true });
@@ -479,6 +482,26 @@ app.on('second-instance', (_event, argv) => {
   desktop.showApp();
 });
 
+// macOS hands workspace:// links to the running app here, not in a second launch's argv; a link
+// that starts the app arrives before it's ready, and is opened once the window is.
+let launchLink: string | null = null;
+app.on('open-url', (event, url) => {
+  event.preventDefault();
+  if (!app.isReady()) {
+    launchLink = url;
+    return;
+  }
+  if (!openLink(url)) desktop?.showApp();
+});
+
+// macOS: clicking the Dock icon with no window showing brings one back.
+app.on('activate', () => {
+  if (!app.isReady() || restoring) return;
+  if (BrowserWindow.getAllWindows().some((window) => window.isVisible())) return;
+  if (desktop) desktop.showApp();
+  else createWindow();
+});
+
 app.whenReady().then(() => {
   // The clipboard and fullscreen for the app's page; embeds get no camera, location and so on.
   limitPermissions(
@@ -540,6 +563,15 @@ app.whenReady().then(() => {
       () => lock.lock(),
     ),
   );
+  // macOS: the Dock icon's menu (right-click) opens a window or quick capture.
+  if (process.platform === 'darwin') {
+    app.dock?.setMenu(
+      Menu.buildFromTemplate([
+        { label: 'New Window', click: () => createWindow() },
+        { label: 'Quick Capture…', click: () => desktop?.openCapture() },
+      ]),
+    );
+  }
   const lockChanged = () => {
     const item = Menu.getApplicationMenu()?.getMenuItemById('lock');
     if (item) item.enabled = lock.isOn() && !lock.locked;
@@ -549,7 +581,9 @@ app.whenReady().then(() => {
   lockChanged();
   // Handle workspace:// links system-wide (the .deb also registers the MIME type).
   if (app.isPackaged) app.setAsDefaultProtocolClient(LINK_SCHEME);
-  const startLink = process.argv.map(parsePageUrl).find((link) => link !== null);
+  const startLink = [...process.argv, launchLink ?? '']
+    .map(parsePageUrl)
+    .find((link) => link !== null);
   if (!smokeTest && process.argv.includes(CAPTURE_ARG)) {
     // Started for quick capture: only its window (the app then stays in the tray, if it may).
     desktop.openCapture();
@@ -571,6 +605,8 @@ app.on('window-all-closed', () => {
   if (restoring) return;
   // In the tray, the app keeps running: sync, reminders and automations go on.
   if (desktop?.keepRunning()) return;
+  // On macOS an app stays open with no windows (the Dock icon brings one back).
+  if (process.platform === 'darwin') return;
   app.quit();
 });
 

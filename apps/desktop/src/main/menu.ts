@@ -15,7 +15,28 @@ export function buildMenu(
   syncNow: () => void,
   quickCapture: () => void,
   lockNow: () => void,
+  platform: NodeJS.Platform = process.platform,
 ): Menu {
+  return Menu.buildFromTemplate(
+    menuTemplate(createWindow, zoom, isDev, syncNow, quickCapture, lockNow, platform),
+  );
+}
+
+/**
+ * The menu bar. On macOS the first menu is the app's own (About, Settings…, Hide, Quit), there's
+ * a Window menu, and labels have no `&` (macOS has no access keys); elsewhere the File menu ends
+ * with Quit and About is under Help.
+ */
+export function menuTemplate(
+  createWindow: () => BrowserWindow,
+  zoom: Zoom,
+  isDev: boolean,
+  syncNow: () => void,
+  quickCapture: () => void,
+  lockNow: () => void,
+  platform: NodeJS.Platform,
+): MenuItemConstructorOptions[] {
+  const mac = platform === 'darwin';
   const send = (command: string) => (_item: unknown, window: BaseWindow | undefined) => {
     if (window instanceof BrowserWindow) window.webContents.send(IPC.command, command);
   };
@@ -59,7 +80,7 @@ export function buildMenu(
           click: send('close-tab'),
         },
         { role: 'close', label: 'Close Window', accelerator: 'CmdOrCtrl+Shift+W' },
-        { role: 'quit' },
+        ...(mac ? [] : [{ role: 'quit' } as const]),
       ],
     },
     {
@@ -112,13 +133,14 @@ export function buildMenu(
         { type: 'separator' },
         {
           label: 'Back',
-          accelerator: 'Alt+Left',
+          // ⌘[ and ⌘] are the Mac's Back and Forward (the renderer handles both pairs).
+          accelerator: mac ? 'Cmd+[' : 'Alt+Left',
           registerAccelerator: false,
           click: send('go-back'),
         },
         {
           label: 'Forward',
-          accelerator: 'Alt+Right',
+          accelerator: mac ? 'Cmd+]' : 'Alt+Right',
           registerAccelerator: false,
           click: send('go-forward'),
         },
@@ -137,10 +159,43 @@ export function buildMenu(
         },
       ],
     },
-    {
-      label: '&Help',
-      submenu: [{ label: `About ${app.getName()}`, role: 'about' }],
-    },
+    ...((mac
+      ? [{ role: 'windowMenu' }]
+      : [
+          {
+            label: '&Help',
+            submenu: [{ label: `About ${app.getName()}`, role: 'about' }],
+          },
+        ]) satisfies MenuItemConstructorOptions[]),
   ];
-  return Menu.buildFromTemplate(template);
+  if (!mac) return template;
+
+  const appMenu: MenuItemConstructorOptions = {
+    label: app.getName(),
+    submenu: [
+      { role: 'about' },
+      { type: 'separator' },
+      // The renderer handles ⌘, itself (it works in the web build too).
+      {
+        label: 'Settings…',
+        accelerator: 'Cmd+,',
+        registerAccelerator: false,
+        click: send('settings'),
+      },
+      { type: 'separator' },
+      { role: 'services' },
+      { type: 'separator' },
+      { role: 'hide' },
+      { role: 'hideOthers' },
+      { role: 'unhide' },
+      { type: 'separator' },
+      { role: 'quit' },
+    ],
+  };
+  return [
+    appMenu,
+    ...template.map((item) =>
+      item.label ? { ...item, label: item.label.replace('&', '') } : item,
+    ),
+  ];
 }

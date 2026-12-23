@@ -452,7 +452,10 @@ export interface UpdateState {
   current: string;
   /** Look for updates by itself. */
   auto: boolean;
-  status: 'idle' | 'checking' | 'none' | 'downloading' | 'ready' | 'error';
+  /** `available`: an unsigned Mac build found a new version, to download and install by hand. */
+  status: 'idle' | 'checking' | 'none' | 'available' | 'downloading' | 'ready' | 'error';
+  /** With `available`: the new version's .dmg. */
+  download?: string | null;
   /** The version found (downloading or ready). */
   version: string | null;
   progress: number | null;
@@ -572,7 +575,7 @@ export interface LockInfo {
   idleMinutes: number;
   locked: boolean;
   /** How it unlocks: the computer's own sign-in, or Workspace's PIN only. */
-  method: 'hello' | 'polkit' | 'pin';
+  method: 'hello' | 'polkit' | 'touchid' | 'pin';
   /** "Windows Hello", "Your Ubuntu password", "A PIN for Workspace". */
   methodLabel: string;
   /** While wrong PINs make it wait: when the next try is allowed. */

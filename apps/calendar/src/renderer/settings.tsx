@@ -204,16 +204,18 @@ function UpdatesSection({ auto, onAuto }: { auto: boolean; onAuto: (on: boolean)
       ? 'Looking for an update…'
       : state.status === 'none'
         ? 'This is the latest version.'
-        : state.status === 'downloading'
-          ? `Downloading ${state.version} (${state.progress ?? 0}%)…`
-          : state.status === 'ready'
-            ? (state.error ??
-              (state.asksPassword
-                ? `Version ${state.version} is ready. Your computer asks for your password to install it.`
-                : `Version ${state.version} is ready.`))
-            : state.status === 'error'
-              ? `Couldn't look for updates: ${state.error}`
-              : null;
+        : state.status === 'available'
+          ? `Version ${state.version} is out. Download it, open it, and drag Workspace Calendar to Applications.`
+          : state.status === 'downloading'
+            ? `Downloading ${state.version} (${state.progress ?? 0}%)…`
+            : state.status === 'ready'
+              ? (state.error ??
+                (state.asksPassword
+                  ? `Version ${state.version} is ready. Your computer asks for your password to install it.`
+                  : `Version ${state.version} is ready.`))
+              : state.status === 'error'
+                ? `Couldn't look for updates: ${state.error}`
+                : null;
 
   return (
     <section aria-label="Updates" className="border-t border-line p-4">
@@ -234,6 +236,10 @@ function UpdatesSection({ auto, onAuto }: { auto: boolean; onAuto: (on: boolean)
           {state.status === 'ready' ? (
             <Button variant="primary" onClick={() => void api.updates.install()}>
               Restart to update
+            </Button>
+          ) : state.status === 'available' ? (
+            <Button variant="primary" onClick={() => void api.updates.install()}>
+              Download {state.version}
             </Button>
           ) : (
             <Button

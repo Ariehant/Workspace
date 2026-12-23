@@ -1,5 +1,6 @@
-# Workspace Calendar packages: Linux (.deb and AppImage, Ubuntu 24.04 and later) and Windows
-# (NSIS installer). Build with `pnpm package:linux` or `pnpm package:win` (on Windows).
+# Workspace Calendar packages: Linux (.deb and AppImage, Ubuntu 24.04 and later), Windows
+# (NSIS installer) and macOS (.dmg). Build with `pnpm package:linux`, `pnpm package:win` (on
+# Windows) or `pnpm package:mac` (on a Mac).
 appId: io.github.ariehant.workspace-calendar
 productName: Workspace Calendar
 executableName: workspace-calendar
@@ -13,6 +14,8 @@ directories:
 # node_modules are shipped. SQLite comes from Electron's built-in node:sqlite.
 files:
   - out/**
+  # The tray icons (the main process opens them from here: electron-vite's `?asset` from resources/).
+  - resources/*.png
   - package.json
 asar: true
 
@@ -76,6 +79,42 @@ nsis:
   oneClick: true
   perMachine: false
   shortcutName: Workspace Calendar
+
+# macOS 12 and later, one app for Intel and Apple Silicon (`pnpm --filter @workspace/calendar
+# package:mac`, on a Mac). The .dmg is what people download; the .zip is what updates use.
+# Unsigned until there's an Apple Developer ID: the build is signed ad hoc ('-'), which Apple
+# Silicon needs to run it at all, without the hardened runtime (an ad hoc signature can't load
+# Electron's own frameworks under it). A release with the signing secrets passes
+# -c.mac.identity=… -c.mac.hardenedRuntime=true -c.mac.notarize=true instead
+# (.github/workflows/release.yml).
+mac:
+  target:
+    - target: dmg
+      arch: universal
+    - target: zip
+      arch: universal
+  icon: build/icon.icns
+  category: public.app-category.productivity
+  minimumSystemVersion: '12.0'
+  identity: '-'
+  hardenedRuntime: false
+  notarize: false
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  artifactName: Workspace-Calendar-${version}-mac-${arch}.${ext}
+  extendInfo:
+    NSHumanReadableCopyright: Copyright © Workspace Maintainers
+
+dmg:
+  artifactName: Workspace-Calendar-${version}-${arch}.${ext}
+  # The app and a link to Applications, side by side: drag one onto the other.
+  contents:
+    - x: 140
+      y: 180
+    - x: 400
+      y: 180
+      type: link
+      path: /Applications
 
 # Where the AppImage and the Windows installer look for updates (electron-updater): the
 # `updates` release, which the Release workflow fills with each release's calendar*.yml (and

@@ -1,4 +1,5 @@
 import { SettingsShell } from './settings/shell';
+import { isMac, keyLabel } from './keys';
 
 /** Every keyboard shortcut, by where it works (also in docs/desktop.md). */
 export const SHORTCUTS: { section: string; keys: [keys: string, does: string][] }[] = [
@@ -54,6 +55,15 @@ export const SHORTCUTS: { section: string; keys: [keys: string, does: string][] 
   },
 ];
 
+/**
+ * A row's keys on this system. On a Mac, ⌥← and ⌥→ move by word in text, so Back and Forward
+ * are ⌘[ and ⌘] only.
+ */
+function shortcutKeys(combo: string): string {
+  const mac = isMac();
+  return keyLabel(mac ? combo.replace('Alt+← / Alt+→, or ', '') : combo, mac);
+}
+
 export function ShortcutsDialog({ onClose }: { onClose(): void }) {
   return (
     <SettingsShell
@@ -76,9 +86,9 @@ export function ShortcutsDialog({ onClose }: { onClose(): void }) {
               {keys.map(([combo, does]) => (
                 <div key={combo} className="contents">
                   <dt>
-                    <kbd className="font-mono text-xs">{combo}</kbd>
+                    <kbd className="font-mono text-xs">{shortcutKeys(combo)}</kbd>
                   </dt>
-                  <dd className="text-muted">{does}</dd>
+                  <dd className="text-muted">{keyLabel(does)}</dd>
                 </div>
               ))}
             </dl>

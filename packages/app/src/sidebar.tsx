@@ -91,6 +91,7 @@ import type { AccountInfo, SyncInfo, ZoomPlatform } from './platform';
 import { SyncIndicator } from './sync-settings';
 import { Trash } from './trash';
 import { onTreeKeyDown, useTreeTabStop } from './tree-keys';
+import { keyLabel } from './keys';
 
 export const SIDEBAR_WIDTH = { min: 200, max: 480, default: 240 } as const;
 
@@ -286,11 +287,15 @@ export function Sidebar(props: SidebarProps) {
     >
       <div className="group flex h-11 items-center gap-2 px-3">
         {props.peek ? (
-          <IconButton label="Keep sidebar open (Ctrl+\)" size="sm" onClick={props.onPin}>
+          <IconButton
+            label={keyLabel('Keep sidebar open (Ctrl+\\)')}
+            size="sm"
+            onClick={props.onPin}
+          >
             <ChevronsRight size={16} />
           </IconButton>
         ) : (
-          <IconButton label="Close sidebar (Ctrl+\)" size="sm" onClick={onCollapse}>
+          <IconButton label={keyLabel('Close sidebar (Ctrl+\\)')} size="sm" onClick={onCollapse}>
             <ChevronsLeft size={16} />
           </IconButton>
         )}
@@ -342,7 +347,7 @@ export function Sidebar(props: SidebarProps) {
             {props.onSettings && (
               <MenuItem icon={<Settings size={14} />} onSelect={props.onSettings}>
                 <span className="flex-1">Settings…</span>
-                <span className="pl-4 text-xs text-muted">Ctrl+,</span>
+                <span className="pl-4 text-xs text-muted">{keyLabel('Ctrl+,')}</span>
               </MenuItem>
             )}
             {props.onRegion && (
@@ -388,7 +393,7 @@ export function Sidebar(props: SidebarProps) {
       <button type="button" onClick={onSearch} className={navButton}>
         <Search size={16} />
         <span className="flex-1 text-left">Search</span>
-        <kbd className="font-sans text-xs text-faint">Ctrl+K</kbd>
+        <kbd className="font-sans text-xs text-faint">{keyLabel('Ctrl+K')}</kbd>
       </button>
       {props.onHome && (
         <button
@@ -648,7 +653,7 @@ function ZoomItems({ zoom, factor }: { zoom: ZoomPlatform; factor: number }) {
     change();
   };
   const shortcut = (keys: string) => (
-    <span className="ml-auto pl-4 text-xs text-muted">{keys}</span>
+    <span className="ml-auto pl-4 text-xs text-muted">{keyLabel(keys)}</span>
   );
   return (
     <>
