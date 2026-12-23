@@ -1,0 +1,24 @@
+{
+  "version": 6,
+  "configurePresets": [
+    { "name": "release", "generator": "Ninja", "binaryDir": "build/release",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "CMAKE_C_COMPILER": "clang", "CMAKE_CXX_COMPILER": "clang++" } },
+    { "name": "gcc", "generator": "Ninja", "binaryDir": "build/gcc",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "CMAKE_C_COMPILER": "gcc", "CMAKE_CXX_COMPILER": "g++" } },
+    { "name": "sanitize", "generator": "Ninja", "binaryDir": "build/sanitize",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "WS_FAST_SANITIZE": "ON", "CMAKE_C_COMPILER": "clang", "CMAKE_CXX_COMPILER": "clang++" } },
+    { "name": "fuzz", "generator": "Ninja", "binaryDir": "build/fuzz",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "WS_FAST_FUZZ": "ON", "CMAKE_C_COMPILER": "clang", "CMAKE_CXX_COMPILER": "clang++" } }
+  ],
+  "buildPresets": [
+    { "name": "release", "configurePreset": "release" },
+    { "name": "gcc", "configurePreset": "gcc" },
+    { "name": "sanitize", "configurePreset": "sanitize" },
+    { "name": "fuzz", "configurePreset": "fuzz" }
+  ],
+  "testPresets": [
+    { "name": "release", "configurePreset": "release", "output": { "outputOnFailure": true } },
+    { "name": "gcc", "configurePreset": "gcc", "output": { "outputOnFailure": true } },
+    { "name": "sanitize", "configurePreset": "sanitize", "output": { "outputOnFailure": true } }
+  ]
+}

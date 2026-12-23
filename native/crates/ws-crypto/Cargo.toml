@@ -1,0 +1,30 @@
+[package]
+name = "ws-crypto"
+description = "End-to-end encryption for Workspace: device keys, scope keys, sealed updates and files"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+argon2 = "0.6.0"
+blake3 = "1.8.9"
+chacha20poly1305 = { version = "0.11.0", features = ["zeroize"] }
+ed25519-dalek = "3.0.0"
+getrandom = "0.4.4"
+hkdf = "0.13.0"
+hpke = { version = "0.15.3", default-features = false, features = ["alloc", "getrandom", "x25519", "chacha"] }
+sha2 = "0.11.3"
+subtle = "2.6.1"
+zeroize = { version = "1.9.2", features = ["derive"] }
+
+[dev-dependencies]
+hex = "0.4"
+serde_json = "1"
+proptest = "1"
+blake3 = "1"
+ws-proto = { path = "../ws-proto" }

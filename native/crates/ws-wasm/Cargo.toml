@@ -1,0 +1,33 @@
+[package]
+name = "ws-wasm"
+description = "Workspace's E2E crypto and protocol checks for the web app (WASM, wasm-bindgen)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# wasm-bindgen's macros generate the glue to JavaScript, which uses `unsafe`, so this crate
+# can't take the workspace's `forbid`. Its own code has no unsafe block (CI greps for one).
+[lints.rust]
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+indexing_slicing = "warn"
+arithmetic_side_effects = "warn"
+
+[dependencies]
+ws-crypto = { path = "../ws-crypto" }
+ws-proto = { path = "../ws-proto" }
+wasm-bindgen = "=0.2.130"
+
+# In a browser (or Node), randomness comes from crypto.getRandomValues.
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+getrandom = { version = "0.4.4", features = ["wasm_js"] }

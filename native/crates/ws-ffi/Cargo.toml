@@ -1,0 +1,34 @@
+[package]
+name = "ws-ffi"
+description = "One C ABI (ws.h) over Workspace's E2E crypto and protocol checks, for Go, C, C++ and others"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+# A C ABI needs `unsafe` (raw pointers, `#[unsafe(no_mangle)]`), so this crate lists the lints
+# itself instead of taking the workspace's `forbid`. Every pointer is read in src/raw.rs, each
+# unsafe block with a SAFETY note; src/api.rs is the safe logic behind each export.
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+indexing_slicing = "warn"
+arithmetic_side_effects = "warn"
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"
+
+[dependencies]
+ws-crypto = { path = "../ws-crypto" }
+ws-proto = { path = "../ws-proto" }
+zeroize = "1.9"

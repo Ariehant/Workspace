@@ -18,6 +18,7 @@ import { IPC, type ThemeSource } from '../shared/ipc';
 import { createAutomations } from './automations';
 import { CAPTURE_ARG, DesktopService, HIDDEN_ARG, registerDesktopIpc } from './desktop';
 import { LockService, registerLockIpc } from './lock';
+import { checkSecureCore } from './secure-core-check';
 import { asideDir, registerExport } from './export';
 import { registerFileScheme, registerFiles } from './files';
 import { registerLinkedFiles } from './linked-files';
@@ -366,6 +367,13 @@ let smokeTimer: ReturnType<typeof setTimeout> | undefined;
 function onRendererReady(): void {
   if (!smokeTest) return;
   clearTimeout(smokeTimer);
+  try {
+    console.log(`smoke-test: secure core ${checkSecureCore(process.resourcesPath)}`);
+  } catch (error) {
+    console.error('smoke-test: secure core failed', error);
+    app.exit(1);
+    return;
+  }
   console.log('smoke-test: ok');
   app.quit();
 }

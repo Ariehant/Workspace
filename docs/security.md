@@ -245,6 +245,29 @@ gateway (its host key is pinned in invite codes as before).
   secrets. **Stop using it** shows the command that takes the keys off the VPS.
 - Needs OpenSSH 7.8 or later on the VPS (for `permitlisten`); the app checks before adding keys.
 
+## The native core
+
+`native/` is the secure core, written in Rust (with a Go SSH gateway and a little C++). It is
+in the repository and in the desktop packages, but nothing user-facing uses it yet: the first
+feature on it will be end-to-end encrypted teamspaces, where the server stores only sealed
+updates and files it can't read.
+
+- **Memory-safe by construction.** The crates forbid `unsafe`, except where they cross into
+  another language: the C ABI (`ws-ffi`) and the calls into the C++ chunker (`ws-fast`) keep
+  every unsafe block in one file with a safety note, and the C ABI is checked under Miri. The
+  Node and WASM bindings have no unsafe code of their own. Secrets are zeroed when dropped and
+  never printed (`Debug` is redacted). Releases keep integer overflow checks on and abort on
+  panic.
+- **Checked in CI.** Clippy with warnings as errors, `cargo deny` (advisories, licences,
+  sources), the C++ under AddressSanitizer and UBSan, Go with the race detector, `staticcheck`
+  and `govulncheck`, and the wire format against `packages/sync` on every change. Weekly: Miri
+  and fuzzing of the decoders.
+- **Standard constructions only**: XChaCha20-Poly1305, HPKE (RFC 9180) for handing keys to
+  devices, Ed25519 signatures, Argon2id for passphrases, keyed BLAKE3 for file ids.
+
+The design, what it protects against, and what it doesn't, are in
+[the threat model](native/threat-model.md) and [the end-to-end design](native/e2e-design.md).
+
 ## Dependencies
 
 `pnpm audit` is kept clean for what the server runs. Where a package we use brings in an older

@@ -17,6 +17,13 @@ files:
   - package.json
 asar: true
 
+# The secure core (Rust, native/): the napi addon that `pnpm --filter @workspace/native
+# build:native --addon` makes. It sits outside the asar because a native module can't load
+# from inside one, and the app loads it only when something needs it (the app runs without it).
+extraResources:
+  - from: ../../packages/native/dist/ws_node.node
+    to: native/ws_node.node
+
 # Lets the desktop open workspace://page/… links (adds the MIME type to the .desktop file).
 protocols:
   - name: Workspace link

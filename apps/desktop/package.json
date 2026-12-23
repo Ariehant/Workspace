@@ -45,6 +45,7 @@
     "@workspace/exporters": "workspace:*",
     "@workspace/hub": "workspace:*",
     "@workspace/importers": "workspace:*",
+    "@workspace/native": "workspace:*",
     "@workspace/perf": "workspace:*",
     "@workspace/storage-local": "workspace:*",
     "@workspace/storage-remote": "workspace:*",
