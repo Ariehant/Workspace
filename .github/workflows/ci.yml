@@ -423,7 +423,7 @@ jobs:
   package-mac:
     name: Package Workspace (macOS)
     needs: check
-    runs-on: macos-14
+    runs-on: macos-15
     env:
       # The apps' own Google client (docs/google-oauth.md); empty without the secrets.
       GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
@@ -484,7 +484,7 @@ jobs:
   package-calendar-mac:
     name: Package the calendar (macOS)
     needs: check
-    runs-on: macos-14
+    runs-on: macos-15
     env:
       # The apps' own Google client (docs/google-oauth.md); empty without the secrets.
       GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
