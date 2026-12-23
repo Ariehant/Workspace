@@ -88,12 +88,10 @@ export function appClientRoutes(app: FastifyInstance, ctx: ServerContext, ticket
   /** A media token for the session (`?media=` on file addresses). */
   app.post('/api/auth/media-token', { preHandler: signedIn }, async (request, reply) => {
     if (request.auth!.via !== 'bearer') {
-      return reply
-        .code(400)
-        .send({
-          error: 'bearer_only',
-          message: 'Media tokens are for apps signed in with a token.',
-        });
+      return reply.code(400).send({
+        error: 'bearer_only',
+        message: 'Media tokens are for apps signed in with a token.',
+      });
     }
     const token = /^Bearer\s+(\S+)$/i.exec(request.headers.authorization ?? '')![1]!;
     return mediaToken(request.auth!.session, token);
