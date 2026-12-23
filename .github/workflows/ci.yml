@@ -437,15 +437,18 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: The app's web part, copied into the Android project
         run: pnpm --filter @workspace/mobile sync
-      # The runner has the Android SDK and JDK 21 (Capacitor 9 builds with it); the SDK
-      # platform the app compiles against, and the emulator's system image, come from
-      # Google's SDK repository.
+      # The runner has the Android SDK and JDK 21 (Capacitor 9 builds with it). The emulator
+      # and its system image come from Google's SDK repository; the SDK platform the app
+      # compiles against (compileSdk 37) is fetched by Gradle itself, whose package name for
+      # it the repository decides (`platforms;android-37` isn't one), once the licences are
+      # accepted. The platforms on offer go in the log, for when that fails.
       - name: Android SDK packages
         run: |
           echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
           sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$sdkmanager" --licenses > /dev/null
-          "$sdkmanager" --install "platforms;android-37" "platform-tools" "emulator" \
+          yes | "$sdkmanager" --licenses > /dev/null || true
+          "$sdkmanager" --list 2>/dev/null | grep -E '^ *platforms;android-3[5-9]' | sort -u || true
+          "$sdkmanager" --install "platform-tools" "emulator" \
             "system-images;android-35;google_apis;x86_64" > /dev/null
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
       - name: Build the APK (debug)
