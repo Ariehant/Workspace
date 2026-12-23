@@ -2,7 +2,7 @@
  * The command bar (Ctrl+K): go to a date, switch the view, create an event, search events by
  * title, open settings. Arrow keys move, Enter runs, Esc closes.
  */
-import { cn, Dialog, DialogContent } from '@workspace/ui';
+import { cn, Dialog, DialogContent, keyLabel } from '@workspace/ui';
 import { CalendarSearch, CornerDownLeft } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { dayOf } from '../shared/dates';
@@ -203,7 +203,7 @@ export function ShortcutsSheet({ onClose }: { onClose: () => void }) {
       <DialogContent title="Keyboard shortcuts">
         <table className="m-4 mt-2 text-sm">
           <tbody>
-            {SHORTCUTS.map(([keys, what]) => (
+            {SHORTCUTS.map(([raw, what]) => [keyLabel(raw), what] as const).map(([keys, what]) => (
               <tr key={keys}>
                 <td className="py-1 pr-6">
                   <kbd className="rounded border border-line px-1.5 py-0.5 text-xs whitespace-nowrap">

@@ -25,6 +25,8 @@ function updateText(info: UpdateInfo): string {
       return 'Looking for updates…';
     case 'none':
       return 'Workspace is up to date.';
+    case 'available':
+      return `Version ${info.version} is out. Download it, open it, and drag Workspace to Applications to replace this one.`;
     case 'downloading':
       return `Downloading ${info.version}${info.progress !== null ? ` (${info.progress}%)` : ''}…`;
     case 'ready':
@@ -114,6 +116,10 @@ export function AboutDialog({ about, onClose }: { about: AboutPlatform; onClose(
               {updates.status === 'ready' ? (
                 <Button variant="primary" onClick={() => about.updates!.install()}>
                   Restart to update
+                </Button>
+              ) : updates.status === 'available' ? (
+                <Button variant="primary" onClick={() => about.updates!.install()}>
+                  Download {updates.version}
                 </Button>
               ) : (
                 <Button

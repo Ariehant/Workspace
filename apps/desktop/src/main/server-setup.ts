@@ -6,7 +6,8 @@
  * When this account can use Docker it runs `docker compose` itself. On Linux without that
  * (Docker missing, stopped, or root's only), infra/install.sh does it as root after the
  * person's password (pkexec): it installs or starts Docker, then starts the same stack. On
- * Windows, Docker Desktop has to be installed and running first; the dialog says so.
+ * Windows, Docker Desktop has to be installed and running first; the dialog says so. On macOS
+ * it has to be installed; the setup (or Start) opens it if it isn't running, and waits for it.
  *
  * The settings live in `<data dir>/server/.env`: the database password and SECRETS_KEY are
  * made once and kept, so setting up again (or after an upgrade) keeps the server's data.
@@ -45,6 +46,9 @@ import type {
 export const IMAGE_REPO = 'ghcr.io/ariehant/workspace-server';
 const WINDOWS_DOCKER = 'C:\\Program Files\\Docker\\Docker\\resources\\bin\\docker.exe';
 const PKEXEC = '/usr/bin/pkexec';
+/** Docker Desktop for Mac, and the docker command inside it. */
+const MAC_DOCKER_APP = '/Applications/Docker.app';
+const MAC_DOCKER = `${MAC_DOCKER_APP}/Contents/Resources/bin/docker`;
 const FIRST_PORT = 3000;
 /** How long the server may take to answer after starting (a first start migrates). */
 const READY_TIMEOUT_MS = 180_000;
@@ -308,12 +312,35 @@ export class LocalServer {
     let result = await run(this.docker, ['version', '--format', '{{.Server.Version}}'], {
       timeoutMs: 20_000,
     });
-    // Docker Desktop installed while the app was open: not on this process's PATH yet.
-    if (result.missing && this.platform === 'win32' && existsSync(WINDOWS_DOCKER)) {
-      this.docker = WINDOWS_DOCKER;
+    // Docker Desktop installed while the app was open (Windows), or not on the PATH a Mac app
+    // started from the Finder gets.
+    const desktopDocker =
+      this.platform === 'win32' ? WINDOWS_DOCKER : this.platform === 'darwin' ? MAC_DOCKER : null;
+    if (result.missing && desktopDocker && existsSync(desktopDocker)) {
+      this.docker = desktopDocker;
       result = await run(this.docker, ['version', '--format', '{{.Server.Version}}'], {
         timeoutMs: 20_000,
       });
+    }
+    return result;
+  }
+
+  /**
+   * macOS: open Docker Desktop when it's installed but not running, and wait (up to two
+   * minutes) until its engine answers. The version check again, whatever happened.
+   */
+  private async startDockerDesktop(version: Run): Promise<Run> {
+    if (this.platform !== 'darwin' || version.code === 0 || !existsSync(MAC_DOCKER_APP)) {
+      return version;
+    }
+    if (dockerState(version.output, version.missing) !== 'not-running') return version;
+    await run('/usr/bin/open', ['-g', '-a', 'Docker'], { timeoutMs: 20_000 });
+    const until = Date.now() + 120_000;
+    let result = version;
+    while (Date.now() < until) {
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+      result = await this.dockerVersion();
+      if (result.code === 0) break;
     }
     return result;
   }
@@ -512,7 +539,8 @@ export class LocalServer {
   private async runControl(action: LocalServerAction): Promise<Result> {
     if (this.busy) return { error: 'The server is being set up; try again in a moment.' };
     if (!(await this.isSetUp())) return { error: 'No server is set up on this computer.' };
-    const version = await this.dockerVersion();
+    let version = await this.dockerVersion();
+    if (action !== 'stop') version = await this.startDockerDesktop(version);
     const docker = version.code === 0 ? 'ready' : dockerState(version.output, version.missing);
     if (docker === 'ready') {
       // The newest compose file (it reads RESTART_POLICY); the settings stay in .env.
@@ -589,6 +617,7 @@ export class LocalServer {
   private async runSetup(): Promise<Result<{ url: string }>> {
     const { dir, emit } = this.deps;
     emit({ step: 'docker' });
+    await this.startDockerDesktop(await this.dockerVersion());
     const info = await this.check();
     if (info.docker !== 'ready' && !info.canInstall) {
       return {

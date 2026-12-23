@@ -11,8 +11,8 @@ it to a server.
 
 ## Install
 
-Workspace runs on Windows 10 and 11 (x64), and on Ubuntu 24.04 and later (x86-64); other modern
-Linux desktops should work too.
+Workspace runs on Windows 10 and 11 (x64), on macOS 12 and later (Intel and Apple Silicon), and
+on Ubuntu 24.04 and later (x86-64); other modern Linux desktops should work too.
 
 ### Windows
 
@@ -150,6 +150,43 @@ pnpm package        # apps/desktop/dist/: a .deb and an AppImage
 sudo apt install ./apps/desktop/dist/workspace-app_*_amd64.deb
 ```
 
+### On a Mac
+
+Download `Workspace-<version>-universal.dmg` from the **Assets** of the newest release on
+[Releases](https://github.com/Ariehant/Workspace/releases). One file works on Intel and Apple
+Silicon Macs, macOS 12 Monterey or later. Open it and drag **Workspace** onto **Applications**.
+
+**The first time you open it:** the app isn't signed by Apple yet (that needs a paid Apple
+Developer account), so macOS says it "can't be opened because Apple cannot check it". Open it
+once like this, and it opens normally from then on:
+
+1. In **Applications**, right-click (or Control-click) **Workspace** and choose **Open**.
+2. Choose **Open** in the dialog.
+
+On macOS 15 and later, if there's no **Open** button: try to open it once, then go to **System
+Settings → Privacy & Security**, scroll down to "Workspace was blocked" and choose **Open
+Anyway**.
+
+**What's different on a Mac:**
+
+- Shortcuts use ⌘ where Windows and Linux use Ctrl (⌘K to find, ⌘N for a new page, ⌘, for
+  Settings), and Back and Forward are ⌘[ and ⌘]. The app's menu is in the menu bar, and its
+  icon (with today's pages and Quick capture) is at the top right.
+- Closing the last window leaves Workspace running, as Mac apps do: click its Dock icon to
+  bring a window back, or quit with ⌘Q. Right-click the Dock icon for a new window or Quick
+  capture.
+- The lock can unlock with **Touch ID** (see [Lock Workspace](#lock-workspace)).
+- Your sign-in to a server is kept in the macOS Keychain. While the app isn't signed by
+  Apple, macOS may ask once after each update whether Workspace may use it: choose **Always
+  Allow**.
+- **Set up a server on this computer** needs [Docker Desktop for Mac](https://www.docker.com/products/docker-desktop/);
+  Workspace opens it if it isn't running.
+
+**Updates:** Workspace checks for new versions (Workspace menu → About Workspace). When one is
+out, **Download** gets its `.dmg`: drag Workspace to Applications again and choose **Replace**.
+Your data stays as it is. (A Mac app can only replace itself once it's signed by Apple; then it
+will update itself like the Windows app.)
+
 ### The first start
 
 The first time Workspace opens on a computer, it welcomes you: its mark draws itself in, then three
@@ -177,6 +214,10 @@ On Windows, the workspace and its attachments are in `%APPDATA%\workspace-app\` 
 and `files\`), Chromium's profile is in `%APPDATA%\Workspace\`, and the local hub's data is in
 `%APPDATA%\workspace-hub\`. Paste
 `%APPDATA%\workspace-app` into File Explorer's address bar to open the folder.
+
+On a Mac, they're in `~/Library/Application Support/`: `workspace-app/` (`workspace.db` and
+`files/`), `Workspace/` (Chromium's profile) and `workspace-hub/`. In the Finder, choose **Go →
+Go to Folder…** and paste `~/Library/Application Support/workspace-app`.
 
 With sync on, the database also holds the changes waiting to be sent, and the sign-in,
 encrypted with the system keyring. With no secure keyring, the sign-in isn't saved (see
@@ -626,12 +667,13 @@ Turning it on asks for a PIN for Workspace, 4 to 12 digits.
 **Unlocking:**
 
 - **On Windows,** you unlock with **Windows Hello**: its PIN, a fingerprint or your face.
+- **On a Mac with Touch ID,** you unlock with your fingerprint.
 - **On Ubuntu with the `.deb`,** you unlock with **your account password**, in the system's own
   dialog. The `.deb` installs a polkit action that asks for your own password, not an
   administrator's, every time.
-- **Workspace's PIN** works everywhere: with the AppImage, the Snap and the Flatpak, where the
-  computer's sign-in isn't available, and as a fallback when Windows Hello or the password
-  dialog isn't there.
+- **Workspace's PIN** works everywhere: with the AppImage, the Snap and the Flatpak, and on a
+  Mac without Touch ID, where the computer's sign-in isn't available, and as a fallback when
+  Windows Hello, Touch ID or the password dialog isn't there.
 - After 5 wrong PINs, each further try waits 30 seconds, then twice as long each time. This
   carries over a restart.
 
@@ -664,7 +706,9 @@ the computer's sign-in or the PIN.
 
 ## Keyboard shortcuts
 
-**Keyboard shortcuts** in the workspace menu (or `Ctrl+?`) lists these in the app.
+**Keyboard shortcuts** in the workspace menu (or `Ctrl+?`) lists these in the app. On a Mac,
+read ⌘ for `Ctrl` (`⌘K`, `⇧⌘F`; the app shows them that way), except `Ctrl+Tab`, which is
+Control+Tab there too; Back and Forward are `⌘[` and `⌘]` only (⌥← and ⌥→ move by word).
 
 | Shortcut                               | Does                                                      |
 | -------------------------------------- | --------------------------------------------------------- |

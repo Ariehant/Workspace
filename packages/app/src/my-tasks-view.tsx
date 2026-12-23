@@ -11,6 +11,7 @@ import { useEffect, useState } from 'react';
 import { useApp } from './context';
 import type { ChromeProps } from './page-view';
 import type { MyTask } from './platform';
+import { keyLabel } from './keys';
 
 /** Today as `YYYY-MM-DD` in local time. */
 export function localDay(now: Date): string {
@@ -75,7 +76,7 @@ export function MyTasksView({
     <main className="flex min-w-0 flex-1 flex-col bg-surface" data-testid="my-tasks">
       <header className="flex h-11 shrink-0 items-center gap-1 px-3 text-sm">
         {!chrome.sidebarOpen && (
-          <IconButton label="Open sidebar (Ctrl+\)" onClick={chrome.onOpenSidebar}>
+          <IconButton label={keyLabel('Open sidebar (Ctrl+\\)')} onClick={chrome.onOpenSidebar}>
             <ChevronsRight size={18} />
           </IconButton>
         )}

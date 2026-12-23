@@ -6,7 +6,7 @@
 //       `--json` for a JSON object instead.
 //   node scripts/update-sign.mjs public
 //       UPDATE_PUBLIC_KEY for the private key in $UPDATE_SIGNING_KEY.
-//   node scripts/update-sign.mjs sign <desktop|calendar> <win32|linux|linux-deb> <feed.yml>
+//   node scripts/update-sign.mjs sign <desktop|calendar> <win32|linux|linux-deb|darwin> <feed.yml>
 //       Signs the feed file with $UPDATE_SIGNING_KEY: adds its workspaceSignature line (for
 //       linux-deb, the workspaceSignatureDeb line, over the .deb the Linux feed lists).
 import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify } from 'node:crypto';
@@ -60,11 +60,11 @@ if (command === 'keypair') {
   const [app, platform, file] = args;
   if (
     !['desktop', 'calendar'].includes(app) ||
-    !['win32', 'linux', 'linux-deb'].includes(platform) ||
+    !['win32', 'linux', 'linux-deb', 'darwin'].includes(platform) ||
     !file
   ) {
     throw new Error(
-      'Usage: node scripts/update-sign.mjs sign <desktop|calendar> <win32|linux|linux-deb> <feed.yml>',
+      'Usage: node scripts/update-sign.mjs sign <desktop|calendar> <win32|linux|linux-deb|darwin> <feed.yml>',
     );
   }
   const field = signatureField(platform);

@@ -226,19 +226,25 @@ How: [From Notion, connected](docs/desktop.md#from-notion-connected).
 Get the newest version from [Releases](https://github.com/Ariehant/Workspace/releases).
 The first release is a release candidate, `1.0.0-rc.1`.
 
-| You have           | Download                                                         | Then                                                                                                                                              |
-| ------------------ | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Windows 10 or 11   | `Workspace-Setup-<version>.exe`                                  | Run it. It installs for your user, no administrator rights needed                                                                                 |
-| Ubuntu 24.04+      | `workspace-app_<version>_amd64.deb`                              | In a terminal: `cd ~/Downloads`, then `sudo apt install ./workspace-app_*_amd64.deb` ([step by step](docs/desktop.md#install-the-downloaded-deb)) |
-| Ubuntu, other ways | AppImage, Snap or Flatpak                                        | See [Install](docs/desktop.md#install) in the desktop guide                                                                                       |
-| The calendar too   | `Workspace-Calendar-Setup-<version>.exe` or `workspace-calendar` | Same as above ([calendar guide](docs/calendar-app/README.md#install))                                                                             |
-| A server           | Nothing more                                                     | In the app: **Sync** → **Set up a server on this computer**, or one command on a Linux server (below)                                             |
+| You have           | Download                                                                                                       | Then                                                                                                                                              |
+| ------------------ | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Windows 10 or 11   | `Workspace-Setup-<version>.exe`                                                                                | Run it. It installs for your user, no administrator rights needed                                                                                 |
+| A Mac, macOS 12+   | `Workspace-<version>-universal.dmg`                                                                            | Open it and drag Workspace to Applications. One download for Intel and Apple Silicon ([first open](docs/desktop.md#on-a-mac))                     |
+| Ubuntu 24.04+      | `workspace-app_<version>_amd64.deb`                                                                            | In a terminal: `cd ~/Downloads`, then `sudo apt install ./workspace-app_*_amd64.deb` ([step by step](docs/desktop.md#install-the-downloaded-deb)) |
+| Ubuntu, other ways | AppImage, Snap or Flatpak                                                                                      | See [Install](docs/desktop.md#install) in the desktop guide                                                                                       |
+| The calendar too   | `Workspace-Calendar-Setup-<version>.exe`, `workspace-calendar` or `Workspace-Calendar-<version>-universal.dmg` | Same as above ([calendar guide](docs/calendar-app/README.md#install))                                                                             |
+| A server           | Nothing more                                                                                                   | In the app: **Sync** → **Set up a server on this computer**, or one command on a Linux server (below)                                             |
 
 - **Windows:** the installers aren't signed yet, so SmartScreen may say "Windows protected your
   PC": choose **More info**, then **Run anyway**.
+- **Mac:** the apps aren't signed by Apple yet, so the first time you open one, right-click
+  it in Applications and choose **Open**, then **Open** again (or System Settings → Privacy &
+  Security → **Open Anyway**). After that it opens normally.
 - **Ubuntu:** prefer the `.deb`: it sets up what Chromium's sandbox needs on Ubuntu 24.04.
 - **Updates:** the Windows apps, the `.deb`s and the AppImages update themselves (**Restart to
-  update**; the `.deb` asks for your password to install); your data stays. Check a download with `SHA256SUMS` and its signature.
+  update**; the `.deb` asks for your password to install); your data stays. On a Mac, the app
+  says when a new version is out: **Download** gets the new `.dmg`, and you drag it to
+  Applications again. Check a download with `SHA256SUMS` and its signature.
 - **Uninstall:** one command removes the apps, a server on this computer and all their data
   ([uninstaller](docs/uninstall.md)).
 - **Between releases,** the [latest build](https://github.com/Ariehant/Workspace/releases/tag/latest-build)
@@ -248,8 +254,9 @@ The first release is a release candidate, `1.0.0-rc.1`.
 
 - **On this computer:** open **Sync** in the sidebar and choose **Set up a server on this
   computer**. Workspace gets Docker ready, downloads the server and starts it; you create the
-  admin account and your workspace goes up. On Windows, install
-  [Docker Desktop](https://www.docker.com/products/docker-desktop/) first.
+  admin account and your workspace goes up. On Windows and on a Mac, install
+  [Docker Desktop](https://www.docker.com/products/docker-desktop/) first (on a Mac, Workspace
+  opens it for you when it isn't running).
 - **On a server with a domain** (its DNS pointing at it), one command:
 
   ```sh

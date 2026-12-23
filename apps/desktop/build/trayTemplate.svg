@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="12 14 76 64">
+  <!-- The app's mark alone, for the macOS menu bar: a template image (only its alpha counts). -->
+  <polygon points="18,28 33,28 45,51 37.5,64" fill="#000000"/>
+  <polygon points="41,28 59,28 50,43.5" fill="#000000"/>
+  <polygon points="67,28 82,28 62.5,64 55,51" fill="#000000"/>
+</svg>

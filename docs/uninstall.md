@@ -1,4 +1,4 @@
-# Uninstall from Ubuntu
+# Uninstall
 
 One command removes all of Workspace from an Ubuntu computer: the Workspace app, Workspace
 Calendar, a server on this computer, and everything they keep. Nothing to look up, nothing left
@@ -67,3 +67,21 @@ Docker itself stays, unless you add `--remove-docker`.
 Uninstall **Workspace** and **Workspace Calendar** from Settings → Apps. Your data stays in
 `%APPDATA%\workspace-app`, `%APPDATA%\Workspace`, `%APPDATA%\workspace-hub` and
 `%APPDATA%\Workspace Calendar`: delete those folders to remove it too.
+
+## On a Mac
+
+Quit both apps (⌘Q), then drag **Workspace** and **Workspace Calendar** from Applications to the
+Trash. Their data stays in `~/Library/Application Support/`: delete `workspace-app`,
+`Workspace`, `workspace-hub` and `Workspace Calendar` there to remove it too (in the Finder,
+**Go → Go to Folder…**, then paste `~/Library/Application Support`). Or in Terminal:
+
+```sh
+rm -rf /Applications/Workspace.app "/Applications/Workspace Calendar.app"
+rm -rf ~/Library/Application\ Support/{workspace-app,Workspace,workspace-hub,"Workspace Calendar"}
+```
+
+A server set up on this computer runs in Docker Desktop: remove it first, with its data
+(`docker compose -p workspace-local down --volumes` in Terminal, or delete the `workspace-local`
+containers and volumes in Docker Desktop), then `workspace-app`, which holds its settings. Your sign-in
+to a server is in the Keychain as "Workspace Safe Storage": delete it in Keychain Access if you
+like.

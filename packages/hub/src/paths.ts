@@ -27,7 +27,10 @@ export interface HubFile {
   sync: number;
 }
 
-/** `WORKSPACE_HUB_DIR`, else `%APPDATA%\workspace-hub` or `~/.local/share/workspace-hub`. */
+/**
+ * `WORKSPACE_HUB_DIR`, else `%APPDATA%\workspace-hub`, `~/Library/Application Support/workspace-hub`
+ * (macOS) or `~/.local/share/workspace-hub`.
+ */
 export function defaultHubDir(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
@@ -37,6 +40,7 @@ export function defaultHubDir(
   if (platform === 'win32') {
     return join(env.APPDATA || join(home, 'AppData', 'Roaming'), 'workspace-hub');
   }
+  if (platform === 'darwin') return join(home, 'Library', 'Application Support', 'workspace-hub');
   return join(env.XDG_DATA_HOME || join(home, '.local', 'share'), 'workspace-hub');
 }
 

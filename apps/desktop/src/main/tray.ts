@@ -4,8 +4,17 @@
  * the server on this computer (its status, Start or Stop) and Quit. The desktop service
  * rebuilds it once a minute and when reminders or the server change.
  */
-import { Menu, Tray, nativeImage, type MenuItemConstructorOptions } from 'electron';
+import { readFileSync } from 'node:fs';
+import {
+  Menu,
+  Tray,
+  nativeImage,
+  type MenuItemConstructorOptions,
+  type NativeImage,
+} from 'electron';
 import iconPath from '../../build/icon.png?asset';
+import templatePath from '../../build/trayTemplate.png?asset';
+import template2xPath from '../../build/trayTemplate@2x.png?asset';
 import type { LocalServerAction, LocalServerInfo } from '../shared/ipc';
 import { todayLine, type TodayItem } from './today';
 
@@ -38,6 +47,15 @@ interface TrayProbe {
   items: { label: string; enabled: boolean; click?: () => void }[];
 }
 
+/** The macOS menu bar's template image, at 1x and 2x (macOS tints it; only its alpha counts). */
+function templateIcon(path1x: string, path2x: string): NativeImage {
+  const image = nativeImage.createEmpty();
+  image.addRepresentation({ scaleFactor: 1, buffer: readFileSync(path1x) });
+  image.addRepresentation({ scaleFactor: 2, buffer: readFileSync(path2x) });
+  image.setTemplateImage(true);
+  return image;
+}
+
 export class TrayService {
   private tray: Tray | null = null;
   private last: { items: readonly TodayItem[]; now: Date } = { items: [], now: new Date() };
@@ -50,7 +68,11 @@ export class TrayService {
 
   start(): void {
     if (this.tray) return;
-    const icon = nativeImage.createFromPath(iconPath).resize({ width: 32, height: 32 });
+    // macOS: the menu bar's template image (18 and 36 px, tinted by macOS for light and dark).
+    const icon =
+      process.platform === 'darwin'
+        ? templateIcon(templatePath, template2xPath)
+        : nativeImage.createFromPath(iconPath).resize({ width: 32, height: 32 });
     this.tray = new Tray(icon);
     // Windows: a click on the icon opens the app (its menu is on a right-click). Ubuntu's
     // AppIndicator shows the menu on any click.

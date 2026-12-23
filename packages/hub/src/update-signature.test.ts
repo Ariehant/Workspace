@@ -7,6 +7,8 @@ import {
   checkUpdate,
   DEB_SIGNATURE_FIELD,
   installKind,
+  macDownloadUrl,
+  macSignedForUpdates,
   publicKeyFrom,
   SIGNATURE_FIELD,
   signedInstalls,
@@ -85,10 +87,36 @@ describe('signed updates', () => {
     expect(installKind('linux', { FLATPAK_ID: 'io.x' }, 'deb', true)).toBeNull();
     expect(installKind('linux', {}, null, true)).toBeNull();
     expect(installKind('linux', {}, 'deb', false)).toBeNull();
-    expect(installKind('darwin', {}, null, true)).toBeNull();
+    expect(installKind('darwin', {}, null, true)).toBe('mac');
+    expect(installKind('darwin', {}, null, false)).toBeNull();
     expect(updatePlatform('deb', 'linux')).toBe('linux-deb');
+    expect(updatePlatform('mac', 'darwin')).toBe('darwin');
     expect(updatePlatform('appimage', 'linux')).toBe('linux');
     expect(updatePlatform('nsis', 'win32')).toBe('win32');
+  });
+
+  it('tells a Developer ID build (updates itself) from an ad hoc one (offers the .dmg)', () => {
+    const adhoc =
+      'Executable=/Applications/Workspace.app/Contents/MacOS/Workspace\nIdentifier=io.github.ariehant.workspace\nFormat=app bundle with Mach-O universal (x86_64 arm64)\nSignature=adhoc\nTeamIdentifier=not set\n';
+    const signed =
+      'Identifier=io.github.ariehant.workspace\nAuthority=Developer ID Application: Someone (ABCDE12345)\nAuthority=Developer ID Certification Authority\nAuthority=Apple Root CA\nTeamIdentifier=ABCDE12345\n';
+    expect(macSignedForUpdates(adhoc)).toBe(false);
+    expect(macSignedForUpdates(signed)).toBe(true);
+    expect(macSignedForUpdates('code object is not signed at all')).toBe(false);
+  });
+
+  it('finds the .dmg in a Mac feed', () => {
+    const feed = 'https://github.com/Ariehant/Workspace/releases/download/updates';
+    expect(
+      macDownloadUrl(
+        [{ url: 'Workspace-1.1.0-mac-universal.zip' }, { url: 'Workspace-1.1.0-universal.dmg' }],
+        feed,
+      ),
+    ).toBe(`${feed}/Workspace-1.1.0-universal.dmg`);
+    expect(macDownloadUrl([{ url: 'Workspace-1.1.0-mac-universal.zip' }], feed)).toBeNull();
+    expect(macDownloadUrl([{ url: 'https://example.org/W.dmg' }], feed)).toBe(
+      'https://example.org/W.dmg',
+    );
   });
 
   it('reads only Ed25519 public keys', () => {
