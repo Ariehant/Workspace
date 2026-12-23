@@ -239,6 +239,14 @@ jobs:
         run: |
           key="$(node scripts/update-sign.mjs public)"
           echo "UPDATE_PUBLIC_KEY=$key" >> "$GITHUB_ENV"
+      - name: Rust, for Apple Silicon and Intel (the secure core addon, native/)
+        run: |
+          rustup toolchain install stable --profile minimal && rustup default stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Build the secure core addon (universal)
+        run: pnpm --filter @workspace/native build:native --addon --universal
+        env:
+          WORKSPACE_NATIVE: required
       - name: 'Workspace and Workspace Calendar: universal .dmg and .zip'
         env:
           CSC_LINK: ${{ secrets.MAC_CERTIFICATE }}
@@ -406,7 +414,8 @@ jobs:
           hdiutil detach "$mnt"
           defaults read "/Applications/$BUNDLE/Contents/Info.plist" CFBundleShortVersionString
           export WORKSPACE_DATA_DIR="$RUNNER_TEMP/smoke"
-          "/Applications/$BUNDLE/Contents/MacOS/$EXE" --smoke-test
+          "/Applications/$BUNDLE/Contents/MacOS/$EXE" --smoke-test | tee smoke.log
+          if [ "$BUNDLE" = Workspace.app ]; then grep -q 'smoke-test: secure core ok (addon)' smoke.log; fi
           rm -rf "/Applications/$BUNDLE"
 
   # The server image at ghcr.io/ariehant/workspace-server:<version> (1.2.3, or 1.2.3-rc.1), plus

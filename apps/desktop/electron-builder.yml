@@ -148,6 +148,9 @@ mac:
   identity: '-'
   hardenedRuntime: false
   notarize: false
+  # The secure core addon is built universal already (build:native --addon --universal), so it's
+  # the same file in the Intel and Apple Silicon builds; the universal merge keeps it as it is.
+  x64ArchFiles: '**/native/ws_node.node'
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
   artifactName: ${productName}-${version}-mac-${arch}.${ext}

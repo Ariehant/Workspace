@@ -436,14 +436,35 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Rust, for Apple Silicon and Intel (the secure core addon, native/)
+        run: |
+          rustup toolchain install stable --profile minimal && rustup default stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native/target
+          key: native-addon-mac-${{ hashFiles('native/Cargo.lock') }}
+          restore-keys: native-addon-mac-
+      - name: Build the secure core addon (universal)
+        run: pnpm --filter @workspace/native build:native --addon --universal
+        env:
+          WORKSPACE_NATIVE: required
       - run: pnpm --filter @workspace/desktop package:mac
       - name: Universal, and signed
-        run: bash scripts/check-mac-app.sh apps/desktop/dist/mac-universal/Workspace.app Workspace
+        run: |
+          bash scripts/check-mac-app.sh apps/desktop/dist/mac-universal/Workspace.app Workspace
+          test -f apps/desktop/dist/mac-universal/Workspace.app/Contents/Resources/native/ws_node.node
+      # The smoke test also loads the packaged secure core addon and seals and opens an update.
       - name: Smoke-test the app from the .dmg
         run: |
           export WORKSPACE_DATA_DIR="$RUNNER_TEMP/workspace-smoke"
-          bash scripts/smoke-mac-dmg.sh apps/desktop/dist/Workspace-*-universal.dmg Workspace.app Workspace
+          bash scripts/smoke-mac-dmg.sh apps/desktop/dist/Workspace-*-universal.dmg Workspace.app Workspace \
+            | tee smoke.log
           test -f "$WORKSPACE_DATA_DIR/workspace.db"
+          grep -q 'smoke-test: secure core ok (addon)' smoke.log
       - name: The Intel half runs too (Rosetta)
         run: |
           if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
@@ -451,7 +472,9 @@ jobs:
             exit 0
           fi
           export WORKSPACE_DATA_DIR="$RUNNER_TEMP/workspace-smoke-x64"
-          arch -x86_64 apps/desktop/dist/mac-universal/Workspace.app/Contents/MacOS/Workspace --smoke-test
+          arch -x86_64 apps/desktop/dist/mac-universal/Workspace.app/Contents/MacOS/Workspace --smoke-test \
+            | tee smoke-x64.log
+          grep -q 'smoke-test: secure core ok (addon)' smoke-x64.log
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: mac-app

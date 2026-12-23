@@ -5,8 +5,10 @@
  * - the napi addon → dist/ws_node.node (desktop main process, hub, tests);
  * - the WASM build → dist/wasm-node (server) and dist/wasm-web (browser), with wasm-bindgen.
  *
- * Usage: node scripts/build-native.mjs [--addon] [--wasm] [--debug]
- *   (neither flag: both). Packaging jobs pass --addon only.
+ * Usage: node scripts/build-native.mjs [--addon] [--wasm] [--debug] [--universal]
+ *   (neither flag: both). Packaging jobs pass --addon only. On a Mac, --universal builds the
+ *   addon for Apple Silicon and Intel and joins them with lipo, for the universal app (needs
+ *   `rustup target add aarch64-apple-darwin x86_64-apple-darwin`).
  *
  * Without cargo (or wasm-bindgen for --wasm) it warns and exits 0, so contributors without
  * Rust can still build and run the app; with WORKSPACE_NATIVE=required (CI, releases) a
@@ -60,7 +62,19 @@ if (!has('cargo')) {
 }
 mkdirSync(dist, { recursive: true });
 
-if (wantAddon) {
+if (wantAddon && args.has('--universal')) {
+  if (process.platform !== 'darwin') {
+    console.error('build-native: --universal is for macOS');
+    process.exit(1);
+  }
+  const libs = ['aarch64-apple-darwin', 'x86_64-apple-darwin'].map(target => {
+    run('cargo', ['build', '-p', 'ws-node', '--target', target, ...cargoFlags]);
+    return join(native, 'target', target, profile, 'libws_node.dylib');
+  });
+  const out = join(dist, 'ws_node.node');
+  run('lipo', ['-create', '-output', out, ...libs]);
+  console.log(`build-native: ${out} (arm64 and x86_64)`);
+} else if (wantAddon) {
   run('cargo', ['build', '-p', 'ws-node', ...cargoFlags]);
   const lib =
     process.platform === 'win32'
