@@ -31,7 +31,9 @@ const DESKTOP_CODE_TTL_MS = 2 * 60_000;
 const email = { type: 'string', maxLength: 254, pattern: '^[^\\s@]+@[^\\s@]+$' } as const;
 const name = { type: 'string', minLength: 1, maxLength: 100 } as const;
 const password = { type: 'string', maxLength: MAX_PASSWORD_LENGTH } as const;
-const client = { type: 'string', enum: ['web', 'desktop'] } as const;
+const client = { type: 'string', enum: ['web', 'desktop', 'mobile'] } as const;
+/** Single sign-on comes back to a browser or the desktop's loopback (not yet to the phone apps). */
+const oidcClient = { type: 'string', enum: ['web', 'desktop'] } as const;
 const deviceName = { type: 'string', maxLength: 100 } as const;
 const secret = { type: 'string', minLength: 1, maxLength: 200 } as const;
 /** Profile pictures are resized by the client; this is about 48 KB of image. */
@@ -123,7 +125,7 @@ export function authRoutes(app: FastifyInstance, ctx: ServerContext) {
   }
 
   const sessionResponse = (user: User, kind: SessionKind, token: string) =>
-    kind === 'desktop' ? { user: publicUser(user), token } : { user: publicUser(user) };
+    kind === 'web' ? { user: publicUser(user) } : { user: publicUser(user), token };
 
   // What the sign-in screen needs to know.
   app.get('/api/auth/config', async () => ({
@@ -354,7 +356,7 @@ export function authRoutes(app: FastifyInstance, ctx: ServerContext) {
         querystring: {
           type: 'object',
           properties: {
-            client,
+            client: oidcClient,
             port: { type: 'integer', minimum: 1024, maximum: 65535 },
             challenge: { type: 'string', pattern: '^[A-Za-z0-9_-]{43}$' },
             device: deviceName,
