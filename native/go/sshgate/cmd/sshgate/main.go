@@ -7,7 +7,8 @@
 //	        --upstream 127.0.0.1:3000 --auth-socket /run/workspace/sshgate.sock < secret.hex
 //
 // The shared secret (64 hex digits) comes on the first line of stdin, so it's in no command
-// line or environment. With --relay-host it also keeps the reverse forward on a VPS
+// line or environment. With --log-json it logs one JSON object per line, which is how the
+// Workspace server reads its state (the address it listens on, the relay). With --relay-host it also keeps the reverse forward on a VPS
 // (--relay-user, --relay-key, --relay-fingerprint, --relay-remote-port).
 package main
 
@@ -44,6 +45,7 @@ func run() error {
 		upstream    = flag.String("upstream", "", "the server's HTTP address, a loopback IP:port")
 		socket      = flag.String("auth-socket", "", "the server's Unix socket for keys, invites and revocations")
 		allowRoot   = flag.Bool("allow-root", false, "run even as root (not advised)")
+		logJSON     = flag.Bool("log-json", false, "log JSON lines (for the Workspace server, which reads them)")
 
 		relayHost        = flag.String("relay-host", "", "the VPS to relay through")
 		relayPort        = flag.Int("relay-port", 22, "the VPS's SSH port")
@@ -53,7 +55,11 @@ func run() error {
 		relayRemotePort  = flag.Int("relay-remote-port", 0, "the port the VPS listens on for teammates, on its loopback")
 	)
 	flag.Parse()
-	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	var handler slog.Handler = slog.NewTextHandler(os.Stderr, nil)
+	if *logJSON {
+		handler = slog.NewJSONHandler(os.Stderr, nil)
+	}
+	log := slog.New(handler)
 
 	if os.Geteuid() == 0 && !*allowRoot {
 		return errors.New("run it as an unprivileged user (it needs no privileges; --allow-root to insist)")
