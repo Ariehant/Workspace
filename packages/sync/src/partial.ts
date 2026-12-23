@@ -10,6 +10,7 @@
  */
 import {
   CloseCode,
+  OLDEST_PROTOCOL_VERSION,
   PROTOCOL_VERSION,
   decodeServer,
   encodeClient,
@@ -42,6 +43,18 @@ export interface PartialClientOptions extends PresenceHooks {
   scopeOf?: (docId: string) => string | null;
   backoff?: { minMs: number; maxMs: number };
   onError?: (error: unknown) => void;
+  /**
+   * This client seals and opens the docs of end-to-end encrypted scopes (protocol 9).
+   * Without it, it says protocol 8, and the server never sends it those scopes or their docs.
+   */
+  sealedDocs?: boolean;
+  /**
+   * With `sealedDocs`: seals what goes to the server and opens what comes from it, for the
+   * docs of encrypted scopes (others pass as they are). `seal` returning null holds a push
+   * back (no key yet: `resend()` sends what was held); `open` returning null means nothing
+   * in it can be read yet (`reload()` asks for the docs again once it can).
+   */
+  codec?: PartialCodec;
   /** A notification for the signed-in user arrived (JSON). */
   onNotify?: (payload: string) => void;
   /** The pushes not acknowledged yet changed (to keep them, e.g. across a reload offline). */
@@ -51,6 +64,14 @@ export interface PartialClientOptions extends PresenceHooks {
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (timer: unknown) => void;
 }
+
+export interface PartialCodec {
+  seal(docId: string, update: Uint8Array, scope: string | null): Uint8Array | null;
+  open(docId: string, data: Uint8Array): Uint8Array | null;
+}
+
+/** An empty doc's state (an open doc nothing can be read of yet shows empty). */
+const EMPTY_STATE = new Uint8Array([0, 0]);
 
 interface OpenDoc {
   refs: number;
@@ -85,6 +106,8 @@ export class PartialClient {
   }, this.hooks());
   /** Docs with a denied push: the next state for them replaces what's here. */
   private readonly resetting = new Set<string>();
+  /** Pushes held back for want of a key (`PartialCodec.seal`), by local id. */
+  private readonly held = new Set<number>();
   private readonly o: Required<
     Omit<
       PartialClientOptions,
@@ -96,6 +119,8 @@ export class PartialClient {
       | 'scopeOf'
       | 'onNotify'
       | 'onPending'
+      | 'sealedDocs'
+      | 'codec'
       | keyof PresenceHooks
     >
   > &
@@ -186,8 +211,50 @@ export class PartialClient {
       scope: scope !== undefined ? scope : (this.o.scopeOf?.(docId) ?? null),
     };
     this.pending.set(item.localId, item);
-    if (this.ready) this.send({ type: 'push', items: [item] });
+    if (this.ready) this.sendPushes([item]);
     this.notify();
+  }
+
+  /** Send the pushes held back for want of a key (`PartialCodec.seal`). */
+  resend(): void {
+    if (!this.ready || this.held.size === 0) return;
+    const items = [...this.held].flatMap((id) => this.pending.get(id) ?? []);
+    this.held.clear();
+    this.sendPushes(items);
+  }
+
+  /** Ask the server for these open docs again (their keys arrived: `PartialCodec.open`). */
+  reload(docIds: readonly string[]): void {
+    if (!this.ready) return;
+    for (const docId of docIds) {
+      const doc = this.docs.get(docId);
+      if (!doc?.loaded) continue;
+      this.send({ type: 'close', docId });
+      this.send({ type: 'open', docId });
+    }
+  }
+
+  /** Pushes sealed as they go (the kept ones stay plain: a key may change meanwhile). */
+  private sendPushes(items: PushItem[]) {
+    const codec = this.o.codec;
+    const out: PushItem[] = [];
+    for (const item of items) {
+      if (!codec) {
+        out.push(item);
+        continue;
+      }
+      const update = codec.seal(item.docId, item.update, item.scope ?? null);
+      if (update === null) this.held.add(item.localId);
+      else out.push(update === item.update ? item : { ...item, update });
+    }
+    for (let i = 0; i < out.length; i += 200) {
+      this.send({ type: 'push', items: out.slice(i, i + 200) });
+    }
+  }
+
+  /** Bytes from the server as Yjs (null: nothing readable yet). */
+  private opened(docId: string, data: Uint8Array): Uint8Array | null {
+    return this.o.codec ? this.o.codec.open(docId, data) : data;
   }
 
   private send(message: Parameters<typeof encodeClient>[0]) {
@@ -214,7 +281,7 @@ export class PartialClient {
         if (!current() || !this.socket) return;
         this.send({
           type: 'hello',
-          protocol: PROTOCOL_VERSION,
+          protocol: this.o.sealedDocs ? PROTOCOL_VERSION : OLDEST_PROTOCOL_VERSION,
           mode: 'partial',
           cursor: 0,
           deviceId: this.o.deviceId,
@@ -224,10 +291,8 @@ export class PartialClient {
         this.setStatus({ state: 'catching-up' });
         // Everything open is opened again; everything unacknowledged is sent again.
         for (const docId of this.docs.keys()) this.send({ type: 'open', docId });
-        const items = [...this.pending.values()];
-        for (let i = 0; i < items.length; i += 200) {
-          this.send({ type: 'push', items: items.slice(i, i + 200) });
-        }
+        this.held.clear();
+        this.sendPushes([...this.pending.values()]);
         this.presence.connected();
       },
       onMessage: (data) => {
@@ -250,15 +315,16 @@ export class PartialClient {
       case 'state': {
         const doc = this.docs.get(message.docId);
         if (!doc) return;
+        const update = this.opened(message.docId, message.update);
         if (!doc.loaded) {
           doc.loaded = true;
-          for (const w of doc.waiting.splice(0)) w.resolve(message.update);
+          for (const w of doc.waiting.splice(0)) w.resolve(update ?? EMPTY_STATE);
         } else if (this.resetting.delete(message.docId) && this.o.onReset) {
           // After a denied push: the server's copy replaces ours.
-          this.o.onReset(message.docId, message.update);
-        } else {
+          this.o.onReset(message.docId, update ?? EMPTY_STATE);
+        } else if (update) {
           // Opened again after a reconnect: whatever we missed is in here.
-          this.o.onUpdate(message.docId, message.update);
+          this.o.onUpdate(message.docId, update);
         }
         return;
       }
@@ -296,7 +362,9 @@ export class PartialClient {
         for (const item of message.items) {
           const doc = this.docs.get(item.docId);
           if (!doc) continue;
-          if (doc.loaded) this.o.onUpdate(item.docId, item.update);
+          if (!doc.loaded) continue;
+          const update = this.opened(item.docId, item.update);
+          if (update) this.o.onUpdate(item.docId, update);
         }
         return;
       case 'ack':
@@ -304,6 +372,7 @@ export class PartialClient {
           const pushed = this.pending.get(item.localId);
           if (item.denied && pushed) this.resetting.add(pushed.docId);
           this.pending.delete(item.localId);
+          this.held.delete(item.localId);
         }
         this.notify();
         return;

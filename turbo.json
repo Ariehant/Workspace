@@ -8,6 +8,8 @@
     "typecheck": {
       "dependsOn": ["^typecheck"]
     },
-    "test": {}
+    "test": {
+      "passThroughEnv": ["SSHGATE_REQUIRED", "SSHGATE_BIN", "WORKSPACE_NATIVE"]
+    }
   }
 }

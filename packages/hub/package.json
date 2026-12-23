@@ -23,6 +23,7 @@
     "@workspace/api-model": "workspace:*",
     "@workspace/core": "workspace:*",
     "@workspace/mcp": "workspace:*",
+    "@workspace/native": "workspace:*",
     "@workspace/sync": "workspace:*",
     "ws": "^8.23.1",
     "yjs": "^13.6.27",

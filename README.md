@@ -104,7 +104,8 @@ start. Your Google, CalDAV and subscribed calendars sit beside them.
 
 Connect to your server and invite people: members, guests, groups and teamspaces, sharing per
 page, **row and field permissions** (people see only the rows assigned to them, without the
-fields you hide, enforced by the server), live cursors, comments and suggested edits, an inbox for mentions and reminders (and your
+fields you hide, enforced by the server), **encrypted teamspaces** (pages sealed on members'
+devices: your server stores only what it can't read), live cursors, comments and suggested edits, an inbox for mentions and reminders (and your
 Gmail and Outlook accounts, together or one at a time), and pages published to the web. Sign in with a password or your organisation's single sign-on. The same
 workspace opens in a browser, and edits made offline merge cleanly when you're back.
 

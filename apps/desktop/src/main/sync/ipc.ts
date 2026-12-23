@@ -141,6 +141,9 @@ const TEAM_ROUTES: [RegExp, TeamRequest['method'][]][] = [
   [/^agents$/, ['GET', 'PUT']],
   [/^agents\/connections$/, ['GET']],
   [new RegExp(`^agents/connections/${UUID}$`), ['DELETE']],
+  // The person's devices for encrypted teamspaces (safety codes, revoking one).
+  [/^devices$/, ['GET']],
+  [new RegExp(`^devices/${UUID}$`), ['DELETE']],
 ];
 const MAX_TEAM_BODY = 128 * 1024;
 

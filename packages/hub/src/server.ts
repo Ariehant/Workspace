@@ -6,9 +6,9 @@
  * - `WS  /api/sync/<workspace>`: sync (the desktop holds every doc, as with a server).
  * - `HEAD/GET/PUT /api/workspaces/<workspace>/files/<id>`: attachments.
  * - `GET /hub/info`, `POST /hub/workspaces`, `POST /hub/shutdown`.
- * - `POST /hub/upstream/<workspace>` (the server and token, from the app; `DELETE` while it
- *   pauses syncing), `POST /hub/sync/<id>`
- *   (Sync now) and `GET /hub/status/<id>`: see `upstream.ts`.
+ * - `POST /hub/upstream/<workspace>` (the server and token, and the device secret for
+ *   encrypted teamspaces, from the app; `DELETE` while it pauses syncing),
+ *   `POST /hub/sync/<id>` (Sync now) and `GET /hub/status/<id>`: see `upstream.ts`.
  *
  * Every request needs the token from `hub.json` (readable by this user only), and a `Host`
  * of 127.0.0.1 or localhost at the hub's port (a web page can't reach it by a rebound name).
@@ -262,14 +262,22 @@ export async function startHub(options: HubOptions): Promise<RunningHub> {
       }
       if (action === 'upstream' && method === 'POST') {
         const body = await readJson(request);
-        const { server: address, token: secret, deviceId } = body;
+        const { server: address, token: secret, deviceId, deviceSecret, deviceName } = body;
         if (
           typeof address !== 'string' ||
           !/^https?:\/\/\S+$/.test(address) ||
           typeof secret !== 'string' ||
-          typeof deviceId !== 'string'
+          typeof deviceId !== 'string' ||
+          (deviceSecret !== undefined && typeof deviceSecret !== 'string') ||
+          (deviceName !== undefined && typeof deviceName !== 'string')
         ) {
           return fail(res, 400, 'invalid', 'Give the server, token and device id');
+        }
+        // For encrypted teamspaces (optional): 64 bytes, base64.
+        const deviceKey =
+          typeof deviceSecret === 'string' ? Buffer.from(deviceSecret, 'base64') : undefined;
+        if (deviceKey && deviceKey.byteLength !== 64) {
+          return fail(res, 400, 'invalid', 'The device secret is 64 bytes');
         }
         const insecure = credentialUrlProblem(address);
         if (insecure) return fail(res, 400, 'insecure', insecure);
@@ -277,6 +285,8 @@ export async function startHub(options: HubOptions): Promise<RunningHub> {
           server: address.replace(/\/+$/, ''),
           token: secret,
           deviceId,
+          deviceSecret: deviceKey ? new Uint8Array(deviceKey) : undefined,
+          deviceName: typeof deviceName === 'string' ? deviceName.slice(0, 100) : undefined,
         });
         return json(res, 200, upstream.status(workspaceId));
       }

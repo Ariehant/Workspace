@@ -38,7 +38,8 @@ import {
   type Scope,
   type ScopeRole,
 } from '@workspace/storage-remote';
-import type { AccessScope, DocPolicy } from '@workspace/sync';
+import { verifySealedUpdate } from '@workspace/native/verify';
+import { SCOPE_ENCRYPTED, type AccessScope, type DocPolicy } from '@workspace/sync';
 import { Restrictions, rowsAddedBy, type RowChange } from './restrictions';
 import { atLeast, rolesFor } from './roles';
 
@@ -445,6 +446,43 @@ export class WorkspaceAccess {
     return this.canReadPlain(roles, databaseId);
   }
 
+  /**
+   * Is this doc in an end-to-end encrypted scope (its updates sealed: the server can't read
+   * them)? One not placed yet would go to `hint`, else the default scope.
+   */
+  isSealed(docId: string, hint: string | null = null): boolean {
+    let scopeId = this.placements.get(docId);
+    if (scopeId === undefined) {
+      scopeId = hint && this.scope(hint) ? hint : (this.model.defaultScopeId ?? undefined);
+    }
+    return scopeId !== undefined && (this.scope(scopeId)?.encrypted ?? false);
+  }
+
+  /**
+   * The epoch a sealed push is sealed under, if it may be stored: signed for this
+   * workspace and doc, by a live device of `userId`, under the doc's scope's current key.
+   * (The store checks the epoch again, atomically with rotation.)
+   */
+  async checkSealed(
+    userId: string,
+    docId: string,
+    update: Uint8Array,
+    authors: Map<string, boolean>,
+  ): Promise<number | null> {
+    const scope = this.scope(this.placements.get(docId) ?? '');
+    if (!scope?.encrypted) return null;
+    const header = verifySealedUpdate(this.workspaceId, docId, update);
+    if (!header || header.scope !== scope.id || header.epoch !== scope.epoch) return null;
+    const key = Buffer.from(header.author).toString('hex');
+    let ok = authors.get(key);
+    if (ok === undefined) {
+      const device = await this.store.e2e.deviceBySignKey(header.author);
+      ok = !!device && device.userId === userId && device.revokedAt === null;
+      authors.set(key, ok);
+    }
+    return ok ? header.epoch : null;
+  }
+
   private canReadPlain(roles: Roles, docId: string): boolean {
     const scope = this.placements.get(docId);
     // Not placed yet: nothing is stored (a doc is placed by its first accepted write), so
@@ -523,12 +561,17 @@ export class WorkspaceAccess {
         treeDoc: s.treeDoc,
         parent: s.parentId ?? '',
         role: roles.get(s.id)!,
+        ...(s.encrypted ? { flags: SCOPE_ENCRYPTED } : {}),
       }));
   }
 
   /** A connection's policy for `roles` (placements stay live: new docs are seen). */
   policy(roles: Roles, userId: string): DocPolicy {
+    // Devices this connection's sealed pushes were signed by (a revoked one is a new policy).
+    const authors = new Map<string, boolean>();
     return {
+      sealed: (docId, hint) => this.isSealed(docId, hint),
+      checkSealed: (docId, update) => this.checkSealed(userId, docId, update, authors),
       canRead: (docId) => this.canRead(roles, docId),
       canWrite: (docId, hint) => this.canWrite(roles, docId, hint, userId),
       checkUpdate: (docId, update, earlier) =>
@@ -928,6 +971,13 @@ export class AccessService {
     this.append = append;
   }
 
+  private afterChange: ((workspaceId: string) => Promise<void>) | null = null;
+
+  /** Called after every access change (loaded workspace or not): encrypted scopes' keys. */
+  setAfterChange(afterChange: (workspaceId: string) => Promise<void>): void {
+    this.afterChange = afterChange;
+  }
+
   workspace(workspaceId: string): Promise<WorkspaceAccess> {
     let loading = this.workspaces.get(workspaceId);
     if (!loading) {
@@ -961,8 +1011,12 @@ export class AccessService {
    * Updates about to be appended to a workspace's log (called by the sync hub before they
    * reach anyone): rows they add to ruled databases are pending until read.
    */
-  appending(workspaceId: string, rows: readonly { docId: string; data: Uint8Array }[]): void {
-    this.loaded.get(workspaceId)?.noteAppending(rows, Number.MAX_SAFE_INTEGER);
+  appending(
+    workspaceId: string,
+    rows: readonly { docId: string; data: Uint8Array; sealedEpoch?: number }[],
+  ): void {
+    const plain = rows.filter((r) => r.sealedEpoch === undefined);
+    this.loaded.get(workspaceId)?.noteAppending(plain, Number.MAX_SAFE_INTEGER);
   }
 
   /** A workspace's log grew: soon, bring the projections of the ruled databases that changed along. */
@@ -1046,10 +1100,16 @@ export class AccessService {
 
   /** Scopes, entries, members or groups changed: reload, and tell the connections. */
   async changed(workspaceId: string): Promise<void> {
-    if (!this.workspaces.has(workspaceId)) return;
-    const access = await this.workspace(workspaceId);
-    access.setModel(await this.loadModel(workspaceId));
-    this.emit({ kind: 'model', workspaceId });
+    if (this.workspaces.has(workspaceId)) {
+      const access = await this.workspace(workspaceId);
+      access.setModel(await this.loadModel(workspaceId));
+      this.emit({ kind: 'model', workspaceId });
+    }
+    if (this.afterChange) {
+      void this.afterChange(workspaceId).catch((error: unknown) =>
+        this.options.onError?.(error, workspaceId),
+      );
+    }
   }
 
   /**

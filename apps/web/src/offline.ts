@@ -200,6 +200,11 @@ export class OfflineDocs {
     private readonly client: () => PartialClient,
     /** A change to show (the server's, or a merged state). */
     private readonly emit: (docId: string, update: Uint8Array) => void,
+    /**
+     * Docs kept in memory only, never in this browser's storage, nor their unsent changes
+     * (an end-to-end encrypted teamspace's: the browser would hold them readable).
+     */
+    private readonly memoryOnly: (docId: string) => boolean = () => false,
   ) {
     // Saved before the tab goes away, as far as the browser allows.
     globalThis.addEventListener?.('pagehide', () => {
@@ -291,7 +296,12 @@ export class OfflineDocs {
   private async saveOutbox(): Promise<void> {
     if (this.outboxTimer) clearTimeout(this.outboxTimer);
     this.outboxTimer = null;
-    await this.store?.put('outbox', this.outbox).catch(() => {});
+    await this.store
+      ?.put(
+        'outbox',
+        this.outbox.filter((item) => !this.memoryOnly(item.docId)),
+      )
+      .catch(() => {});
   }
 
   private record(docId: string, update: Uint8Array): void {
@@ -312,7 +322,8 @@ export class OfflineDocs {
       const parts = entry.saved ? [entry.saved, ...entry.since] : entry.since;
       entry.since = [];
       entry.saved = parts.length === 1 ? parts[0]! : Y.mergeUpdates(parts);
-      await this.store.putDoc(docId, entry.saved).catch(() => {});
+      if (this.memoryOnly(docId)) await this.store.deleteDoc(docId).catch(() => {});
+      else await this.store.putDoc(docId, entry.saved).catch(() => {});
     }
   }
 }

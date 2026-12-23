@@ -112,6 +112,9 @@ export function shareLinkRoutes(app: FastifyInstance, ctx: ServerContext) {
       },
     },
     async (request, reply) => {
+      if ((await ctx.access.workspace(request.params.id)).isSealed(request.params.pageId)) {
+        return fail(reply, 400, 'encrypted', 'Pages of an encrypted teamspace can’t have links.');
+      }
       const ok = await sharable(request, reply);
       if (!ok) return reply;
       const { id, pageId: page } = request.params;

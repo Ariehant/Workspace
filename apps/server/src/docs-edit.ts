@@ -6,7 +6,8 @@
  *
  * An edit for someone passes the same checks as a push from their own client (the role
  * to write the doc, and what the update contains), so a mistake here can't write where
- * they couldn't. Edits to one doc run one at a time.
+ * they couldn't. Edits to one doc run one at a time. Docs of encrypted teamspaces are
+ * refused: the server never holds their keys.
  */
 import type { PgStore } from '@workspace/storage-remote';
 import * as Y from 'yjs';
@@ -77,6 +78,10 @@ export class DocEditor {
     change: (doc: Y.Doc) => T,
     scope: string | null,
   ): Promise<EditResult<T>> {
+    // An encrypted teamspace's pages are sealed: the server can't read or write them.
+    if ((await this.access.workspace(workspaceId)).isSealed(docId, scope)) {
+      throw new EditRefused(docId);
+    }
     const doc = new Y.Doc();
     try {
       const state = await this.store.docState(workspaceId, docId);

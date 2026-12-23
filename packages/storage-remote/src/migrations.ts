@@ -871,6 +871,73 @@ export const MIGRATIONS: string[] = [
   -- Index every workspace again (once) so existing databases' assignments are listed.
   DELETE FROM search_state;
   `,
+  // 31: end-to-end encrypted teamspaces (E2E_TEAMSPACES). A scope's docs are sealed by the
+  // members' devices under the scope's key; the server keeps the sealed bytes apart, in
+  // sealed_updates (sharing the workspace's seq), so nothing that reads docs ever sees them.
+  `
+  ALTER TABLE scopes
+    ADD COLUMN encrypted boolean NOT NULL DEFAULT false,
+    -- The key generation docs must be sealed under (it goes up when someone loses access).
+    ADD COLUMN epoch integer NOT NULL DEFAULT 1,
+    -- Someone lost access: a member's device should make the next epoch's key.
+    ADD COLUMN needs_rotation boolean NOT NULL DEFAULT false;
+
+  CREATE TABLE sealed_updates (
+    workspace_id uuid NOT NULL REFERENCES workspaces ON DELETE CASCADE,
+    seq bigint NOT NULL,
+    doc_id text NOT NULL,
+    data bytea NOT NULL,
+    epoch integer NOT NULL,
+    device_id text,
+    user_id uuid,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (workspace_id, seq)
+  );
+  CREATE INDEX sealed_updates_doc ON sealed_updates (workspace_id, doc_id, seq);
+
+  -- A person's devices that can open encrypted scopes (their public keys only).
+  CREATE TABLE devices (
+    id uuid PRIMARY KEY,
+    user_id uuid NOT NULL REFERENCES users ON DELETE CASCADE,
+    -- Ed25519 (signs updates and envelopes), then X25519 (envelopes are sealed to it).
+    public_keys bytea NOT NULL CHECK (length(public_keys) = 64),
+    sign_key bytea NOT NULL UNIQUE CHECK (length(sign_key) = 32),
+    name text NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL DEFAULT now(),
+    revoked_at timestamptz
+  );
+  CREATE INDEX devices_user ON devices (user_id);
+
+  -- A scope key, sealed to one device (only that device can open it).
+  CREATE TABLE key_envelopes (
+    scope_id uuid NOT NULL REFERENCES scopes ON DELETE CASCADE,
+    epoch integer NOT NULL,
+    device_id uuid NOT NULL REFERENCES devices ON DELETE CASCADE,
+    envelope bytea NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (scope_id, epoch, device_id)
+  );
+  CREATE INDEX key_envelopes_device ON key_envelopes (device_id);
+
+  -- A person's scope keys, sealed under their recovery key (which the server never sees).
+  CREATE TABLE key_backups (
+    user_id uuid PRIMARY KEY REFERENCES users ON DELETE CASCADE,
+    blob bytea NOT NULL,
+    updated_at timestamptz NOT NULL DEFAULT now()
+  );
+
+  -- Attachments of encrypted scopes (stored sealed): who may fetch them is decided by the
+  -- scope, since the server can't see which pages use them.
+  CREATE TABLE scope_files (
+    workspace_id uuid NOT NULL REFERENCES workspaces ON DELETE CASCADE,
+    file_id text NOT NULL,
+    scope_id uuid NOT NULL REFERENCES scopes ON DELETE CASCADE,
+    uploaded_by uuid REFERENCES users ON DELETE SET NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (workspace_id, file_id)
+  );
+  CREATE INDEX scope_files_scope ON scope_files (scope_id);
+  `,
 ];
 
 /** Bring the schema up to date. Safe with several servers starting at once (a lock). */

@@ -78,6 +78,7 @@ import {
   ZoomIn,
   ZoomOut,
   X,
+  Lock,
 } from 'lucide-react';
 import {
   useEffect,
@@ -181,6 +182,10 @@ export interface SidebarProps {
   viewers?: ReadonlyMap<PageId, Peer[]>;
   /** A teamspace's icon, by scope (when the server has said). */
   icons?: ReadonlyMap<string, string>;
+  /** End-to-end encrypted teamspaces (a lock by their name). */
+  encrypted?: ReadonlySet<string>;
+  /** Encrypted teamspaces this device has no key for yet. */
+  waitingKeys?: ReadonlySet<string>;
   /** Teamspaces (a server workspace): make one, find others, a teamspace's menu. */
   teamspaces?: {
     onNew(): void;
@@ -727,6 +732,14 @@ function Section(props: SectionProps) {
             </span>
           )}
           {section.title}
+          {section.scope && props.encrypted?.has(section.scope) && (
+            <Lock
+              size={11}
+              data-testid="sidebar-e2e-lock"
+              aria-label="End-to-end encrypted"
+              className="ml-1 inline align-[-1px]"
+            />
+          )}
         </span>
         {teamspace && (
           <Menu>
@@ -766,6 +779,11 @@ function Section(props: SectionProps) {
           </IconButton>
         )}
       </div>
+      {section.scope && props.waitingKeys?.has(section.scope) && (
+        <p data-testid="sidebar-e2e-waiting" className="px-2 pb-1 text-xs text-faint">
+          Waiting for a teammate’s device to share this teamspace’s key.
+        </p>
+      )}
       <PageTreeList
         label={section.title}
         expanded={props.expanded}

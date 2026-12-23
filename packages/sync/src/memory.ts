@@ -15,7 +15,13 @@ export class MemoryLogStore implements LogStore {
     const log = this.log(workspaceId);
     return updates.map((u) => {
       const seq = ++log.last;
-      log.rows.push({ seq, docId: u.docId, data: u.data, deviceId: u.deviceId });
+      log.rows.push({
+        seq,
+        docId: u.docId,
+        data: u.data,
+        deviceId: u.deviceId,
+        ...(u.sealedEpoch !== undefined ? { sealed: true } : {}),
+      });
       return seq;
     });
   }
@@ -31,8 +37,14 @@ export class MemoryLogStore implements LogStore {
   }
 
   async docState(workspaceId: string, docId: string): Promise<Uint8Array | null> {
-    const rows = this.log(workspaceId).rows.filter((r) => r.docId === docId);
+    const rows = this.log(workspaceId).rows.filter((r) => r.docId === docId && !r.sealed);
     return rows.length ? Y.mergeUpdates(rows.map((r) => r.data)) : null;
+  }
+
+  async sealedRows(workspaceId: string, docId: string): Promise<Uint8Array[]> {
+    return this.log(workspaceId)
+      .rows.filter((r) => r.docId === docId && r.sealed)
+      .map((r) => r.data);
   }
 
   /** Merge a doc's rows into one under a new seq (like `PgStore.compactDoc`). */

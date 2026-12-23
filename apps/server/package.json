@@ -28,6 +28,7 @@
     "@workspace/importers": "workspace:*",
     "@workspace/mail": "workspace:*",
     "@workspace/mcp": "workspace:*",
+    "@workspace/native": "workspace:*",
     "@workspace/storage-remote": "workspace:*",
     "@workspace/sync": "workspace:*",
     "fastify": "^5.12.8",
