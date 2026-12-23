@@ -26,6 +26,30 @@ pnpm dev               # the desktop app with hot reload
 | `pnpm package`      | Build the `.deb` and AppImage into `apps/desktop/dist/`                           |
 | `pnpm bench`        | The performance budgets' pure-code suite ([more](../CONTRIBUTING.md#performance)) |
 
+### The native core (optional)
+
+`native/` holds the secure core: Rust (keys, sealed updates, encrypted files, the encrypted
+local store), a Go SSH gateway, and C++ for content-defined chunking. The app runs without it;
+it's used when it's built. To build it you need [Rust](https://rustup.rs) (stable, 1.89 or
+later), and for the WASM build the `wasm32-unknown-unknown` target and
+`wasm-bindgen-cli` at the version the crate pins:
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130 --locked
+pnpm --filter @workspace/native build:native            # the addon and both WASM builds
+pnpm --filter @workspace/native build:native --addon    # just the addon (what packaging needs)
+pnpm --filter @workspace/native test
+```
+
+`build:native` puts the napi addon at `packages/native/dist/ws_node.node` (packaged into the
+desktop app's `resources/native/`) and the WASM builds in `packages/native/dist/wasm-node` and
+`wasm-web`. Without cargo it prints a warning and stops; `WORKSPACE_NATIVE=required` (CI and
+releases) makes that an error. Inside `native/` it's a normal Cargo workspace (`cargo test
+--workspace`); [native/README.md](../native/README.md) has the Go and C++ parts, and
+[the threat model](native/threat-model.md) and [the end-to-end design](native/e2e-design.md)
+explain the design.
+
 The Windows installer is built on Windows: `pnpm --filter @workspace/desktop package:win` (into
 `apps/desktop/dist/`). End-to-end tests need a display: on a headless machine, run
 `pnpm --filter @workspace/desktop build`, then `xvfb-run -a pnpm test:e2e`. See [CONTRIBUTING.md](../CONTRIBUTING.md) for how the
@@ -40,6 +64,7 @@ git clone https://github.com/Ariehant/Workspace.git
 cd Workspace
 corepack enable        # pnpm, at the version the repo pins
 pnpm install
+pnpm --filter @workspace/native build:native --addon   # optional, needs Rust
 pnpm package           # .deb and AppImage in apps/desktop/dist/
 sudo apt install ./apps/desktop/dist/workspace-app_*_amd64.deb
 ```
@@ -80,6 +105,10 @@ flowchart LR
   with each person's own connection, for previews, `/`, Quick find, buttons and automations.
 - **One UI, two hosts.** `packages/app` reaches its host only through a `Platform` interface, so
   the desktop and the web app share every screen.
+- **Security-critical code is in memory-safe Rust.** `native/` does the cryptography (and, in
+  time, the encrypted local store and the SSH gateway in Go). `packages/native` loads it as a
+  napi addon in Node and Electron and as WASM on the server and in the browser, only when
+  something needs it, so it costs no memory otherwise.
 
 | Path                      | What's there                                                        |
 | ------------------------- | ------------------------------------------------------------------- |
@@ -100,6 +129,8 @@ flowchart LR
 | `packages/api-model`      | Notion's API objects, both ways                                     |
 | `packages/importers`      | Notion, Word, Evernote, Trello, Asana, Jira, Confluence, Markdown   |
 | `packages/exporters`      | Markdown, CSV, HTML, PDF and backups                                |
+| `packages/native`         | Loads the secure core: the napi addon (Node, Electron) or WASM      |
+| `native`                  | The secure core: Rust crates, Go SSH gateway, C++ chunking          |
 | `infra`                   | Docker Compose stack, Caddyfile, systemd unit, backup script        |
 
 The design decisions and their reasons are in [PLAN.md](PLAN.md#1-architecture).

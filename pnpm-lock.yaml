@@ -181,6 +181,9 @@ importers:
       '@workspace/importers':
         specifier: workspace:*
         version: link:../../packages/importers
+      '@workspace/native':
+        specifier: workspace:*
+        version: link:../../packages/native
       '@workspace/perf':
         specifier: workspace:*
         version: link:../../packages/perf
@@ -754,6 +757,12 @@ importers:
       yjs:
         specifier: ^13.6.27
         version: 13.6.33
+
+  packages/native:
+    devDependencies:
+      '@types/node':
+        specifier: ^26.6.4
+        version: 26.6.4
 
   packages/perf:
     dependencies:

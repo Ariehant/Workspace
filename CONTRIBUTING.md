@@ -16,7 +16,9 @@ pnpm dev               # the desktop app with hot reload
 The build tool, Turborepo, sends anonymous usage data to Vercel unless told not to. CI turns it
 off; on your computer, run `pnpm exec turbo telemetry disable` once (or set `DO_NOT_TRACK=1`).
 
-The server's tests start a throwaway Postgres on their own; nothing else needs installing. For
+The server's tests start a throwaway Postgres on their own; nothing else needs installing.
+Rust is only needed for `native/`, the secure core: see
+[Developing Workspace](docs/development.md#the-native-core-optional). For
 the end-to-end tests on a machine without a display, use `xvfb-run`.
 
 ## Where things are
@@ -36,6 +38,21 @@ pnpm lint              # ESLint, and every link in the Markdown docs
 pnpm typecheck
 pnpm test              # unit and integration tests
 ```
+
+If you changed `native/`, run its checks too (CI runs them in the `Native core` workflow;
+Miri and fuzzing run weekly):
+
+```sh
+cd native
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cd .. && pnpm --filter @workspace/native build:native && pnpm --filter @workspace/native test
+```
+
+A change to the sync protocol in `packages/sync` must keep `native/testdata` the same (or
+update `ws-proto` with it): `node --experimental-transform-types native/tools/gen-vectors.mjs .`
+regenerates the vectors, and CI fails if they differ.
 
 If you changed the UI, the desktop app or the server, run the end-to-end tests too:
 

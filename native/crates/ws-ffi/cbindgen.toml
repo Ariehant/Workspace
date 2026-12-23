@@ -1,0 +1,26 @@
+# cbindgen 0.29: include/ws.h is made from this crate (CI checks it's current):
+#   cbindgen --config cbindgen.toml --output include/ws.h
+language = "C"
+header = """/*
+ * ws.h: Workspace's E2E crypto and protocol checks, as a C ABI (crates/ws-ffi).
+ * Made by cbindgen from the Rust source; don't edit by hand.
+ *
+ * Handles are opaque and freed with their _free function. Inputs are pointer + length
+ * (strings UTF-8, not NUL-terminated). WsBuffer outputs are freed with ws_buffer_free,
+ * which zeroizes them. Every function returns a WsStatus; nothing unwinds into C.
+ */"""
+include_guard = "WORKSPACE_WS_H"
+cpp_compat = true
+usize_is_size_t = true
+style = "type"
+documentation = true
+documentation_style = "c99"
+sys_includes = ["stddef.h", "stdint.h"]
+no_includes = true
+
+[enum]
+prefix_with_name = true
+rename_variants = "ScreamingSnakeCase"
+
+[export]
+include = ["WsStatus", "WsBuffer", "WsHeader"]

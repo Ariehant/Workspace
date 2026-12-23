@@ -118,6 +118,12 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q flatpak flatpak-builder
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+      - name: Rust (the secure core addon, native/)
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Build the secure core addon
+        run: pnpm --filter @workspace/native build:native --addon
+        env:
+          WORKSPACE_NATIVE: required
       - name: 'Workspace: .deb, AppImage, Snap and Flatpak'
         run: |
           pnpm --filter @workspace/desktop build
@@ -174,6 +180,14 @@ jobs:
         run: |
           key="$(node scripts/update-sign.mjs public)"
           echo "UPDATE_PUBLIC_KEY=$key" >> "$GITHUB_ENV"
+      - name: Rust (the secure core addon, native/)
+        shell: bash
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Build the secure core addon
+        shell: bash
+        run: pnpm --filter @workspace/native build:native --addon
+        env:
+          WORKSPACE_NATIVE: required
       - name: 'Workspace and Workspace Calendar: NSIS installers'
         run: |
           pnpm --filter @workspace/desktop package:win

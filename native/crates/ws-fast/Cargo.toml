@@ -1,0 +1,44 @@
+[package]
+name = "ws-fast"
+description = "Safe Rust over Workspace's hardened C/C++ speed paths (fast/), with pure-Rust references"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+build = "build.rs"
+links = "ws_fast"
+
+# The one crate that may use `unsafe` (to call fast/), so it lists the lints itself instead
+# of taking the workspace's `forbid`. Every unsafe block is in src/ffi.rs with a SAFETY note.
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+indexing_slicing = "warn"
+arithmetic_side_effects = "warn"
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"
+
+[features]
+# Build fast/src/fastcdc.cpp and offer Backend::Native. Off by default: benchmarks show the
+# pure-Rust path is as fast or faster (see README), so the default build has no C++ and no
+# unsafe. CI turns it on to keep the two in lockstep (tests/cdc.rs).
+cpp = ["dep:cc"]
+
+[build-dependencies]
+cc = { version = "1.2", optional = true }
+
+[dev-dependencies]
+proptest = "1"
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
+
+[[bench]]
+name = "cdc"
+harness = false
