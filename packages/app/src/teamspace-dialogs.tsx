@@ -3,7 +3,8 @@
  * members), and finding and joining the workspace's others.
  */
 import { Avatar, Button, Dialog, DialogContent, IconButton } from '@workspace/ui';
-import { Loader2, Trash2 } from 'lucide-react';
+import { Loader2, Lock, Trash2 } from 'lucide-react';
+import { ENCRYPTED_LIMITS } from './e2e-ui';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
   SCOPE_ROLE_LABELS,
@@ -35,13 +36,17 @@ const ROLES: ScopeRole[] = ['full', 'edit', 'comment', 'view'];
 /** Make a teamspace. */
 export function NewTeamspaceDialog({
   team,
+  encryption = false,
   onClose,
   onCreated,
 }: {
   team: TeamApi;
+  /** Offer end-to-end encryption (the server allows it, and this app can seal). */
+  encryption?: boolean;
   onClose(): void;
   onCreated(scope: ScopeDetails): void;
 }) {
+  const [encrypted, setEncrypted] = useState(false);
   const [name, setName] = useState('');
   const [icon, setIcon] = useState('');
   const [description, setDescription] = useState('');
@@ -62,6 +67,7 @@ export function NewTeamspaceDialog({
         description: description.trim(),
         visibility,
         everyone: everyone === 'none' ? null : everyone,
+        ...(encrypted ? { encrypted: true } : {}),
       });
       onCreated(scope);
       onClose();
@@ -134,6 +140,32 @@ export function NewTeamspaceDialog({
               ))}
             </select>
           </label>
+          {encryption && (
+            <div className="rounded-md border border-line p-2.5">
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={encrypted}
+                  onChange={(e) => setEncrypted(e.target.checked)}
+                />
+                <Lock size={13} aria-hidden />
+                End-to-end encrypted
+              </label>
+              {encrypted && (
+                <div data-testid="encrypted-limits" className="mt-2 text-xs text-muted">
+                  <p>
+                    Its pages are sealed on members’ devices: the server stores only what it can’t
+                    read. This can’t be turned off later. Not available in it:
+                  </p>
+                  <ul className="mt-1 list-disc pl-4">
+                    {ENCRYPTED_LIMITS.map((limit) => (
+                      <li key={limit}>{limit}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
           {error && <p className="text-sm text-red-600">{error}</p>}
           <div className="flex justify-end gap-2">
             <Button type="button" variant="ghost" onClick={onClose}>

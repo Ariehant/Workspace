@@ -24,6 +24,7 @@ export type SettingsSection =
   | 'localAgents'
   | 'members'
   | 'teamspaces'
+  | 'security'
   | 'sync'
   | 'shortcuts'
   | 'about';

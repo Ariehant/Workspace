@@ -15,7 +15,7 @@ import type { Indexer } from './search/indexer';
 import type { WebhookEvents } from './webhooks/integration-events';
 import type { PluginClients } from './plugins/client';
 import type { MailService } from './mail/service';
-import type { SshGateway } from './ssh/gateway';
+import type { Gateway } from './ssh/sshgate';
 
 /** The live sync connections, as routes need them. */
 export interface Realtime {
@@ -33,6 +33,14 @@ export interface Realtime {
    * new access (`removed` false); after being removed they're told they have no access.
    */
   disconnect(workspaceId: string, userId: string, removed: boolean): void;
+  /**
+   * Tell a user's open connections something about encrypted teamspaces' keys (a JSON
+   * `notify` that isn't a stored notification; see `@workspace/core`'s `E2eSignal`).
+   * Nothing happens if they aren't connected.
+   */
+  signal?(workspaceId: string, userId: string, payload: string): void;
+  /** The log changed outside sync (a compaction): send connections what's new. */
+  logChanged?(workspaceId: string): void;
 }
 
 /** What route handlers share. */
@@ -67,5 +75,5 @@ export interface ServerContext {
   /** Null when no mail server is configured: invite links are shown to copy instead. */
   mailer: Mailer | null;
   /** The SSH gateway (null: off). main.ts starts it after listening. */
-  ssh: SshGateway | null;
+  ssh: Gateway | null;
 }

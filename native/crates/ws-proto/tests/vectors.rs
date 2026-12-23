@@ -68,9 +68,16 @@ fn server_json(m: &ServerMessage) -> Value {
         }
         ServerMessage::Refused { doc_id } => json!({ "type": "refused", "docId": doc_id }),
         ServerMessage::Access { scopes } => {
-            json!({ "type": "access", "scopes": scopes.iter().map(|s| json!({
-            "id": s.id, "kind": s.kind.as_str(), "name": s.name, "treeDoc": s.tree_doc,
-            "parent": s.parent, "role": s.role.as_str() })).collect::<Vec<_>>() })
+            json!({ "type": "access", "scopes": scopes.iter().map(|s| {
+                let mut scope = json!({
+                    "id": s.id, "kind": s.kind.as_str(), "name": s.name, "treeDoc": s.tree_doc,
+                    "parent": s.parent, "role": s.role.as_str() });
+                // TS leaves flags out when 0.
+                if s.flags != 0 {
+                    scope["flags"] = json!(s.flags);
+                }
+                scope
+            }).collect::<Vec<_>>() })
         }
         ServerMessage::Backfill { items } => json!({ "type": "backfill", "items": updates(items) }),
         ServerMessage::Revoke { doc_ids, scopes } => {
@@ -141,10 +148,26 @@ fn server_vectors() {
     check("server.json", decode_server, encode_server, server_json);
 }
 
+/// Version 8 `access` messages (no flags, encrypted scopes left out) still decode.
+#[test]
+fn legacy_access_decodes() {
+    let v = load("server.json");
+    let legacy = v["legacy"].as_array().unwrap();
+    assert!(!legacy.is_empty());
+    for case in legacy {
+        let wire = hex::decode(case["hex"].as_str().unwrap()).unwrap();
+        assert_eq!(wire[0], 16, "a version 8 access message");
+        let message = decode_server(&wire).unwrap();
+        assert_eq!(server_json(&message), case["message"]);
+    }
+}
+
 #[test]
 fn limits_match_typescript() {
     let l = load("limits.json");
     assert_eq!(l["PROTOCOL_VERSION"], PROTOCOL_VERSION);
+    assert_eq!(l["OLDEST_PROTOCOL_VERSION"], OLDEST_PROTOCOL_VERSION);
+    assert_eq!(l["SCOPE_ENCRYPTED"], SCOPE_ENCRYPTED);
     assert_eq!(l["MAX_CLIENT_MESSAGE_BYTES"], MAX_CLIENT_MESSAGE_BYTES);
     assert_eq!(l["MAX_UPDATE_BYTES"], MAX_UPDATE_BYTES);
     assert_eq!(l["MAX_PUSH_ITEMS"], MAX_PUSH_ITEMS);

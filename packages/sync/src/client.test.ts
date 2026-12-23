@@ -4,6 +4,7 @@ import { SyncClient, type ClientSocket, type OutboxEntry, type SocketHandlers } 
 import {
   CloseCode,
   MAX_UPDATE_BYTES,
+  OLDEST_PROTOCOL_VERSION,
   PROTOCOL_VERSION,
   decodeClient,
   encodeServer,
@@ -13,7 +14,7 @@ import {
 import { until } from './test-net';
 
 /** A client wired to a scripted server, with manual timers. */
-function setup(mode: 'replica' | 'signal' = 'replica') {
+function setup(mode: 'replica' | 'signal' = 'replica', sealedDocs = false) {
   const sockets: { handlers: SocketHandlers; sent: ClientMessage[]; closed: boolean }[] = [];
   const timers: { fn: () => void; ms: number }[] = [];
   const state = {
@@ -26,6 +27,7 @@ function setup(mode: 'replica' | 'signal' = 'replica') {
   const behind: number[][] = [];
   const oversized: number[] = [];
   const client = new SyncClient({
+    sealedDocs,
     deviceId: 'dev',
     mode,
     store: {
@@ -99,7 +101,7 @@ describe('SyncClient', () => {
     await until(() => t.last().sent.length === 1);
     expect(t.last().sent[0]).toEqual({
       type: 'hello',
-      protocol: PROTOCOL_VERSION,
+      protocol: OLDEST_PROTOCOL_VERSION, // can't open sealed docs: the server hides them
       mode: 'signal',
       cursor: 0,
       deviceId: 'dev',
@@ -120,7 +122,7 @@ describe('SyncClient', () => {
   });
 
   it('says hello with its cursor, pushes the outbox, catches up, goes live', async () => {
-    const t = setup();
+    const t = setup('replica', true);
     t.state.cursor = 7;
     t.state.outbox = [t.entry(1), t.entry(2)];
     const states: string[] = [];

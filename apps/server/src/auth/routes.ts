@@ -135,6 +135,8 @@ export function authRoutes(app: FastifyInstance, ctx: ServerContext) {
     source: ctx.config.sourceUrl,
     // Where AI apps connect (MCP, with OAuth sign-in).
     mcpUrl: `${ctx.config.publicUrl}/mcp`,
+    // New teamspaces may be end-to-end encrypted (E2E_TEAMSPACES).
+    e2eTeamspaces: ctx.config.e2eTeamspaces,
   }));
 
   app.post<{

@@ -193,8 +193,18 @@ context, Quick find, buttons and automations ([integrations guide](integrations.
 
 ## Teammates over SSH
 
-The server's [SSH gateway](self-hosting.md#teammates-over-ssh) (`ssh2`, in the server) is off
-unless `SSH_PORT` is set.
+The server's [SSH gateway](self-hosting.md#teammates-over-ssh) is off unless `SSH_PORT` is
+set. In the Docker image it's `sshgate`, a separate Go program (`SSH_GATEWAY=go`); the older
+gateway inside the server process (`ssh2`, `SSH_GATEWAY=js`) follows the same rules and goes in
+the next release.
+
+- **sshgate is kept apart:** it runs as the server's user, unprivileged in the Docker image (on its
+  own it refuses to run as root; the server allows that only when it runs as root itself), never
+  sees the database, and asks the server about keys and invites over a Unix socket in a folder only
+  that user can open. Every question and answer carries an HMAC-SHA256 under a secret made at each
+  start and handed over on its stdin (in no command line or environment); requests more than 60
+  seconds off or repeating a nonce are refused. It's sent the SHA-256 of an invite's token, never
+  the token, and the server tells it about revocations on the same channel.
 
 - **What it allows:** only forwarding to the server's own HTTP port. Shells, commands,
   subsystems, remote forwards and any other destination are refused.
@@ -247,10 +257,14 @@ gateway (its host key is pinned in invite codes as before).
 
 ## The native core
 
-`native/` is the secure core, written in Rust (with a Go SSH gateway and a little C++). It is
-in the repository and in the desktop packages, but nothing user-facing uses it yet: the first
-feature on it will be end-to-end encrypted teamspaces, where the server stores only sealed
-updates and files it can't read.
+`native/` is the secure core, written in Rust (with a Go SSH gateway and a little C++). The
+desktop and its local hub load it as a Node addon, the web app as WebAssembly (only once the
+person has an encrypted teamspace; the page's CSP allows `'wasm-unsafe-eval'` for it, which
+compiles WASM and never evaluates script). Its first feature is
+[encrypted teamspaces](encryption.md) (`E2E_TEAMSPACES=on`): the server stores only sealed
+updates and files for them, and checks each sealed update's signature, epoch and author's
+access before keeping it. Content readers (search, the API, MCP, automations, forms,
+publishing, export, history) skip their pages.
 
 - **Memory-safe by construction.** The crates forbid `unsafe`, except where they cross into
   another language: the C ABI (`ws-ffi`) and the calls into the C++ chunker (`ws-fast`) keep

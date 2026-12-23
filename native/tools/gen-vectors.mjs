@@ -83,6 +83,8 @@ const server = [
       { id: '', kind: 'shared', name: '', treeDoc: 't', parent: long(128), role: 'view' },
       { id: 's5', kind: 'teamspace', name: 'DB', treeDoc: 't5', parent: '', role: 'content' },
       { id: 's6', kind: 'teamspace', name: 'DB2', treeDoc: 't6', parent: '', role: 'create' },
+      { id: 's7', kind: 'teamspace', name: 'Sealed', treeDoc: 't7', parent: '', role: 'edit', flags: 1 },
+      { id: 's8', kind: 'shared', name: 'Sealed page', treeDoc: 't8', parent: 's7', role: 'view', flags: 1 },
     ],
   },
   { type: 'access', scopes: [] },
@@ -176,6 +178,9 @@ const serverBad = [
   v('10', '01', str('s'), '00', str('n'), str('t'), str(''), '06'), // unknown role
   v('10', '01', str('s'), '00', str('n'), str(''), str(''), '00'), // empty tree doc
   v('10', '01', str('s'), '00', str(long(1001)), str('t'), str(''), '00'), // name too long
+  v('17', '01', str('s'), '00', str('n'), str('t'), str(''), '00', '02'), // unknown scope flag
+  v('17', '01', str('s'), '00', str('n'), str('t'), str(''), '00', '8080808010'), // a flag past 2^32
+  v('17', '01', str('s'), '00', str('n'), str('t'), str(''), '00'), // flags missing
   v('12', '01', str(''), '00'), // revoke an empty doc id
   v('12', '00', varuint(10001)), // revoke too many scopes
   v('14', str(long(64 * 1024 + 1))), // notify too long
@@ -199,6 +204,8 @@ function bad(list, decode) {
 
 const limits = {
   PROTOCOL_VERSION: m.PROTOCOL_VERSION,
+  OLDEST_PROTOCOL_VERSION: m.OLDEST_PROTOCOL_VERSION,
+  SCOPE_ENCRYPTED: m.SCOPE_ENCRYPTED,
   MAX_CLIENT_MESSAGE_BYTES: m.MAX_CLIENT_MESSAGE_BYTES,
   MAX_UPDATE_BYTES: m.MAX_UPDATE_BYTES,
   MAX_PUSH_ITEMS: m.MAX_PUSH_ITEMS,
@@ -213,5 +220,16 @@ mkdirSync(out, { recursive: true });
 const write = (name, data) => writeFileSync(resolve(out, name), JSON.stringify(data, null, 1) + '\n');
 write('limits.json', limits);
 write('client.json', { ok: ok(client, m.encodeClient, m.decodeClient), bad: bad(clientBad, m.decodeClient) });
-write('server.json', { ok: ok(server, m.encodeServer, m.decodeServer), bad: bad(serverBad, m.decodeServer) });
+// What a version 8 client gets: `access` without flags, encrypted scopes left out.
+const legacy = server
+  .filter((message) => message.type === 'access')
+  .map((message) => {
+    const wire = m.encodeServer(message, 8);
+    return { message: plain(m.decodeServer(wire)), hex: hex(wire) };
+  });
+write('server.json', {
+  ok: ok(server, m.encodeServer, m.decodeServer),
+  bad: bad(serverBad, m.decodeServer),
+  legacy,
+});
 console.log(`wrote ${out}`);

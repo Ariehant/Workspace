@@ -15,6 +15,9 @@ const scope = (id: string, extra: Partial<Scope> = {}): Scope => ({
   description: '',
   visibility: 'open',
   joinRole: 'edit',
+  encrypted: false,
+  epoch: 1,
+  needsRotation: false,
   ...extra,
 });
 

@@ -233,6 +233,8 @@ export interface SyncInfo {
   secureStorage: boolean;
   /** The scopes the person can read (`null` until the server has said, or not syncing). */
   scopes: SyncScope[] | null;
+  /** Encrypted teamspaces on this computer (null: it can't open them, e.g. no local hub). */
+  e2e?: SyncE2e | null;
   /** The servers this workspace has signed in to (the current one first). */
   servers?: SavedServerInfo[];
 }
@@ -300,6 +302,19 @@ export interface SyncScope {
   treeDoc: string;
   parent: string;
   role: 'full' | 'edit' | 'content' | 'comment' | 'view';
+  /** Bit 0: end-to-end encrypted. */
+  flags?: number;
+}
+
+/** This computer and the encrypted teamspaces (from the local hub). */
+export interface SyncE2e {
+  /** Encrypted teamspaces it has no key for yet. */
+  waiting: string[];
+  /** Changes kept that can't be read yet. */
+  locked: number;
+  /** Changes refused (forged, or not for their page). */
+  broken: number;
+  error: string | null;
 }
 
 export interface SyncServerInfo {

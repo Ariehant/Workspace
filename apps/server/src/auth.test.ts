@@ -82,6 +82,7 @@ describe('password accounts', () => {
       unsplash: false,
       source: 'https://github.com/ariehant/workspace',
       mcpUrl: expect.stringMatching(/^http:\/\/localhost:\d+\/mcp$/),
+      e2eTeamspaces: false,
     });
     const admin = await s.signup('Ada@Lab.io');
     expect(admin.res.statusCode).toBe(201);

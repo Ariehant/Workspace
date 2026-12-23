@@ -129,21 +129,25 @@ fn server() -> impl Strategy<Value = ServerMessage> {
                 text(200, false),
                 doc(),
                 text(128, false),
-                role
+                role,
+                0..=SCOPE_ENCRYPTED
             ),
             0..4
         )
         .prop_map(|v| ServerMessage::Access {
             scopes: v
                 .into_iter()
-                .map(|(id, kind, name, tree_doc, parent, role)| AccessScope {
-                    id,
-                    kind,
-                    name,
-                    tree_doc,
-                    parent,
-                    role
-                })
+                .map(
+                    |(id, kind, name, tree_doc, parent, role, flags)| AccessScope {
+                        id,
+                        kind,
+                        name,
+                        tree_doc,
+                        parent,
+                        role,
+                        flags
+                    }
+                )
                 .collect()
         }),
         updates().prop_map(|items| ServerMessage::Backfill { items }),

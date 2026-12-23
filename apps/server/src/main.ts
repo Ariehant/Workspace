@@ -46,7 +46,10 @@ async function main(): Promise<void> {
   }
   if (app.ssh) {
     const port = await app.ssh.start();
-    app.log.info({ port, fingerprint: app.ssh.fingerprint }, 'ssh gateway listening');
+    app.log.info(
+      { port, fingerprint: app.ssh.fingerprint, gateway: config.ssh?.gateway },
+      'ssh gateway listening',
+    );
   }
   // Index whatever arrived while the server was down (or before search existed).
   void app.indexer.catchUp().catch((error: unknown) => app.log.error({ err: error }, 'indexing'));
