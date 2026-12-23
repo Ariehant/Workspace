@@ -2,12 +2,14 @@
  * The tray icon (HANDOFF.md 1): the next event and today's list, Open and Quit. On GNOME the icon
  * needs the AppIndicator extension (Ubuntu ships it); without it the app still works.
  */
-import { Menu, nativeImage, Tray } from 'electron';
+import { readFileSync } from 'node:fs';
+import { Menu, nativeImage, Tray, type NativeImage } from 'electron';
 import { dayOf, minutesOf, nowWall, today } from '../shared/dates';
 import type { CalEvent } from '../shared/types';
 
 export interface TrayOptions {
-  icon: string;
+  /** A path, or an image (the menu bar's template image on macOS: `templateIcon`). */
+  icon: string | NativeImage;
   /** Events touching today and tomorrow (visible calendars). */
   events: () => CalEvent[];
   /** A downloaded update's version, ready to install on restart (else null). */
@@ -39,11 +41,24 @@ export function trayContents(events: CalEvent[], now = nowWall()) {
   return { next, todays };
 }
 
+/**
+ * The macOS menu bar's icon: a template image, at 1x and 2x (18 and 36 px), which macOS tints
+ * for light and dark menu bars (only its alpha counts).
+ */
+export function templateIcon(path1x: string, path2x: string): NativeImage {
+  const image = nativeImage.createEmpty();
+  image.addRepresentation({ scaleFactor: 1, buffer: readFileSync(path1x) });
+  image.addRepresentation({ scaleFactor: 2, buffer: readFileSync(path2x) });
+  image.setTemplateImage(true);
+  return image;
+}
+
 export class CalendarTray {
   private readonly tray: Tray;
 
   constructor(private readonly options: TrayOptions) {
-    const image = nativeImage.createFromPath(options.icon);
+    const image =
+      typeof options.icon === 'string' ? nativeImage.createFromPath(options.icon) : options.icon;
     this.tray = new Tray(image);
     this.tray.setToolTip('Workspace Calendar');
     this.tray.on('click', options.onOpen);

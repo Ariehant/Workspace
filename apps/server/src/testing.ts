@@ -51,7 +51,8 @@ export async function startTestServer(env: Record<string, string> = {}): Promise
   const files = mkdtempSync(join(tmpdir(), 'workspace-test-server-'));
   // The port is free when picked, but another test may take it before the server listens
   // (`freePort` has to let go of it first): then the server exits, and it starts again on
-  // another port.
+  // another port. Only the child's own word says it's listening: whatever took the port (often
+  // another test's server) answers /api/ready too.
   let base: string;
   let server: ChildProcess;
   for (let attempt = 1; ; attempt++) {
@@ -70,18 +71,24 @@ export async function startTestServer(env: Record<string, string> = {}): Promise
         LOG_LEVEL: 'warn',
         ...env,
       },
-      stdio: ['ignore', 'inherit', 'inherit'],
+      stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
     });
     let exited = false;
+    let listening = false;
     child.once('exit', () => (exited = true));
+    child.once('message', () => {
+      listening = true;
+      child.disconnect();
+    });
     const url = base;
     await until(
       () =>
         exited ||
-        fetch(`${url}/api/ready`).then(
-          (r) => r.ok,
-          () => false,
-        ),
+        (listening &&
+          fetch(`${url}/api/ready`).then(
+            (r) => r.ok,
+            () => false,
+          )),
       'the test server to be ready',
     );
     if (!exited) {

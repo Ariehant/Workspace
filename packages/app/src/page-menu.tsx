@@ -48,6 +48,7 @@ import { HistoryDialog } from './history-dialog';
 import { can } from './platform';
 import { useState } from 'react';
 import type * as Y from 'yjs';
+import { keyLabel } from './keys';
 
 export interface PageMenuProps {
   page: PageMeta;
@@ -358,7 +359,7 @@ export function PageMenu({
               data-testid="page-menu-search-in"
             >
               <span className="flex-1">Search in this page</span>
-              <kbd className="font-sans text-xs text-faint">Ctrl+Shift+F</kbd>
+              <kbd className="font-sans text-xs text-faint">{keyLabel('Ctrl+Shift+F')}</kbd>
             </MenuItem>
           )}
           <MenuItem icon={<Link2 size={14} />} onSelect={onCopyLink}>

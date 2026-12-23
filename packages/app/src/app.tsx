@@ -128,6 +128,7 @@ import { ImportStartDialog } from './import-start-dialog';
 import { RegionDialog } from './region-dialog';
 import { AboutDialog, useUpdates } from './about-dialog';
 import { ShortcutsDialog } from './shortcuts-dialog';
+import { isMac } from './keys';
 
 const SETTING = {
   theme: 'ui.theme',
@@ -814,10 +815,13 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
       else if (command === 'next-tab') changeTabs((prev) => cycleTab(prev, 1));
       else if (command === 'prev-tab') changeTabs((prev) => cycleTab(prev, -1));
       else if (command === 'sync-settings') setSettings('sync');
+      else if (command === 'settings') setSettings((open) => open ?? 'appearance');
       else go(command === 'go-back' ? -1 : 1);
     };
+    // On a Mac, ⌥← and ⌥→ move by word in text: Back and Forward are ⌘[ and ⌘] there.
+    const mac = isMac();
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+      if (!mac && event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
         if (event.key === 'ArrowLeft') run('go-back');
         else if (event.key === 'ArrowRight') run('go-forward');
         else return;

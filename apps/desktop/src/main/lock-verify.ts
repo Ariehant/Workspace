@@ -7,11 +7,13 @@
  *   desktop's own password dialog. It needs Workspace's polkit action, which the .deb installs
  *   (auth_self: your password, not an administrator's). The AppImage, Snap and Flatpak can't
  *   install it, so they use Workspace's own PIN.
+ * - macOS: Touch ID, through Electron's `systemPreferences.promptTouchID`. A Mac without it (or
+ *   with no fingerprint enrolled) uses Workspace's own PIN.
  */
 import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
-export type SystemMethod = 'hello' | 'polkit';
+export type SystemMethod = 'hello' | 'polkit' | 'touchid';
 export type VerifyResult = 'ok' | 'denied' | 'unavailable' | 'error';
 
 export const POLKIT_ACTION = 'io.github.ariehant.workspace.unlock';
@@ -165,15 +167,58 @@ async function polkitVerifier(): Promise<SystemVerifier | null> {
   };
 }
 
+// --- Touch ID -------------------------------------------------------------------------------
+
+/** The part of Electron's `systemPreferences` Touch ID needs (macOS only). */
+export interface TouchIdPrefs {
+  canPromptTouchID(): boolean;
+  promptTouchID(reason: string): Promise<void>;
+}
+
+/**
+ * Touch ID's error → what it means here. Electron rejects with the LocalAuthentication error's
+ * text: the person cancelled or failed, or Touch ID went away (no fingerprints, locked out).
+ */
+export function touchIdResult(error: unknown): VerifyResult {
+  const text = String((error as { message?: unknown })?.message ?? error).toLowerCase();
+  if (/cancel|fail|fallback|did not match|mismatch/.test(text)) return 'denied';
+  if (/not available|not enrolled|no identities|lockout|locked out|passcode not set/.test(text))
+    return 'unavailable';
+  return 'error';
+}
+
+export function touchIdVerifier(prefs: TouchIdPrefs): SystemVerifier | null {
+  if (!prefs.canPromptTouchID()) return null;
+  return {
+    method: 'touchid',
+    label: 'Touch ID',
+    verify: async () => {
+      // Touch ID may have gone since the app started (a closed lid, fingerprints removed).
+      if (!prefs.canPromptTouchID()) return 'unavailable';
+      try {
+        // macOS shows it as "Workspace is trying to unlock Workspace."
+        await prefs.promptTouchID('unlock Workspace');
+        return 'ok';
+      } catch (error) {
+        return touchIdResult(error);
+      }
+    },
+  };
+}
+
 /** The computer's sign-in, when this install can use it; null: Workspace's own PIN only. */
 export async function findSystemVerifier(
   platform: NodeJS.Platform = process.platform,
 ): Promise<SystemVerifier | null> {
-  // The tests use the PIN: no Windows Hello or polkit agent there.
+  // The tests use the PIN: no Windows Hello, polkit agent or Touch ID there.
   if (process.env.WORKSPACE_E2E) return null;
   try {
     if (platform === 'win32') return await helloVerifier();
     if (platform === 'linux') return await polkitVerifier();
+    if (platform === 'darwin') {
+      const { systemPreferences } = await import('electron');
+      return touchIdVerifier(systemPreferences);
+    }
   } catch (error) {
     console.error('lock: the computer’s sign-in', error);
   }

@@ -2,8 +2,8 @@
 // files the apps read (src/main/update-channel.ts in each app), pointing at that release's
 // packages by absolute URL.
 //
-//   node scripts/update-feed.mjs <tag> <dir with latest.yml, latest-linux.yml, calendar.yml,
-//                                calendar-linux.yml> <out dir>
+//   node scripts/update-feed.mjs <tag> <dir with latest.yml, latest-linux.yml, latest-mac.yml,
+//                                calendar.yml, calendar-linux.yml, calendar-mac.yml> <out dir>
 //
 // A release candidate (v1.2.3-rc.1) writes the candidates' channels only (rc, calendar-rc), so
 // people on releases never get one. A release writes both, so people on candidates move up to it.
@@ -34,7 +34,7 @@ const CHANNELS = [
 ];
 mkdirSync(out, { recursive: true });
 for (const [release, rc] of CHANNELS) {
-  for (const suffix of ['', '-linux']) {
+  for (const suffix of ['', '-linux', '-mac']) {
     const yml = pointAt(readFileSync(join(from, `${release}${suffix}.yml`), 'utf8'), base);
     if (!yml.includes(base)) throw new Error(`${release}${suffix}.yml: no file to point at`);
     const names = candidate ? [rc] : [release, rc];

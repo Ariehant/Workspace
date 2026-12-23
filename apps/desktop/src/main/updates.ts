@@ -1,20 +1,23 @@
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   installKind,
+  macDownloadUrl,
+  macSignedForUpdates,
   publicKeyFrom,
   signedInstalls,
   updatePlatform,
   type InstallKind,
 } from '@workspace/hub/update-signature';
 import type { SqliteStore } from '@workspace/storage-local';
-import { BrowserWindow, app } from 'electron';
+import { BrowserWindow, app, shell } from 'electron';
 import { ipcHandle, ipcOn } from './ipc-guard';
 import electronUpdater from 'electron-updater';
 import { IPC, type UpdateState } from '../shared/ipc';
 import { UPDATE_FEED, updateChannel } from './update-channel';
 
-const { AppImageUpdater, DebUpdater, NsisUpdater } = electronUpdater;
+const { AppImageUpdater, DebUpdater, MacUpdater, NsisUpdater } = electronUpdater;
 
 /** How this copy was installed (`resources/package-type` says `deb` in the .deb). */
 function thisInstall(): InstallKind | null {
@@ -27,10 +30,24 @@ function thisInstall(): InstallKind | null {
   return installKind(process.platform, process.env, packageType, app.isPackaged);
 }
 
+/**
+ * macOS: whether this app is signed with a Developer ID, so it can update itself; an unsigned
+ * (ad hoc) build offers the new .dmg instead.
+ */
+function macSigned(): boolean {
+  const bundle = join(process.execPath, '..', '..', '..');
+  const result = spawnSync('/usr/bin/codesign', ['-dv', '--verbose=2', bundle], {
+    encoding: 'utf8',
+    timeout: 10_000,
+  });
+  return macSignedForUpdates(`${result.stdout ?? ''}${result.stderr ?? ''}`);
+}
+
 /** The updater for that install, chosen here rather than guessed from the files around it. */
 function updaterFor(kind: InstallKind) {
   if (kind === 'deb') return new DebUpdater();
   if (kind === 'appimage') return new AppImageUpdater();
+  if (kind === 'mac') return new MacUpdater();
   return new NsisUpdater();
 }
 
@@ -55,7 +72,9 @@ const updateKey = () =>
  * releases (electron-updater, through the feed in update-channel.ts): it downloads a new release
  * in the background, says so, and swaps it in on restart. The .deb is installed with the
  * person's password (pkexec, then dpkg), so only when they choose Restart to update, never on
- * quit. The Snap and the Flatpak update through their stores, so there this does nothing.
+ * quit. The Snap and the Flatpak update through their stores, so there this does nothing. A
+ * Mac build signed with a Developer ID updates itself from the .zip; an unsigned one only says a
+ * new version is out, and Download opens its .dmg.
  * `WORKSPACE_UPDATE_URL` points it at another feed (tests). Only updates signed with the
  * project's key are installed (update-signature.ts in the hub package; the .deb has its own
  * signature); a build without the key doesn't update itself.
@@ -66,6 +85,8 @@ export function registerUpdates(store: SqliteStore): void {
   const key = updateKey();
   const supported = kind !== null && (app.isPackaged || Boolean(feed)) && key !== null;
   const updater = supported && kind ? updaterFor(kind) : null;
+  // An unsigned Mac build can't swap itself: it only offers the download.
+  const manual = supported && kind === 'mac' && !macSigned();
   let state: UpdateState = {
     supported,
     asksPassword: kind === 'deb',
@@ -75,6 +96,7 @@ export function registerUpdates(store: SqliteStore): void {
     version: null,
     progress: null,
     error: null,
+    download: null,
   };
   const set = (change: Partial<UpdateState>) => {
     state = { ...state, ...change };
@@ -96,6 +118,10 @@ export function registerUpdates(store: SqliteStore): void {
   ipcHandle(IPC.updateGet, () => state);
   ipcOn(IPC.updateCheck, () => check());
   ipcOn(IPC.updateInstall, () => {
+    if (state.status === 'available' && state.download) {
+      void shell.openExternal(state.download);
+      return;
+    }
     if (state.status !== 'ready') return;
     set({ error: null });
     updater?.quitAndInstall();
@@ -120,14 +146,27 @@ export function registerUpdates(store: SqliteStore): void {
   autoUpdater.channel = updateChannel(app.getVersion());
   autoUpdater.allowDowngrade = false;
   autoUpdater.logger = null;
-  // Without automatic updates, a check (from About) still downloads what it finds.
-  autoUpdater.autoDownload = true;
+  // Without automatic updates, a check (from About) still downloads what it finds (but an
+  // unsigned Mac build downloads nothing: the person gets the .dmg).
+  autoUpdater.autoDownload = !manual;
   // The .deb asks for a password to install: only when the person chooses to.
-  autoUpdater.autoInstallOnAppQuit = kind !== 'deb';
+  autoUpdater.autoInstallOnAppQuit = kind !== 'deb' && !manual;
   const installs = signedInstalls(autoUpdater, key, 'desktop', updatePlatform(kind));
   autoUpdater.on('checking-for-update', () => set({ status: 'checking', error: null }));
   autoUpdater.on('update-not-available', () => set({ status: 'none' }));
   autoUpdater.on('update-available', (info) => {
+    if (manual) {
+      const download = macDownloadUrl(info.files, feed || UPDATE_FEED);
+      set(
+        download
+          ? { status: 'available', version: info.version, download }
+          : {
+              status: 'error',
+              error: `Version ${info.version} is out, but its .dmg isn’t listed.`,
+            },
+      );
+      return;
+    }
     installs.refuse();
     set({ status: 'downloading', version: info.version, progress: 0 });
   });
@@ -158,6 +197,11 @@ export function registerUpdates(store: SqliteStore): void {
   // `--update-check` (the release tests): check now, install what's found on quit, and
   // exit; the outcome is printed.
   if (process.argv.includes('--update-check')) {
+    autoUpdater.on('update-available', (info) => {
+      if (!manual) return;
+      console.log(`update-check: available ${info.version}`);
+      app.exit(0);
+    });
     autoUpdater.on('update-not-available', () => {
       console.log('update-check: none');
       app.exit(0);

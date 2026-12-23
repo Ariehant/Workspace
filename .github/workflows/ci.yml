@@ -472,6 +472,127 @@ jobs:
         shell: pwsh
         run: ./scripts/test-windows-update.ps1 -App desktop
 
+  # One app for Intel and Apple Silicon Macs (universal), signed ad hoc (docs/desktop.md, "On
+  # a Mac"). Each job checks both halves are in it, then runs the app from the mounted .dmg.
+  # On an Intel runner: Apple Silicon runners (macos-15) were never free for these jobs (not
+  # acquired in 15 minutes; macos-14 is gone), and Rust builds the Apple Silicon half there
+  # too. An Apple Silicon runner, if one is used again, also runs the Intel half (Rosetta).
+  package-mac:
+    name: Package Workspace (macOS)
+    needs: check
+    runs-on: macos-15-intel
+    env:
+      # The apps' own Google client (docs/google-oauth.md); empty without the secrets.
+      GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+      GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+      # electron-builder skips signing in a pull request build, which leaves the app with no
+      # signature at all (Apple Silicon won't run that). Here it's only the ad hoc '-' identity:
+      # there's no certificate in these jobs to leak.
+      CSC_FOR_PULL_REQUEST: 'true'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Rust, for Apple Silicon and Intel (the secure core addon, native/)
+        run: |
+          rustup toolchain install stable --profile minimal && rustup default stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native/target
+          key: native-addon-mac-${{ hashFiles('native/Cargo.lock') }}
+          restore-keys: native-addon-mac-
+      - name: Build the secure core addon (universal)
+        run: pnpm --filter @workspace/native build:native --addon --universal
+        env:
+          WORKSPACE_NATIVE: required
+      - run: pnpm --filter @workspace/desktop package:mac
+      - name: Universal, and signed
+        run: |
+          bash scripts/check-mac-app.sh apps/desktop/dist/mac-universal/Workspace.app Workspace
+          test -f apps/desktop/dist/mac-universal/Workspace.app/Contents/Resources/native/ws_node.node
+      # The smoke test also loads the packaged secure core addon and seals and opens an update.
+      - name: Smoke-test the app from the .dmg
+        run: |
+          export WORKSPACE_DATA_DIR="$RUNNER_TEMP/workspace-smoke"
+          bash scripts/smoke-mac-dmg.sh apps/desktop/dist/Workspace-*-universal.dmg Workspace.app Workspace \
+            | tee smoke.log
+          test -f "$WORKSPACE_DATA_DIR/workspace.db"
+          grep -q 'smoke-test: secure core ok (addon)' smoke.log
+      - name: The Intel half runs too (Rosetta, on an Apple Silicon runner)
+        run: |
+          if [ "$(uname -m)" != arm64 ]; then
+            echo "On an Intel runner: the smoke test above ran the Intel half."
+            exit 0
+          fi
+          if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+            echo "::notice::No Rosetta on this runner: the Intel half wasn't run."
+            exit 0
+          fi
+          export WORKSPACE_DATA_DIR="$RUNNER_TEMP/workspace-smoke-x64"
+          arch -x86_64 apps/desktop/dist/mac-universal/Workspace.app/Contents/MacOS/Workspace --smoke-test \
+            | tee smoke-x64.log
+          grep -q 'smoke-test: secure core ok (addon)' smoke-x64.log
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mac-app
+          path: apps/desktop/dist/*.dmg
+          retention-days: 14
+
+  package-calendar-mac:
+    name: Package the calendar (macOS)
+    needs: check
+    runs-on: macos-15-intel
+    env:
+      # The apps' own Google client (docs/google-oauth.md); empty without the secrets.
+      GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+      GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+      # electron-builder skips signing in a pull request build, which leaves the app with no
+      # signature at all (Apple Silicon won't run that). Here it's only the ad hoc '-' identity:
+      # there's no certificate in these jobs to leak.
+      CSC_FOR_PULL_REQUEST: 'true'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @workspace/calendar package:mac
+      - name: Universal, and signed
+        run: |
+          bash scripts/check-mac-app.sh "apps/calendar/dist/mac-universal/Workspace Calendar.app" \
+            "Workspace Calendar"
+      - name: Smoke-test the app from the .dmg
+        run: |
+          bash scripts/smoke-mac-dmg.sh apps/calendar/dist/Workspace-Calendar-*-universal.dmg \
+            "Workspace Calendar.app" "Workspace Calendar"
+      - name: The Intel half runs too (Rosetta, on an Apple Silicon runner)
+        run: |
+          if [ "$(uname -m)" != arm64 ]; then
+            echo "On an Intel runner: the smoke test above ran the Intel half."
+            exit 0
+          fi
+          if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+            echo "::notice::No Rosetta on this runner: the Intel half wasn't run."
+            exit 0
+          fi
+          arch -x86_64 "apps/calendar/dist/mac-universal/Workspace Calendar.app/Contents/MacOS/Workspace Calendar" \
+            --smoke-test
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: calendar-mac-app
+          path: apps/calendar/dist/*.dmg
+          retention-days: 14
+
   server:
     name: Server image and Compose stack
     needs: check
@@ -637,6 +758,8 @@ jobs:
         package-windows,
         package-calendar,
         package-calendar-windows,
+        package-mac,
+        package-calendar-mac,
         server,
       ]
     runs-on: ubuntu-24.04
@@ -647,7 +770,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
       TAG: latest-build
     steps:
-      # All four artifacts' files go into packages/ (their names don't overlap).
+      # All six artifacts' files go into packages/ (their names don't overlap).
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: linux-packages
@@ -664,9 +787,17 @@ jobs:
         with:
           name: calendar-windows-installer
           path: packages
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: mac-app
+          path: packages
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: calendar-mac-app
+          path: packages
       - name: Checksums
         working-directory: packages
-        run: sha256sum *.deb *.AppImage *.exe > SHA256SUMS
+        run: sha256sum *.deb *.AppImage *.exe *.dmg > SHA256SUMS
       - name: The latest-build pre-release
         run: |
           set -euo pipefail
@@ -686,6 +817,12 @@ jobs:
           `sudo apt install ~/Downloads/workspace-app_*_amd64.deb`. Or the AppImage: make it
           executable (`chmod +x Workspace-[0-9]*.AppImage`) and run it. The calendar is
           `workspace-calendar_*_amd64.deb` or `Workspace-Calendar-*.AppImage`, installed the same way.
+
+          **macOS 12 or later (Intel or Apple Silicon):** download `Workspace-*-universal.dmg`
+          (the calendar: `Workspace-Calendar-*-universal.dmg`), open it and drag the app to
+          Applications. It isn't signed by Apple yet, so the first time, right-click the app and
+          choose **Open**, then **Open** again (or System Settings → Privacy & Security →
+          **Open Anyway**).
 
           Check a download against `SHA256SUMS`.
           EOF
