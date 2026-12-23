@@ -130,27 +130,28 @@ curl https://<DOMAIN>/api/ready      # {"ok":true,"checks":{"database":"ok","fil
 Set these in `infra/.env` ([`.env.example`](../infra/.env.example) has them all, with
 comments):
 
-| Variable                                         | What it does                                                                                        |
-| ------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
-| `DOMAIN`                                         | The address people reach the server at                                                              |
-| `POSTGRES_PASSWORD`                              | The database password (use a long random value)                                                     |
-| `SERVER_IMAGE`                                   | The server image (default `ghcr.io/ariehant/workspace-server:latest`; a version such as `:1.0.0`)   |
-| `SIGNUP`                                         | Who can create accounts: `open`, `invite` (default) or `disabled`                                   |
-| `FORMATS_REGION`                                 | Dates and numbers on published pages and forms, e.g. `GB` (default `US`)                            |
-| `OIDC_*`                                         | Single sign-on providers (see [below](#single-sign-on))                                             |
-| `SMTP_URL`, `SMTP_FROM`                          | Email for invites and notification digests (see [below](#email))                                    |
-| `S3_*`                                           | Attachments in S3 (see [below](#attachments-in-s3))                                                 |
-| `WEBHOOK_ALLOW_PRIVATE`, `WEBHOOK_ALLOW_HTTP`    | Let webhooks reach private addresses or plain HTTP (see [below](#webhooks))                         |
-| `PLUGIN_ALLOW_PRIVATE`, `PLUGIN_ALLOW_HTTP`      | Let integrations reach MCP servers on private addresses or plain HTTP (see [below](#integrations))  |
-| `SECRETS_KEY`                                    | Seals integrations' tokens and sign-ins (at least 32 characters; see [below](#integrations))        |
-| `BUILTIN_OAUTH_*`, `BUILTIN_OAUTH`               | Your own built-in sign-in apps for GitHub, Google, Microsoft, or `off` (see [below](#integrations)) |
-| `HOST`                                           | The address the server listens on (default `127.0.0.1`; the image sets `0.0.0.0` in its container)  |
-| `SOURCE_URL`                                     | Where your server's source is, if you changed it (About links there; AGPL)                          |
-| `UNSPLASH_ACCESS_KEY`                            | An Unsplash tab in the cover picker (searches go through the server)                                |
-| `TRUST_PROXY`                                    | The reverse proxies trusted to say the client's address (see [below](#behind-a-reverse-proxy))      |
-| `MAX_FILE_MB`                                    | The largest attachment (default 512)                                                                |
-| `LOG_LEVEL`                                      | `info` (default), or `trace`, `debug`, `warn`, `error`, `fatal`, `silent`                           |
-| `SSH_PORT`, `SSH_PUBLIC_HOST`, `SSH_PUBLIC_PORT` | The SSH gateway for teammates, and the address they use (see [below](#teammates-over-ssh))          |
+| Variable                                         | What it does                                                                                           |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| `DOMAIN`                                         | The address people reach the server at                                                                 |
+| `POSTGRES_PASSWORD`                              | The database password (use a long random value)                                                        |
+| `SERVER_IMAGE`                                   | The server image (default `ghcr.io/ariehant/workspace-server:latest`; a version such as `:1.0.0`)      |
+| `SIGNUP`                                         | Who can create accounts: `open`, `invite` (default) or `disabled`                                      |
+| `FORMATS_REGION`                                 | Dates and numbers on published pages and forms, e.g. `GB` (default `US`)                               |
+| `OIDC_*`                                         | Single sign-on providers (see [below](#single-sign-on))                                                |
+| `SMTP_URL`, `SMTP_FROM`                          | Email for invites and notification digests (see [below](#email))                                       |
+| `S3_*`                                           | Attachments in S3 (see [below](#attachments-in-s3))                                                    |
+| `WEBHOOK_ALLOW_PRIVATE`, `WEBHOOK_ALLOW_HTTP`    | Let webhooks reach private addresses or plain HTTP (see [below](#webhooks))                            |
+| `PLUGIN_ALLOW_PRIVATE`, `PLUGIN_ALLOW_HTTP`      | Let integrations reach MCP servers on private addresses or plain HTTP (see [below](#integrations))     |
+| `SECRETS_KEY`                                    | Seals integrations' tokens and sign-ins (at least 32 characters; see [below](#integrations))           |
+| `BUILTIN_OAUTH_*`, `BUILTIN_OAUTH`               | Your own built-in sign-in apps for GitHub, Google, Microsoft, or `off` (see [below](#integrations))    |
+| `HOST`                                           | The address the server listens on (default `127.0.0.1`; the image sets `0.0.0.0` in its container)     |
+| `SOURCE_URL`                                     | Where your server's source is, if you changed it (About links there; AGPL)                             |
+| `UNSPLASH_ACCESS_KEY`                            | An Unsplash tab in the cover picker (searches go through the server)                                   |
+| `TRUST_PROXY`                                    | The reverse proxies trusted to say the client's address (see [below](#behind-a-reverse-proxy))         |
+| `MAX_FILE_MB`                                    | The largest attachment (default 512)                                                                   |
+| `LOG_LEVEL`                                      | `info` (default), or `trace`, `debug`, `warn`, `error`, `fatal`, `silent`                              |
+| `SSH_PORT`, `SSH_PUBLIC_HOST`, `SSH_PUBLIC_PORT` | The SSH gateway for teammates, and the address they use (see [below](#teammates-over-ssh))             |
+| `E2E_TEAMSPACES`                                 | `on` lets people make end-to-end encrypted teamspaces (default `off`; see [encryption](encryption.md)) |
 
 ## Behind a reverse proxy
 
@@ -217,6 +218,16 @@ Without Docker, set `SSH_PORT` for the server process.
 | `SSH_PUBLIC_HOST`   | The address teammates connect to, put in invite codes                                       |
 | `SSH_PUBLIC_PORT`   | The port they connect to, if the router forwards another one (default the published port)   |
 | `SSH_HOST_KEY_FILE` | The gateway's host key (default `.ssh-host-key` in the attachments folder; needed with S3)  |
+| `SSH_GATEWAY`       | `go` (sshgate, the default in the Docker image) or `js` (the older gateway in the server)   |
+| `SSHGATE_BIN`       | Where sshgate is (default `/usr/local/bin/sshgate`, where the image puts it)                |
+
+**Which gateway:** the Docker image runs the gateway as its own small program, `sshgate`
+(written in Go, [native/go/sshgate](../native/go/sshgate)), beside the server. It does exactly
+what the older gateway in the server process did, and uses the same host key, so invite codes
+made before still work. `SSH_GATEWAY=js` switches back to the older one for now; it will be
+removed in the next release. Without Docker, sshgate is used when it's at `SSHGATE_BIN`
+(`cd native/go/sshgate && go build -o /usr/local/bin/sshgate ./cmd/sshgate`), and the older
+gateway otherwise.
 
 **Inviting:** with the gateway on and an address set, **Members → Invite** shows an invite code
 under each invite link. Send the code to the teammate (privately: it works once, like the link).

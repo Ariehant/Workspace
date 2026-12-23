@@ -97,7 +97,7 @@ export function readPublicKey(text: string): { publicKey: string; fingerprint: s
 }
 
 /** The host key, made the first time (readable by this user only). */
-function hostKey(file: string): { pem: string; key: ParsedKey } {
+export function hostKey(file: string): { pem: string; key: ParsedKey } {
   if (!existsSync(file)) {
     mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
     const pair = newSshKeyPair('workspace-gateway');

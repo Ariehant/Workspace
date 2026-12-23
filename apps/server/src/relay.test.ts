@@ -12,7 +12,7 @@ import { decodeInviteCode, keyBody, relayAuthorizedKeys } from '@workspace/core'
 import { PgStore } from '@workspace/storage-remote';
 import { createTestDatabase } from '@workspace/storage-remote/testing';
 import ssh2, { type ClientChannel, type ConnectConfig } from 'ssh2';
-import { afterAll, beforeAll, describe, expect, inject, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, inject, it, vi } from 'vitest';
 import { buildServer } from './app';
 import { loadConfig } from './config';
 import { FsStorage } from './files';
@@ -20,6 +20,7 @@ import { sshFingerprint } from './ssh/gateway';
 import { SshRelay } from './ssh/relay';
 import { SSHD, startSshd, type TestSshd } from './ssh/test-sshd';
 import { newSshKeyPair } from './ssh/keys';
+import { testGateways } from './ssh/test-sshgate';
 
 const { Client } = ssh2;
 type SshClient = InstanceType<typeof Client>;
@@ -52,15 +53,18 @@ beforeAll(async () => {
     }),
   );
 });
+// After each test: only one gateway at a time may hold the VPS's relay port.
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
 afterAll(async () => {
-  for (const cleanup of cleanups.reverse()) await cleanup();
   // SSHD_LOG=<file> keeps what sshd said (to see why it refused a key).
   if (process.env.SSHD_LOG) writeFileSync(process.env.SSHD_LOG, sshd?.log() ?? '');
   await sshd?.stop();
   rmSync(dir, { recursive: true, force: true });
 });
 
-async function setup() {
+async function setup(kind: ReturnType<typeof testGateways>[number]) {
   const store = new PgStore(await createTestDatabase(inject('pgUrl')), { max: 6 });
   await store.migrate();
   const files = mkdtempSync(join(dir, 'files-'));
@@ -78,6 +82,8 @@ async function setup() {
     SSH_RELAY_REMOTE_PORT: String(remotePort),
     SSH_RELAY_KEY: keyBody(relayPair.private),
     SSH_RELAY_JOIN_KEY: keyBody(joinPair.private),
+    SSH_GATEWAY: kind.name,
+    ...(kind.bin ? { SSHGATE_BIN: kind.bin } : {}),
   });
   // The gateway listens only on loopback here: teammates come through the VPS.
   config.ssh = { ...config.ssh!, port: 0 };
@@ -149,7 +155,11 @@ async function get(client: SshClient, path: string) {
   return new Promise<number>((resolve) => {
     let data = '';
     stream.on('data', (chunk: Buffer) => (data += chunk.toString()));
-    stream.on('close', () => resolve(Number(/^HTTP\/1\.1 (\d+)/.exec(data)?.[1] ?? 0)));
+    // The response ends with an EOF (sshgate half-closes, as OpenSSH does); then end ours.
+    stream.on('end', () => {
+      stream.end();
+      resolve(Number(/^HTTP\/1\.1 (\d+)/.exec(data)?.[1] ?? 0));
+    });
     stream.write(`GET ${path} HTTP/1.1\r\nHost: workspace\r\nConnection: close\r\n\r\n`);
   });
 }
@@ -170,58 +180,61 @@ function exec(client: SshClient, command: string) {
 const refused = (promise: Promise<unknown>) => expect(promise).rejects.toThrow();
 
 describe.skipIf(!SSHD)('the VPS relay (real sshd)', () => {
-  it('keeps a reverse forward on the VPS; teammates reach the gateway through it', async () => {
-    const s = await setup();
-    await vi.waitFor(
-      async () => {
-        const info = await s.call('GET', '/api/ssh/info', s.token);
-        expect(info.body.relay).toMatchObject({
-          host: sshd!.host,
-          port: sshd!.port,
-          fingerprint: sshd!.fingerprint,
-          state: 'connected',
-        });
-      },
-      { timeout: 15_000 },
-    );
+  it.each(testGateways())(
+    'keeps a reverse forward on the VPS; teammates reach the gateway through it ($name)',
+    async (kind) => {
+      const s = await setup(kind);
+      await vi.waitFor(
+        async () => {
+          const info = await s.call('GET', '/api/ssh/info', s.token);
+          expect(info.body.relay).toMatchObject({
+            host: sshd!.host,
+            port: sshd!.port,
+            fingerprint: sshd!.fingerprint,
+            state: 'connected',
+          });
+        },
+        { timeout: 15_000 },
+      );
 
-    // The invite code carries the relay and the join key; there's no direct address.
-    const res = await s.call('POST', `/api/workspaces/${s.ws}/invites`, s.token, {
-      emails: ['bob@lab.io'],
-      role: 'member',
-    });
-    const code = decodeInviteCode(res.body.invites[0].code)!;
-    expect(code.host).toBe('');
-    expect(code.relay).toMatchObject({
-      host: sshd!.host,
-      port: sshd!.port,
-      user: sshd!.user,
-      fingerprint: sshd!.fingerprint,
-      remotePort,
-    });
+      // The invite code carries the relay and the join key; there's no direct address.
+      const res = await s.call('POST', `/api/workspaces/${s.ws}/invites`, s.token, {
+        emails: ['bob@lab.io'],
+        role: 'member',
+      });
+      const code = decodeInviteCode(res.body.invites[0].code)!;
+      expect(code.host).toBe('');
+      expect(code.relay).toMatchObject({
+        host: sshd!.host,
+        port: sshd!.port,
+        user: sshd!.user,
+        fingerprint: sshd!.fingerprint,
+        remotePort,
+      });
 
-    // Bob: the VPS with the join key, its loopback port, then the gateway through that.
-    const hop = await vps(code.relay!.key);
-    const road: Duplex = await forward(hop, '127.0.0.1', code.relay!.remotePort);
-    const gateway = await connect({
-      sock: road,
-      username: 'invite',
-      password: code.token,
-      fingerprint: code.fingerprint,
-    });
-    expect(await get(gateway, '/api/health')).toBe(200);
-    // The gateway's own sign-in still decides: a wrong password through the relay is refused.
-    const hop2 = await vps(code.relay!.key);
-    const road2 = await forward(hop2, '127.0.0.1', code.relay!.remotePort);
-    await refused(
-      connect({
-        sock: road2,
+      // Bob: the VPS with the join key, its loopback port, then the gateway through that.
+      const hop = await vps(code.relay!.key);
+      const road: Duplex = await forward(hop, '127.0.0.1', code.relay!.remotePort);
+      const gateway = await connect({
+        sock: road,
         username: 'invite',
-        password: 'not-a-real-invite-token',
+        password: code.token,
         fingerprint: code.fingerprint,
-      }),
-    );
-  });
+      });
+      expect(await get(gateway, '/api/health')).toBe(200);
+      // The gateway's own sign-in still decides: a wrong password through the relay is refused.
+      const hop2 = await vps(code.relay!.key);
+      const road2 = await forward(hop2, '127.0.0.1', code.relay!.remotePort);
+      await refused(
+        connect({
+          sock: road2,
+          username: 'invite',
+          password: 'not-a-real-invite-token',
+          fingerprint: code.fingerprint,
+        }),
+      );
+    },
+  );
 
   it('the join key may only open the relay port, and runs nothing', async () => {
     const join = await vps(joinPair.private);

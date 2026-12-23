@@ -73,7 +73,9 @@ import { MailView, type MailFocus } from './mail-view';
 import { newMeetingNote } from './meetings';
 import { NoAccess } from './no-access';
 import { PageDirectory } from './pages';
-import { useForest } from './forest';
+import { useForest, useScopes } from './forest';
+import { SecuritySettings, useE2e } from './e2e-ui';
+import { isEncryptedScope } from './platform';
 import { PresenceHub, usePageViewers } from './presence';
 import { moveAcrossScopes, scopeOfDoc } from './scope-actions';
 import { buildSections } from './sections';
@@ -106,6 +108,7 @@ import {
   LayoutGrid,
   Palette,
   RefreshCw,
+  ShieldCheck,
   SmilePlus,
   FolderSymlink,
   UserRound,
@@ -378,6 +381,27 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
   const { databases, pages, user, team } = useApp();
   const syncInfo = useSyncInfo(platform.sync);
   const inbox = useInbox(team ? (platform.team ?? null) : null, platform.notifications);
+  // Encrypted teamspaces: which they are, and those this device has no key for yet.
+  const scopeList = useScopes(platform);
+  const e2eStatus = useE2e(platform);
+  const encryptedScopes = useMemo(
+    () => new Set((scopeList ?? []).filter(isEncryptedScope).map((s) => s.id)),
+    [scopeList],
+  );
+  const waitingKeys = useMemo(() => new Set(e2eStatus?.waiting ?? []), [e2eStatus]);
+  // Offered when making a teamspace where the server allows it and this app can seal.
+  const [encryptionOffered, setEncryptionOffered] = useState(false);
+  useEffect(() => {
+    if (!team || !platform.e2e) return;
+    let alive = true;
+    team.config().then(
+      (config) => alive && setEncryptionOffered(config.e2eTeamspaces === true),
+      () => {},
+    );
+    return () => {
+      alive = false;
+    };
+  }, [team, platform.e2e]);
   // Rows of databases loading in, found through links or history.
   const registryVersion = useRegistryVersion();
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1060,6 +1084,16 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
           },
         ]
       : []),
+    ...(team && platform.e2e
+      ? [
+          {
+            id: 'security' as const,
+            label: 'Security',
+            icon: <ShieldCheck size={15} />,
+            content: <SecuritySettings team={team} status={e2eStatus} onClose={closeSettings} />,
+          },
+        ]
+      : []),
     ...(platform.sync && syncInfo
       ? [
           {
@@ -1180,6 +1214,8 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
               canEdit={(id) => roleAllows(pages.role(id), 'edit')}
               viewers={viewers}
               icons={teamspaceIcons}
+              encrypted={encryptedScopes}
+              waitingKeys={waitingKeys}
               favorites={favorites}
               filter={sidebarFilter}
               onFilterChange={setSidebarFilter}
@@ -1336,6 +1372,7 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
         {team && teamspaceDialog?.kind === 'new' && (
           <NewTeamspaceDialog
             team={team}
+            encryption={encryptionOffered && !!e2eStatus}
             onClose={() => setTeamspaceDialog(null)}
             onCreated={() => {}}
           />

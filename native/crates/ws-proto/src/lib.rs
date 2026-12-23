@@ -16,7 +16,12 @@
 
 use core::fmt;
 
-pub const PROTOCOL_VERSION: u64 = 8;
+pub const PROTOCOL_VERSION: u64 = 9;
+/// The oldest version a server still accepts (without encrypted scopes).
+pub const OLDEST_PROTOCOL_VERSION: u64 = 8;
+/// [`AccessScope::flags`]: the scope is end-to-end encrypted (its docs' updates are sealed).
+pub const SCOPE_ENCRYPTED: u64 = 1;
+const KNOWN_SCOPE_FLAGS: u64 = SCOPE_ENCRYPTED;
 
 /// Largest message a client may send (the server's WebSocket limit).
 pub const MAX_CLIENT_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
@@ -156,6 +161,8 @@ pub struct AccessScope {
     /// The scope a shared page was split from ("" for none).
     pub parent: String,
     pub role: ScopeRole,
+    /// [`SCOPE_ENCRYPTED`], …; 0 from a version 8 server.
+    pub flags: u64,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -323,6 +330,8 @@ mod t {
     pub const NOTIFY: u64 = 20;
     pub const PINGED: u64 = 21;
     pub const ACKED: u64 = 22;
+    /// `access` with scope flags (version 9).
+    pub const ACCESS_FLAGS: u64 = 23;
 }
 
 // --- Errors -------------------------------------------------------------------------------
@@ -344,6 +353,7 @@ pub enum ProtocolError {
     BadPushSize,
     UnknownMessageType,
     UnknownKindOrRole,
+    UnknownScopeFlags,
     /// A client message over [`MAX_CLIENT_MESSAGE_BYTES`] (the server's WebSocket limit).
     MessageTooLarge(usize),
 }
@@ -374,6 +384,7 @@ impl fmt::Display for ProtocolError {
             ProtocolError::BadPushSize => f.write_str("Bad push size"),
             ProtocolError::UnknownMessageType => f.write_str("Unknown message type"),
             ProtocolError::UnknownKindOrRole => f.write_str("Unknown scope kind or role"),
+            ProtocolError::UnknownScopeFlags => f.write_str("Unknown scope flags"),
             ProtocolError::MessageTooLarge(n) => write!(f, "Message of {n} bytes is too large"),
         }
     }
@@ -522,7 +533,7 @@ pub fn encode_server(message: &ServerMessage) -> Vec<u8> {
             w.string(doc_id);
         }
         ServerMessage::Access { scopes } => {
-            w.uint(t::ACCESS);
+            w.uint(t::ACCESS_FLAGS);
             w.uint(scopes.len() as u64);
             for s in scopes {
                 w.string(&s.id);
@@ -531,6 +542,7 @@ pub fn encode_server(message: &ServerMessage) -> Vec<u8> {
                 w.string(&s.tree_doc);
                 w.string(&s.parent);
                 w.uint(s.role.wire());
+                w.uint(s.flags);
             }
         }
         ServerMessage::Backfill { items } => {
@@ -776,7 +788,8 @@ fn doc_updates(r: &mut Reader<'_>) -> Result<Vec<DocUpdate>> {
 /// Decodes what a server sent.
 pub fn decode_server(data: &[u8]) -> Result<ServerMessage> {
     let mut r = Reader::new(data);
-    let message = match r.uint()? {
+    let tag = r.uint()?;
+    let message = match tag {
         t::UPDATES => {
             let cursor = r.uint()?;
             ServerMessage::Updates {
@@ -808,7 +821,8 @@ pub fn decode_server(data: &[u8]) -> Result<ServerMessage> {
         t::REFUSED => ServerMessage::Refused {
             doc_id: r.doc_id()?,
         },
-        t::ACCESS => {
+        t::ACCESS | t::ACCESS_FLAGS => {
+            let with_flags = tag == t::ACCESS_FLAGS;
             let count = r.uint()?;
             if count > MAX_SCOPES {
                 return Err(ProtocolError::TooManyScopes);
@@ -831,6 +845,10 @@ pub fn decode_server(data: &[u8]) -> Result<ServerMessage> {
                 let (Some(kind), Some(role)) = (kind, role) else {
                     return Err(ProtocolError::UnknownKindOrRole);
                 };
+                let flags = if with_flags { r.uint()? } else { 0 };
+                if flags & !KNOWN_SCOPE_FLAGS != 0 {
+                    return Err(ProtocolError::UnknownScopeFlags);
+                }
                 scopes.push(AccessScope {
                     id,
                     kind,
@@ -838,6 +856,7 @@ pub fn decode_server(data: &[u8]) -> Result<ServerMessage> {
                     tree_doc,
                     parent,
                     role,
+                    flags,
                 });
             }
             ServerMessage::Access { scopes }

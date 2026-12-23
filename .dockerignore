@@ -5,3 +5,5 @@
 **/test-results
 apps/desktop
 .git
+# The native core's build output (Rust)
+**/target

@@ -11,9 +11,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { atLeast } from './access/roles';
 import { fail, requireUser, requireUserOrMedia } from './auth/context';
 import type { ServerContext } from './context';
-import { FILE_ID, fileKey, type ByteRange } from './files';
+import { E2E_FILE_ID, STORED_FILE_ID, fileKey, type ByteRange } from './files';
 import { hashOf } from './files/refs';
 import { ACTIVE, decideMime } from './files/sniff';
 
@@ -21,7 +22,7 @@ const params = {
   type: 'object',
   properties: {
     id: { type: 'string', format: 'uuid' },
-    fileId: { type: 'string', pattern: FILE_ID.source },
+    fileId: { type: 'string', pattern: STORED_FILE_ID.source },
   },
 } as const;
 
@@ -76,9 +77,15 @@ export function fileRoutes(app: FastifyInstance, ctx: ServerContext) {
    * indexed yet, so on a miss the workspace is indexed first and asked again.
    */
   async function mayRead(workspaceId: string, userId: string, fileId: string) {
-    if ((await store.fileUploader(workspaceId, fileId)) === userId) return true;
     const access = await ctx.access.workspace(workspaceId);
     const roles = access.roles(userId);
+    // A sealed attachment: whoever may read its encrypted teamspace (no doc says which file
+    // is where: the server can't read them).
+    if (E2E_FILE_ID.test(fileId)) {
+      const scopeId = await store.e2e.scopeOfFile(workspaceId, fileId);
+      return scopeId !== null && atLeast(roles.get(scopeId), 'view');
+    }
+    if ((await store.fileUploader(workspaceId, fileId)) === userId) return true;
     const readable = async () =>
       (await store.docsWithFile(workspaceId, hashOf(fileId))).some((docId) =>
         access.canRead(roles, docId),
@@ -181,8 +188,35 @@ export function fileRoutes(app: FastifyInstance, ctx: ServerContext) {
         return fail(reply, 415, 'invalid', 'Send the file as application/octet-stream.');
       }
       const { id, fileId } = request.params;
-      const name = decodeHeader(request.headers['x-file-name']) || 'Untitled';
-      let mime = String(request.headers['x-file-mime'] || 'application/octet-stream').slice(0, 100);
+      const sealed = E2E_FILE_ID.test(fileId);
+      // A sealed attachment names its encrypted teamspace, where they must be able to edit.
+      let scopeId: string | null = null;
+      if (sealed) {
+        scopeId = String(request.headers['x-scope-id'] ?? '');
+        const access = await ctx.access.workspace(id);
+        const scope = access.scope(scopeId);
+        if (
+          !scope?.encrypted ||
+          !atLeast(access.roles(request.auth!.user.id).get(scopeId), 'edit')
+        ) {
+          return fail(
+            reply,
+            403,
+            'forbidden',
+            'Sealed files go to an encrypted teamspace you can edit.',
+          );
+        }
+        const known = await store.e2e.scopeOfFile(id, fileId);
+        if (known !== null && known !== scopeId) {
+          return fail(reply, 409, 'conflict', 'This file belongs to another teamspace.');
+        }
+      }
+      const name = sealed
+        ? 'Encrypted file'
+        : decodeHeader(request.headers['x-file-name']) || 'Untitled';
+      let mime = sealed
+        ? 'application/octet-stream'
+        : String(request.headers['x-file-mime'] || 'application/octet-stream').slice(0, 100);
 
       if ((await store.getFile(id, fileId)) && (await files.has(fileKey(id, fileId)))) {
         request.body.resume();
@@ -195,13 +229,15 @@ export function fileRoutes(app: FastifyInstance, ctx: ServerContext) {
       try {
         const head: Buffer[] = [];
         size = await saveLimited(request.body, tmp, config.maxFileBytes, hash, head);
-        if (!fileId.startsWith(hash.digest('hex'))) {
+        // (A sealed file's id is a keyed hash of what's inside: it can't be checked here.)
+        if (!sealed && !fileId.startsWith(hash.digest('hex'))) {
           return fail(reply, 400, 'hash_mismatch', "The file's content doesn't match its id.");
         }
         // Stored as what the content is, not what the client said it is.
-        mime = decideMime(mime, Buffer.concat(head));
+        if (!sealed) mime = decideMime(mime, Buffer.concat(head));
         await files.putFile(fileKey(id, fileId), tmp, size, mime);
         await store.putFile(id, { id: fileId, name, mime, size }, request.auth!.user.id);
+        if (scopeId) await store.e2e.addScopeFile(id, fileId, scopeId, request.auth!.user.id);
         return reply.code(201).send({ id: fileId, existed: false });
       } catch (error) {
         if (error instanceof TooLarge) {

@@ -148,7 +148,7 @@ describe('sync endpoint', () => {
     );
     // First what it may read (then the members doc, written as the first device
     // connects, and caught-up).
-    expect(first[0]).toBe(16); // access
+    expect(first[0]).toBe(23); // access (with scope flags: protocol 9)
     ok.close();
   });
 

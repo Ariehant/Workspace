@@ -13,7 +13,7 @@ SSH gateway). The app still runs when it isn't built.
 
 | Part | Language | What it is | State |
 | --- | --- | --- | --- |
-| `crates/ws-proto` | Rust, no `unsafe` | Sync protocol v8, byte-for-byte with main's `packages/sync` | ✅ vectors from the TS encoder, property tests, 2 fuzz targets |
+| `crates/ws-proto` | Rust, no `unsafe` | Sync protocol v9 (and v8 `access`), byte-for-byte with main's `packages/sync` | ✅ vectors from the TS encoder, property tests, 2 fuzz targets |
 | `crates/ws-crypto` | Rust, no `unsafe` | E2E: device keys, scope keys and epochs, HPKE envelopes, signed sealed updates, STREAM files, Argon2id lock, recovery key | ✅ RFC 9180 and RFC 8032 known-answer tests, tamper tests, blind-server round trip |
 | `crates/ws-store` | Rust + SQLCipher | Encrypted `workspace.db` (updates, outbox, settings, versions) and attachments; key vault with machine / passphrase / recovery slots, rekey, wipe after N failures | ✅ no-plaintext-on-disk, tamper and `kill -9` crash tests |
 | `fast/` + `crates/ws-fast` | C++20 (hardened) + Rust | FastCDC content-defined chunking, with a pure-Rust twin | ✅ ASan/UBSan, libFuzzer, clang-tidy, C++ ≡ Rust property tests; Rust is the default (see below) |

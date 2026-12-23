@@ -42,10 +42,41 @@ jobs:
       # free port with its own keys (apps/server/src/ssh/test-sshd.ts); they skip without one.
       - name: Install OpenSSH's sshd (for the VPS relay's tests)
         run: test -x /usr/sbin/sshd || (sudo apt-get update && sudo apt-get install -y openssh-server)
+      # The SSH tests also run against the Go gateway (native/go/sshgate), which they build.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: native/go/sshgate/go.mod
+          cache-dependency-path: native/go/sshgate/go.sum
+      # The secure core (addon and WASM, native/): the hub's and the web app's encrypted
+      # teamspace tests need it, and with WORKSPACE_NATIVE=required they fail rather than skip.
+      - name: Rust (the secure core, native/)
+        run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown && rustup default stable
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/wasm-bindgen
+            native/target
+          key: native-bindings-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}
+          restore-keys: native-bindings-${{ runner.os }}-
+      - name: wasm-bindgen (the CLI must match the crate's pinned version)
+        run: |
+          if ! wasm-bindgen --version 2>/dev/null | grep -q 0.2.130; then
+            cargo install wasm-bindgen-cli --version 0.2.130 --locked --force
+          fi
+      - name: Build the secure core
+        run: pnpm --filter @workspace/native build:native
+        env:
+          WORKSPACE_NATIVE: required
       - run: pnpm format:check
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
+        env:
+          # The Go gateway's and the secure core's tests must run here, not skip.
+          SSHGATE_REQUIRED: '1'
+          WORKSPACE_NATIVE: required
       # The browser extension, as a release would attach it.
       - run: pnpm --filter @workspace/clipper build
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -74,6 +105,28 @@ jobs:
       # free port with its own keys (apps/server/src/ssh/test-sshd.ts); they skip without one.
       - name: Install OpenSSH's sshd (for the VPS relay's tests)
         run: test -x /usr/sbin/sshd || (sudo apt-get update && sudo apt-get install -y openssh-server)
+      # The secure core (addon and WASM, native/): the hub's and the web app's encrypted
+      # teamspace tests need it, and with WORKSPACE_NATIVE=required they fail rather than skip.
+      - name: Rust (the secure core, native/)
+        run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown && rustup default stable
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/wasm-bindgen
+            native/target
+          key: native-bindings-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}
+          restore-keys: native-bindings-${{ runner.os }}-
+      - name: wasm-bindgen (the CLI must match the crate's pinned version)
+        run: |
+          if ! wasm-bindgen --version 2>/dev/null | grep -q 0.2.130; then
+            cargo install wasm-bindgen-cli --version 0.2.130 --locked --force
+          fi
+      - name: Build the secure core
+        run: pnpm --filter @workspace/native build:native
+        env:
+          WORKSPACE_NATIVE: required
       - run: pnpm --filter @workspace/desktop build
       # The sync tests serve the web app and drive it in Chromium too.
       - run: pnpm --filter @workspace/web build
@@ -83,6 +136,8 @@ jobs:
       - run: xvfb-run -a pnpm test:e2e
       - name: Web app end-to-end (Chromium)
         run: pnpm test:e2e:web
+        env:
+          WORKSPACE_NATIVE: required
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
         with:
@@ -501,10 +556,29 @@ jobs:
           echo RESTART_POLICY=no >> "$dir/.env"
           bash infra/install.sh --local --dir "$dir" --action apply
           test "$(docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' workspace-local-server-1)" = no
+      # Teammates over SSH in the image: the server runs sshgate (Go) as its own unprivileged
+      # user; it serves the host key and refuses a sign-in it can't check.
+      - name: The SSH gateway in the image (sshgate)
+        run: |
+          dir="$RUNNER_TEMP/local"
+          cp infra/docker-compose.ssh.yml "$dir/"
+          bash infra/install.sh --local --dir "$dir" --action apply
+          for _ in $(seq 60); do curl -sf http://localhost:3300/api/ready | grep -q '"ok":true' && break; sleep 2; done
+          for _ in $(seq 30); do ssh-keyscan -p 2222 -t ed25519 127.0.0.1 2>/dev/null | grep -q ssh-ed25519 && break; sleep 2; done
+          ssh-keyscan -p 2222 -t ed25519 127.0.0.1 | grep ssh-ed25519
+          docker logs workspace-local-server-1 2>&1 | grep 'ssh gateway listening' | grep '"gateway":"go"'
+          docker exec workspace-local-server-1 sh -c \
+            'for p in /proc/[0-9]*; do [ "$(cat $p/comm 2>/dev/null)" = sshgate ] && grep "^Uid:" $p/status; done' \
+            | grep -v '^Uid:\s*0\s'
+          if ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+            -p 2222 invite@127.0.0.1 true 2> ssh.err; then exit 1; fi
+          grep -i 'permission denied' ssh.err
       - name: Logs
         if: failure()
         working-directory: infra
-        run: docker compose -f docker-compose.yml -f docker-compose.s3.yml logs
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.s3.yml logs
+          docker logs workspace-local-server-1 || true
 
   # The server image of main's latest commit, for linux/amd64 and linux/arm64, at
   # ghcr.io/ariehant/workspace-server:main (releases add their version and `latest`: release.yml).

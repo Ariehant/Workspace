@@ -550,6 +550,7 @@ fn scope(id: &str) -> AccessScope {
         tree_doc: format!("{id}-tree"),
         parent: String::new(),
         role: ScopeRole::Edit,
+        flags: 0,
     }
 }
 

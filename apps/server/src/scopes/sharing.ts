@@ -104,6 +104,8 @@ export class Sharing {
     to: Scope,
     options: { parentId?: string | null; stub?: boolean },
   ): Promise<boolean> {
+    // An encrypted teamspace's trees and pages are sealed: the server can't move them.
+    if (from.encrypted || to.encrypted) return false;
     const { store, realtime, access } = this.ctx;
     const load = async (docId: string) => {
       const doc = new Y.Doc();

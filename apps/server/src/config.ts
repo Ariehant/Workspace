@@ -1,4 +1,5 @@
 /** Server settings, read from the environment (see infra/.env.example). */
+import { existsSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { join } from 'node:path';
 import { keyFromBody, type BuiltinProvider } from '@workspace/core';
@@ -105,8 +106,24 @@ export interface Config {
     publicHost: string | null;
     publicPort: number;
     relay: RelayConfig | null;
+    /**
+     * Which gateway runs (SSH_GATEWAY): `go`, the sshgate program (SSHGATE_BIN, in the Docker
+     * image), or `js`, the one in this process (ssh2), kept for one release. Go when sshgate
+     * is there, unless told otherwise.
+     */
+    gateway: 'go' | 'js';
+    sshgateBin: string;
   } | null;
+  /**
+   * End-to-end encrypted teamspaces (E2E_TEAMSPACES=on): new teamspaces may be made
+   * encrypted, so this server keeps only sealed bytes for them. Off by default for now.
+   * Teamspaces made encrypted stay so (and keep working) if it's turned off again.
+   */
+  e2eTeamspaces: boolean;
 }
+
+/** Where the Docker image puts sshgate. */
+export const DEFAULT_SSHGATE_BIN = '/usr/local/bin/sshgate';
 
 /** The VPS relay (SSH_RELAY_*). Keys are OpenSSH private keys. */
 export interface RelayConfig {
@@ -287,6 +304,20 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     ? int('SSH_PUBLIC_PORT', 0, 1, 65535)
     : (sshPort ?? 0);
   const relay = readRelay(env, problems, sshPort !== null);
+  const sshgateBin = env.SSHGATE_BIN?.trim() || DEFAULT_SSHGATE_BIN;
+  const sshGatewayEnv = env.SSH_GATEWAY?.trim() || '';
+  if (sshGatewayEnv && sshGatewayEnv !== 'go' && sshGatewayEnv !== 'js') {
+    problems.push('SSH_GATEWAY must be go or js');
+  }
+  const sshGateway: 'go' | 'js' =
+    sshGatewayEnv === 'js' || sshGatewayEnv === 'go'
+      ? sshGatewayEnv
+      : existsSync(sshgateBin)
+        ? 'go'
+        : 'js';
+  if (sshPort && sshGatewayEnv === 'go' && !existsSync(sshgateBin)) {
+    problems.push(`SSH_GATEWAY=go needs sshgate at ${sshgateBin} (SSHGATE_BIN)`);
+  }
   const smtpFrom = env.SMTP_FROM?.trim() || null;
   if (smtpUrl && !smtpFrom) problems.push('SMTP_FROM is required with SMTP_URL');
   const config: Config = {
@@ -316,8 +347,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
             publicHost: sshPublicHost,
             publicPort: sshPublicPort,
             relay,
+            gateway: sshGateway,
+            sshgateBin,
           }
         : null,
+    e2eTeamspaces: readE2eFlag(env.E2E_TEAMSPACES, problems),
     webhooks: {
       allowPrivate: env.WEBHOOK_ALLOW_PRIVATE === 'true',
       allowHttp: env.WEBHOOK_ALLOW_HTTP === 'true',
@@ -366,6 +400,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   };
   if (problems.length) throw new ConfigError(`Invalid configuration:\n- ${problems.join('\n- ')}`);
   return config;
+}
+
+function readE2eFlag(value: string | undefined, problems: string[]): boolean {
+  const v = value?.trim().toLowerCase();
+  if (!v || v === 'off' || v === 'false' || v === '0') return false;
+  if (v === 'on' || v === 'true' || v === '1') return true;
+  problems.push('E2E_TEAMSPACES must be on or off');
+  return false;
 }
 
 /** SSH_RELAY_*: all of them, or none (and only with SSH_PORT). */

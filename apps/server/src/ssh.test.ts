@@ -10,12 +10,13 @@ import { PgStore } from '@workspace/storage-remote';
 import { createTestDatabase } from '@workspace/storage-remote/testing';
 import { decodeInviteCode } from '@workspace/core';
 import ssh2, { type ClientChannel } from 'ssh2';
-import { afterAll, beforeAll, describe, expect, inject, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, inject, it, vi } from 'vitest';
 import { buildServer } from './app';
 import { loadConfig } from './config';
 import { FsStorage } from './files';
-import { SshGateway, readPublicKey } from './ssh/gateway';
+import { hostKey, readPublicKey, sshFingerprint } from './ssh/gateway';
 import { newSshKeyPair } from './ssh/keys';
+import { testGateways } from './ssh/test-sshgate';
 
 const { Client } = ssh2;
 
@@ -24,12 +25,18 @@ const cleanups: (() => Promise<unknown> | void)[] = [];
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), 'workspace-ssh-'));
 });
+// After each test, so the database connections of one setup are closed before the next
+// (the suite runs once per gateway).
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
 afterAll(async () => {
-  for (const cleanup of cleanups.reverse()) await cleanup();
   rmSync(dir, { recursive: true, force: true });
 });
 
-async function setup() {
+type Kind = ReturnType<typeof testGateways>[number];
+
+async function setup(kind: Kind) {
   const store = new PgStore(await createTestDatabase(inject('pgUrl')), { max: 6 });
   await store.migrate();
   const files = mkdtempSync(join(dir, 'files-'));
@@ -42,6 +49,8 @@ async function setup() {
     SSH_PORT: '2222',
     SSH_PUBLIC_HOST: 'lab.example.net',
     SSH_PUBLIC_PORT: '2200',
+    SSH_GATEWAY: kind.name,
+    ...(kind.bin ? { SSHGATE_BIN: kind.bin } : {}),
   });
   config.ssh = { ...config.ssh!, port: 0 };
   const app = buildServer({ config, store, files: new FsStorage(files), mailer: null });
@@ -82,7 +91,7 @@ async function setup() {
     });
     return (res.body.invites[0].link as string).split('/invite/')[1]!;
   };
-  return { app, store, sshPort, call, signup, ada, ws, invite, gateway: app.ssh! };
+  return { app, config, store, sshPort, call, signup, ada, ws, invite, gateway: app.ssh! };
 }
 
 type Auth = { password: string } | { privateKey: string };
@@ -122,7 +131,11 @@ async function get(client: InstanceType<typeof Client>, path: string, token?: st
   return new Promise<number>((resolve) => {
     let data = '';
     stream.on('data', (chunk: Buffer) => (data += chunk.toString()));
-    stream.on('close', () => resolve(Number(/^HTTP\/1\.1 (\d+)/.exec(data)?.[1] ?? 0)));
+    // The response ends with an EOF (sshgate half-closes, as OpenSSH does); then end ours.
+    stream.on('end', () => {
+      stream.end();
+      resolve(Number(/^HTTP\/1\.1 (\d+)/.exec(data)?.[1] ?? 0));
+    });
     stream.write(
       `GET ${path} HTTP/1.1\r\nHost: workspace\r\nConnection: close\r\n` +
         (token ? `Authorization: Bearer ${token}\r\n` : '') +
@@ -134,9 +147,9 @@ async function get(client: InstanceType<typeof Client>, path: string, token?: st
 const closed = (client: InstanceType<typeof Client>) =>
   new Promise<void>((resolve) => client.once('close', () => resolve()));
 
-describe('the SSH gateway', () => {
+describe.each(testGateways())('the SSH gateway ($name)', (kind) => {
   it('tells signed-in people how to reach it', async () => {
-    const s = await setup();
+    const s = await setup(kind);
     const info = await s.call('GET', '/api/ssh/info', s.ada.token);
     expect(info.body).toEqual({
       enabled: true,
@@ -150,7 +163,7 @@ describe('the SSH gateway', () => {
   });
 
   it('gives each new invite a code for the desktop app, with the gateway and its key', async () => {
-    const s = await setup();
+    const s = await setup(kind);
     const res = await s.call('POST', `/api/workspaces/${s.ws}/invites`, s.ada.token, {
       emails: ['cy@lab.io'],
       role: 'member',
@@ -171,7 +184,7 @@ describe('the SSH gateway', () => {
   });
 
   it('an invite works as the password until it is used; the tunnel still needs a sign-in', async () => {
-    const s = await setup();
+    const s = await setup(kind);
     const token = await s.invite('bob@lab.io');
     const client = await connect(s.sshPort, s.gateway.fingerprint, { password: token });
     expect(await get(client, '/api/health')).toBe(200);
@@ -188,7 +201,7 @@ describe('the SSH gateway', () => {
   });
 
   it('a registered key connects; removing it, or the person, closes the connection', async () => {
-    const s = await setup();
+    const s = await setup(kind);
     const bob = await s.signup('bob@lab.io', await s.invite('bob@lab.io'));
     const pair = newSshKeyPair();
     const added = await s.call('POST', '/api/ssh/keys', bob.token, {
@@ -247,7 +260,7 @@ describe('the SSH gateway', () => {
   });
 
   it('only forwards to this server: no shell, exec or other destinations', async () => {
-    const s = await setup();
+    const s = await setup(kind);
     const client = await connect(s.sshPort, s.gateway.fingerprint, {
       password: await s.invite('bob@lab.io'),
     });
@@ -273,19 +286,18 @@ describe('the SSH gateway', () => {
   });
 
   it('a client expecting another host key refuses to connect', async () => {
-    const s = await setup();
+    const s = await setup(kind);
     await expect(
       connect(s.sshPort, 'SHA256:wrong', { password: await s.invite('bob@lab.io') }),
     ).rejects.toThrow();
   });
 
   it('keeps its host key; many wrong passwords make an address wait', async () => {
-    const s = await setup();
-    const file = s.app.ssh!['options'].hostKeyFile as string;
-    expect(new SshGateway({ ...s.app.ssh!['options'], port: 0 }).fingerprint).toBe(
-      s.gateway.fingerprint,
-    );
+    const s = await setup(kind);
+    // The key file either gateway makes and reads, so invite codes survive a switch.
+    const file = s.config.ssh!.hostKeyFile;
     expect(file).toContain('.ssh-host-key');
+    expect(sshFingerprint(hostKey(file).key.getPublicSSH())).toBe(s.gateway.fingerprint);
     const token = await s.invite('bob@lab.io');
     for (let i = 0; i < 10; i++) {
       await expect(

@@ -12,6 +12,7 @@
 import * as Y from 'yjs';
 import {
   CloseCode,
+  OLDEST_PROTOCOL_VERSION,
   PROTOCOL_VERSION,
   ProtocolError,
   decodeClient,
@@ -32,6 +33,8 @@ export interface LoggedRow {
   docId: string;
   data: Uint8Array;
   deviceId: string | null;
+  /** A sealed update of an encrypted scope's doc: passed on as it is, never merged. */
+  sealed?: boolean;
 }
 
 /** The workspace update logs (Postgres on the server, memory in tests). */
@@ -41,15 +44,69 @@ export interface NewRow {
   deviceId: string | null;
   /** Who made it (null: the server itself). */
   userId?: string | null;
+  /** Sealed under this epoch's key (an encrypted scope's doc); plain Yjs when left out. */
+  sealedEpoch?: number;
 }
 
 export interface LogStore {
   append(workspaceId: string, updates: NewRow[]): Promise<number[]>;
-  /** Rows after `cursor`, oldest first, at most `limit`. */
+  /** Rows after `cursor`, oldest first, at most `limit` (sealed ones marked). */
   since(workspaceId: string, cursor: number, limit: number): Promise<LoggedRow[]>;
   latest(workspaceId: string): Promise<number>;
   docState(workspaceId: string, docId: string): Promise<Uint8Array | null>;
+  /** A sealed doc's stored updates, oldest first (hosts with encrypted scopes). */
+  sealedRows?(workspaceId: string, docId: string): Promise<Uint8Array[]>;
 }
+
+/**
+ * Sealed updates travel together as a bundle: `0xB1 | u32 count | (u32 length | sealed)*`
+ * (big-endian; `@workspace/native`'s `unbundle` reads it). A bundle inside is flattened.
+ * The server can't merge sealed updates, so this is what it sends instead of a merge.
+ */
+export const BUNDLE_MAGIC = 0xb1;
+export function bundleSealed(list: readonly Uint8Array[]): Uint8Array {
+  const items: Uint8Array[] = [];
+  for (const one of list) {
+    if (one[0] === BUNDLE_MAGIC) items.push(...unbundleSealed(one));
+    else items.push(one);
+  }
+  let size = 5;
+  for (const item of items) size += 4 + item.byteLength;
+  const out = new Uint8Array(size);
+  const view = new DataView(out.buffer);
+  out[0] = BUNDLE_MAGIC;
+  view.setUint32(1, items.length);
+  let at = 5;
+  for (const item of items) {
+    view.setUint32(at, item.byteLength);
+    out.set(item, at + 4);
+    at += 4 + item.byteLength;
+  }
+  return out;
+}
+
+/** A bundle's items (or a lone sealed update). Only the framing is checked. */
+export function unbundleSealed(bytes: Uint8Array): Uint8Array[] {
+  if (bytes[0] !== BUNDLE_MAGIC) return [bytes];
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (bytes.byteLength < 5) throw new ProtocolError('Malformed bundle');
+  const count = view.getUint32(1);
+  if (count > (bytes.byteLength - 5) / 4) throw new ProtocolError('Malformed bundle');
+  const items: Uint8Array[] = [];
+  let at = 5;
+  for (let i = 0; i < count; i++) {
+    if (at + 4 > bytes.byteLength) throw new ProtocolError('Malformed bundle');
+    const length = view.getUint32(at);
+    if (at + 4 + length > bytes.byteLength) throw new ProtocolError('Malformed bundle');
+    items.push(bytes.subarray(at + 4, at + 4 + length));
+    at += 4 + length;
+  }
+  if (at !== bytes.byteLength) throw new ProtocolError('Malformed bundle');
+  return items;
+}
+
+/** A sealed doc with nothing stored yet. */
+export const EMPTY_BUNDLE = bundleSealed([]);
 
 /** One client socket, as the hub sees it. */
 export interface Peer {
@@ -117,6 +174,17 @@ export interface DocPolicy {
   shownAs?(storedId: string): string | null;
   /** Updates this connection pushed were stored (by stored id), e.g. to apply them elsewhere. */
   accepted?(items: { docId: string; update: Uint8Array }[]): void | Promise<void>;
+  /**
+   * Is this doc in an end-to-end encrypted scope (its updates sealed, not Yjs)? For a doc
+   * the server hasn't seen, `scope` is where the client asks to place it.
+   */
+  sealed?(docId: string, scope: string | null): boolean;
+  /**
+   * Check a sealed update (its signature, that it's bound to this workspace and doc, its
+   * author's device and write access) and say which epoch it's sealed under, or null to
+   * refuse it. Asked instead of `checkUpdate` for sealed docs.
+   */
+  checkSealed?(docId: string, update: Uint8Array): number | null | Promise<number | null>;
 }
 
 export interface Access {
@@ -315,8 +383,14 @@ export class SyncHub {
       this.options.beforeAppend?.(workspace.id, updates);
       const seqs = await this.store.append(workspace.id, updates);
       seqs.forEach((seq, i) => {
-        const { docId, data, deviceId } = updates[i]!;
-        workspace.recent.push({ seq, docId, data, deviceId });
+        const { docId, data, deviceId, sealedEpoch } = updates[i]!;
+        workspace.recent.push({
+          seq,
+          docId,
+          data,
+          deviceId,
+          ...(sealedEpoch !== undefined ? { sealed: true } : {}),
+        });
       });
       const extra = workspace.recent.length - this.options.ringSize;
       if (extra > 0) workspace.recent.splice(0, extra);
@@ -368,6 +442,8 @@ export class SyncConnection {
   private queue: Promise<void> = Promise.resolve();
   private mode: SyncMode | null = null;
   private deviceId: string | null = null;
+  /** The version the client said in hello (a version 8 one never gets encrypted scopes). */
+  private protocol = PROTOCOL_VERSION;
   private sent = 0;
   private caughtUp = false;
   private readonly openDocs = new Set<string>();
@@ -400,7 +476,30 @@ export class SyncConnection {
 
   /** May it read this stored doc (a log row's doc)? */
   private canRead(storedId: string): boolean {
+    // A version 8 client can't tell a sealed doc from a broken one: it gets none.
+    if (this.protocol < 9 && this.isSealed(storedId)) return false;
     return this.access.policy?.canRead(storedId) ?? true;
+  }
+
+  private isSealed(storedId: string, scope: string | null = null): boolean {
+    return this.access.policy?.sealed?.(storedId, scope) ?? false;
+  }
+
+  /**
+   * What the log has of a doc, to send whole: plain docs merged (null when nothing is
+   * stored), sealed docs as a bundle of their updates.
+   */
+  private async stateOf(docId: string): Promise<{ update: Uint8Array; empty: boolean }> {
+    const storedId = this.stored(docId);
+    if (this.isSealed(storedId)) {
+      const rows = (await this.hub.store.sealedRows?.(this.workspace.id, storedId)) ?? [];
+      return {
+        update: rows.length > 0 ? bundleSealed(rows) : EMPTY_BUNDLE,
+        empty: rows.length === 0,
+      };
+    }
+    const state = await this.hub.store.docState(this.workspace.id, storedId);
+    return { update: state ?? EMPTY_DOC_UPDATE, empty: !state };
   }
 
   /** Where the doc the client calls `docId` is kept for it (see `DocPolicy.storedAs`). */
@@ -485,11 +584,11 @@ export class SyncConnection {
     };
     for (const docId of gained) {
       if (!this.readable(docId)) continue;
-      const state = await this.hub.store.docState(this.workspace.id, this.stored(docId));
+      const { update, empty } = await this.stateOf(docId);
       if (this.closed) return false;
-      if (!state) continue;
-      items.push({ docId, update: state });
-      bytes += state.byteLength;
+      if (empty) continue;
+      items.push({ docId, update });
+      bytes += update.byteLength;
       if (bytes >= this.hub.options.batchBytes && !(await flush())) return false;
     }
     return (await flush()) && !this.closed;
@@ -532,10 +631,10 @@ export class SyncConnection {
       .then(async () => {
         if (this.closed || !this.mode || !this.readable(docId)) return;
         if (this.mode === 'partial' && !this.openDocs.has(docId)) return;
-        const state = await this.hub.store.docState(this.workspace.id, this.stored(docId));
+        const { update } = await this.stateOf(docId);
         if (this.closed) return;
         this.wiped.add(docId);
-        this.send({ type: 'state', docId, update: state ?? EMPTY_DOC_UPDATE });
+        this.send({ type: 'state', docId, update });
       })
       .catch((error) => this.fail(error));
   }
@@ -598,7 +697,7 @@ export class SyncConnection {
   }
 
   private send(message: ServerMessage) {
-    if (!this.closed) this.peer.send(encodeServer(message));
+    if (!this.closed) this.peer.send(encodeServer(message, this.protocol));
   }
 
   private fail(error: unknown) {
@@ -620,7 +719,7 @@ export class SyncConnection {
     switch (message.type) {
       case 'hello': {
         if (this.mode) throw new ProtocolError('Hello twice');
-        if (message.protocol !== PROTOCOL_VERSION) {
+        if (message.protocol < OLDEST_PROTOCOL_VERSION || message.protocol > PROTOCOL_VERSION) {
           this.send({
             type: 'error',
             code: 'version',
@@ -629,6 +728,7 @@ export class SyncConnection {
           this.close(CloseCode.protocol, 'Protocol version');
           return;
         }
+        this.protocol = message.protocol;
         const latest = await this.hub.store.latest(this.workspace.id);
         this.deviceId = message.deviceId || null;
         if (message.mode === 'signal') {
@@ -663,13 +763,23 @@ export class SyncConnection {
       }
       case 'push': {
         if (this.mode === 'signal') throw new ProtocolError('Signal connections don’t push');
-        for (const item of message.items) {
+        // Sealed docs' updates aren't Yjs: they're checked by the policy (checkSealed).
+        const plainCheck = (item: (typeof message.items)[number]) => {
           try {
             Y.decodeUpdate(item.update);
           } catch {
             throw new ProtocolError(`Malformed update for ${item.docId}`);
           }
+        };
+        // Decided once per item, before anything is placed: a retry below must not see the
+        // doc's new placement and treat bytes nobody checked as the other kind.
+        const sealedAsked = new Map<(typeof message.items)[number], boolean>();
+        for (const item of message.items) {
+          const isSealed = this.isSealed(this.stored(item.docId), item.scope ?? null);
+          sealedAsked.set(item, isSealed);
+          if (!isSealed) plainCheck(item);
         }
+        const epochs = new Map<(typeof message.items)[number], number>();
         // One at a time: allowing an item can place a new doc, which the next item (of
         // the same doc) relies on.
         const allowed: boolean[] = message.items.map(() => false);
@@ -677,7 +787,16 @@ export class SyncConnection {
         const check = async (item: (typeof message.items)[number]) => {
           const policy = this.access.policy;
           const docId = this.stored(item.docId);
+          const asSealed = sealedAsked.get(item)!;
           let ok = policy ? await policy.canWrite(docId, item.scope ?? null) : true;
+          // Placing a new doc may have put it elsewhere than asked: its kind must still fit.
+          if (ok && this.isSealed(docId) !== asSealed) ok = false;
+          if (ok && asSealed) {
+            const epoch = policy?.checkSealed ? await policy.checkSealed(docId, item.update) : null;
+            if (epoch === null) ok = false;
+            else epochs.set(item, epoch);
+            return ok;
+          }
           if (ok && policy?.checkUpdate) {
             const earlier = acceptedByDoc.get(docId) ?? [];
             ok = await policy.checkUpdate(docId, item.update, earlier);
@@ -702,19 +821,21 @@ export class SyncConnection {
         }
         if (this.closed) return;
         const accepted = message.items.filter((_, i) => allowed[i]);
-        const rows = accepted.map((i) => ({
+        const rows: NewRow[] = accepted.map((i) => ({
           docId: this.stored(i.docId),
           data: i.update,
           deviceId: this.deviceId,
           userId: this.access.userId ?? null,
+          ...(epochs.has(i) ? { sealedEpoch: epochs.get(i)! } : {}),
         }));
         const seqs = accepted.length > 0 ? await this.hub.append(this.workspace, rows) : [];
         accepted.forEach((item, i) => {
           if (!this.wiped.has(item.docId)) this.mine.add(seqs[i]!);
         });
-        if (rows.length > 0) {
+        const plainRows = rows.filter((r) => r.sealedEpoch === undefined);
+        if (plainRows.length > 0) {
           await this.access.policy?.accepted?.(
-            rows.map((r) => ({ docId: r.docId, update: r.data })),
+            plainRows.map((r) => ({ docId: r.docId, update: r.data })),
           );
         }
         const seqOf = new Map(accepted.map((item, i) => [item, seqs[i]!]));
@@ -737,9 +858,9 @@ export class SyncConnection {
             unreadable.push(docId);
             continue;
           }
-          const state = await this.hub.store.docState(this.workspace.id, this.stored(docId));
+          const { update } = await this.stateOf(docId);
           this.wiped.add(docId);
-          this.send({ type: 'state', docId, update: state ?? EMPTY_DOC_UPDATE });
+          this.send({ type: 'state', docId, update });
         }
         for (const docId of unreadable) this.wiped.add(docId);
         if (unreadable.length > 0) this.send({ type: 'revoke', docIds: unreadable, scopes: [] });
@@ -757,8 +878,8 @@ export class SyncConnection {
         // Opened first, then read: anything appended in between is sent again by the
         // pump, which is harmless (Yjs ignores what it already has).
         this.openDocs.add(message.docId);
-        const state = await this.hub.store.docState(this.workspace.id, this.stored(message.docId));
-        this.send({ type: 'state', docId: message.docId, update: state ?? EMPTY_DOC_UPDATE });
+        const { update } = await this.stateOf(message.docId);
+        this.send({ type: 'state', docId: message.docId, update });
         return;
       }
       case 'close':
@@ -887,17 +1008,23 @@ export class SyncConnection {
   private sendRows(rows: LoggedRow[]) {
     const { batchBytes } = this.hub.options;
     let chunk = new Map<string, Uint8Array[]>();
+    const sealedDocs = new Set<string>();
     let bytes = 0;
     const flush = (cursor: number) => {
       const items = [...chunk].map(([docId, list]) => ({
         docId,
-        update: list.length === 1 ? list[0]! : Y.mergeUpdates(list),
+        update: sealedDocs.has(docId)
+          ? bundleSealed(list)
+          : list.length === 1
+            ? list[0]!
+            : Y.mergeUpdates(list),
       }));
       if (items.length > 0 || this.mode === 'replica') {
         this.send({ type: 'updates', cursor, items });
       }
       this.sent = cursor;
       chunk = new Map();
+      sealedDocs.clear();
       bytes = 0;
     };
     for (const row of rows) {
@@ -909,6 +1036,7 @@ export class SyncConnection {
         let list = chunk.get(docId);
         if (!list) chunk.set(docId, (list = []));
         list.push(row.data);
+        if (row.sealed) sealedDocs.add(docId);
         bytes += row.data.byteLength;
       }
       if (bytes >= batchBytes) flush(row.seq);

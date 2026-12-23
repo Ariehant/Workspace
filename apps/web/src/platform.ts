@@ -21,6 +21,7 @@ import {
 } from '@workspace/core';
 import { PartialClient } from '@workspace/sync';
 import { ApiError, api, type Me } from './api';
+import { secureCoreBuilt, WebE2e } from './e2e';
 import { OfflineDocs, type OfflineStore } from './offline';
 
 /** Settings shared by all workspaces; the rest are kept per workspace. */
@@ -34,6 +35,16 @@ const extensionFor = (name: string) => {
 async function sha256(bytes: ArrayBuffer): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', bytes);
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** A notification that a scope's keys moved (handed out, rotated, new epoch). */
+function keysMoved(payload: string): boolean {
+  try {
+    const e2e = (JSON.parse(payload) as { e2e?: unknown }).e2e;
+    return e2e === 'keys' || e2e === 'rotate' || e2e === 'epoch';
+  } catch {
+    return false;
+  }
 }
 
 export interface WebHost {
@@ -63,8 +74,16 @@ export function createWebPlatform(options: {
     (docId, update) => {
       for (const listener of listeners) listener(docId, update);
     },
+    (docId) => e2e?.isSealed(docId) ?? false,
   );
   let resolveScope: ((docId: string) => string | null) | null = null;
+  // End-to-end encrypted teamspaces (only with the secure core built into the app).
+  const e2e = secureCoreBuilt
+    ? new WebE2e(options.offline.store, workspace.id, (docId) => resolveScope?.(docId) ?? null, {
+        resend: () => client.resend(),
+        reload: (docIds) => client.reload(docIds),
+      })
+    : null;
   // Presence: one handler per doc shown (the app keeps one awareness each).
   const presenceHandlers = new Map<string, PresenceHandlers>();
   const notificationListeners = new Set<(n: NotificationData) => void>();
@@ -158,6 +177,7 @@ export function createWebPlatform(options: {
   const ackedListeners = new Set<(nonce: string, userId: string, name: string) => void>();
   const client = new PartialClient({
     deviceId: webDeviceId(workspace.id),
+    ...(e2e ? { sealedDocs: true, codec: e2e.codec } : {}),
     onUpdate: (docId, update) => offline.received(docId, update),
     onPending: (items) => offline.pending(items),
     onError: (error) => console.warn('sync:', error),
@@ -173,6 +193,7 @@ export function createWebPlatform(options: {
     onRevoked: (docIds) => void offline.forget(docIds).then(() => location.reload()),
     onAccess: (next) => {
       scopes = next as ScopeInfo[];
+      e2e?.setScopes(next);
       void options.offline.store?.put('scopes', scopes).catch(() => {});
       firstScopes(scopes);
       for (const listener of scopeListeners) listener(scopes);
@@ -190,6 +211,7 @@ export function createWebPlatform(options: {
       for (const listener of ackedListeners) listener(nonce, userId, name);
     },
     onNotify: (payload) => {
+      if (e2e && keysMoved(payload)) e2e.keysMoved();
       const notification = parseNotification(payload);
       if (notification) for (const listener of notificationListeners) listener(notification);
     },
@@ -455,13 +477,24 @@ export function createWebPlatform(options: {
         return () => void notificationListeners.delete(listener);
       },
     },
+    ...(e2e
+      ? {
+          e2e: {
+            get: async () => e2e.status(),
+            onChange: (listener: (status: ReturnType<WebE2e['status']>) => void) =>
+              e2e.onChange(() => listener(e2e.status())),
+          },
+        }
+      : {}),
     team: {
       request: (method, path, body) =>
         api(
           method,
           path === 'me' || path.startsWith('me/') || path === 'config'
             ? `/api/auth/${path}`
-            : path.startsWith('agents/connections')
+            : path.startsWith('agents/connections') ||
+                path === 'devices' ||
+                path.startsWith('devices/')
               ? `/api/${path}`
               : `/api/workspaces/${workspace.id}/${path}`,
           body,

@@ -17,7 +17,8 @@ const csp = (app: boolean): Plugin => ({
         'http-equiv': 'Content-Security-Policy',
         content: [
           "default-src 'self'",
-          "script-src 'self'",
+          // WASM: the secure core of encrypted teamspaces (compiled, never eval'd script).
+          "script-src 'self' 'wasm-unsafe-eval'",
           "style-src 'self' 'unsafe-inline'",
           "img-src 'self' data: blob: https: http:",
           "media-src 'self' blob: https:",
