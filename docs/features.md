@@ -334,6 +334,14 @@ These need the [self-hosted server](self-hosting.md).
   page gives more; and never more than a teamspace gives (a view-only teamspace stays view-only
   for an editor).
 
+- **Encrypted teamspaces** (when the server sets `E2E_TEAMSPACES=on`): **New teamspace** has
+  an **End-to-end encrypted** switch. Its pages and attachments are sealed on members' devices
+  (the desktop's local hub, or the browser) and the server keeps only what it can't read; a lock
+  shows by its name. Keys go from device to device: a teammate's device hands yours the key once
+  you're given access ("Waiting for a teammate's device…" until then), and a new one is made
+  when someone leaves. **Settings → Security** lists your devices with their safety codes, and
+  revokes one. Server search, AI apps, automations, forms, publishing, row permissions and
+  server history don't work there. See [Encrypted teamspaces](encryption.md).
 - **Share by email:** in a page's Share dialog, type emails, people or groups (separated by
   commas, with suggestions as you type). People already in the workspace get the page at once
   (and are told); anyone else gets an email invite at once (or a link to copy, without SMTP)

@@ -22,6 +22,12 @@ export interface Scope {
   visibility: ScopeVisibility;
   /** The role someone gets by joining (an open teamspace). */
   joinRole: ScopeRole;
+  /** End-to-end encrypted: its docs are sealed by members' devices (set when made, fixed). */
+  encrypted: boolean;
+  /** The key generation its docs must be sealed under (encrypted scopes). */
+  epoch: number;
+  /** Someone lost access: a member's device should make the next epoch's key. */
+  needsRotation: boolean;
 }
 
 /** 'user:<id>', 'group:<id>' or 'workspace' (every member but guests). */
@@ -63,6 +69,9 @@ type ScopeRow = {
   description: string;
   visibility: ScopeVisibility;
   join_role: ScopeRole;
+  encrypted: boolean;
+  epoch: number;
+  needs_rotation: boolean;
 };
 const toScope = (r: ScopeRow): Scope => ({
   id: r.id,
@@ -77,6 +86,9 @@ const toScope = (r: ScopeRow): Scope => ({
   description: r.description,
   visibility: r.visibility,
   joinRole: r.join_role,
+  encrypted: r.encrypted,
+  epoch: r.epoch,
+  needsRotation: r.needs_rotation,
 });
 
 /** Scopes, who may do what in them, and which scope each doc is in. */
@@ -144,16 +156,21 @@ export class Scopes {
     description?: string;
     visibility?: ScopeVisibility;
     joinRole?: ScopeRole;
+    /** End-to-end encrypted (a teamspace; fixed once made). */
+    encrypted?: boolean;
     access: { principal: Principal; role: ScopeRole }[];
   }): Promise<Scope> {
+    if (input.encrypted && input.kind !== 'teamspace') {
+      throw new Error('Only a teamspace can be end-to-end encrypted');
+    }
     const id = randomUUID();
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
       const { rows } = await client.query<ScopeRow>(
         `INSERT INTO scopes (id, workspace_id, kind, name, tree_doc, parent_id, inherit, owner_id,
-           icon, description, visibility, join_role)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *`,
+           icon, description, visibility, join_role, encrypted)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING *`,
         [
           id,
           input.workspaceId,
@@ -167,6 +184,7 @@ export class Scopes {
           input.description ?? '',
           input.visibility ?? 'open',
           input.joinRole ?? 'edit',
+          input.encrypted ?? false,
         ],
       );
       for (const entry of input.access) {
@@ -315,6 +333,15 @@ export class Scopes {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
+      // A doc can't move into or out of an encrypted scope: its stored updates are plain
+      // or sealed for good (the client duplicates it instead).
+      const { rows: kinds } = await client.query<{ encrypted: boolean }>(
+        'SELECT DISTINCT encrypted FROM scopes WHERE id = ANY($1::uuid[])',
+        [[from, to]],
+      );
+      if (kinds.length > 1 || kinds.some((k) => k.encrypted)) {
+        throw new Error('Pages can’t move into or out of an encrypted teamspace');
+      }
       const { rows } = await client.query<{ doc_id: string }>(
         `UPDATE doc_scopes SET scope_id = $4
          WHERE workspace_id = $1 AND doc_id = ANY($2::text[]) AND scope_id = $3

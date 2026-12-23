@@ -11,6 +11,7 @@ import {
   CloseCode,
   MAX_PUSH_ITEMS,
   MAX_UPDATE_BYTES,
+  OLDEST_PROTOCOL_VERSION,
   PROTOCOL_VERSION,
   decodeServer,
   encodeClient,
@@ -99,6 +100,11 @@ export interface SyncClientOptions extends PresenceHooks {
   /** An update too large to ever push (stays in the outbox). */
   onOversized?: (entry: OutboxEntry) => void;
   onError?: (error: unknown) => void;
+  /**
+   * This client seals and opens the docs of end-to-end encrypted scopes (protocol 9).
+   * Without it, it says protocol 8, and the server never sends it those scopes or their docs.
+   */
+  sealedDocs?: boolean;
   /** A notification for the signed-in user arrived (JSON). */
   onNotify?: (payload: string) => void;
   random?: () => number;
@@ -132,7 +138,13 @@ export class SyncClient {
   private readonly o: Required<
     Omit<
       SyncClientOptions,
-      'onServerBehind' | 'onOversized' | 'onError' | 'onNotify' | 'mode' | keyof PresenceHooks
+      | 'onServerBehind'
+      | 'onOversized'
+      | 'onError'
+      | 'onNotify'
+      | 'mode'
+      | 'sealedDocs'
+      | keyof PresenceHooks
     >
   > &
     SyncClientOptions;
@@ -240,7 +252,7 @@ export class SyncClient {
       this.socket.send(
         encodeClient({
           type: 'hello',
-          protocol: PROTOCOL_VERSION,
+          protocol: this.o.sealedDocs ? PROTOCOL_VERSION : OLDEST_PROTOCOL_VERSION,
           mode: signal ? 'signal' : 'replica',
           cursor,
           deviceId: this.o.deviceId,

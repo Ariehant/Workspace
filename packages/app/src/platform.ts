@@ -166,6 +166,8 @@ export interface Platform {
   team?: TeamPlatform;
   /** The scopes the person can read (a server workspace); see `ScopesPlatform`. */
   scopes?: ScopesPlatform;
+  /** End-to-end encrypted teamspaces, where this app has the secure core; see `E2ePlatform`. */
+  e2e?: E2ePlatform;
   /** Notifications from the server as they arrive (a server workspace; the inbox). */
   notifications?: NotificationsPlatform;
   /**
@@ -278,6 +280,27 @@ export interface ScopeInfo {
   /** The scope it inherits access from ('' if none). */
   parent: string;
   role: 'full' | 'edit' | 'content' | 'comment' | 'view';
+  /** Bit 0: end-to-end encrypted (its pages are sealed: the server can't read them). */
+  flags?: number;
+}
+
+/** Is this scope an end-to-end encrypted teamspace? */
+export const isEncryptedScope = (scope: { flags?: number }) => ((scope.flags ?? 0) & 1) === 1;
+
+/** This device and the encrypted teamspaces (`null`: it can't open them, e.g. no local hub). */
+export interface E2eStatus {
+  /** Encrypted teamspaces this device has no key for yet (a teammate's device hands it over). */
+  waiting: string[];
+  /** Changes kept that can't be read yet (they wait for their key). */
+  locked: number;
+  /** Changes refused: forged, or not for this page. */
+  broken: number;
+  error: string | null;
+}
+
+export interface E2ePlatform {
+  get(): Promise<E2eStatus | null>;
+  onChange(listener: (status: E2eStatus | null) => void): () => void;
 }
 
 export interface ScopesPlatform {

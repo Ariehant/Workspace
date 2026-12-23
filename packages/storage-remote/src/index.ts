@@ -19,3 +19,4 @@ export * from './mail';
 export * from './connected-events';
 export * from './ssh-keys';
 export * from './database-rules';
+export * from './e2e';

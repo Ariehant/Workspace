@@ -12,6 +12,7 @@ import { MailAccounts } from './mail';
 import { Integrations } from './integrations';
 import { IntegrationWebhooks } from './webhooks';
 import { SshKeys } from './ssh-keys';
+import { E2eStore } from './e2e';
 import { DatabaseRulesStore } from './database-rules';
 import { Jobs } from './jobs';
 import { migrate } from './migrations';
@@ -31,6 +32,8 @@ export interface LoggedUpdate {
   deviceId: string | null;
   /** Who made it (null for compacted rows and the server's own). */
   userId?: string | null;
+  /** A sealed update of an encrypted scope's doc (not Yjs: only its members can open it). */
+  sealed?: boolean;
 }
 
 export interface NewUpdate {
@@ -39,6 +42,24 @@ export interface NewUpdate {
   deviceId?: string | null;
   /** Who made it (null: the server, or before accounts made edits). */
   userId?: string | null;
+  /** Sealed under this epoch's key (a doc of an encrypted scope); plain Yjs when left out. */
+  sealedEpoch?: number;
+}
+
+/**
+ * An update that doesn't fit its doc's scope: plain Yjs for a doc of an encrypted scope,
+ * a sealed one for any other doc, or sealed under an epoch that isn't the scope's current.
+ * The store refuses these whoever asks, so nothing the server does can put readable
+ * content where only sealed bytes belong.
+ */
+export class SealedMismatchError extends Error {
+  constructor(
+    readonly docId: string,
+    reason: string,
+  ) {
+    super(`${reason} (${docId})`);
+    this.name = 'SealedMismatchError';
+  }
 }
 
 /** The name of a workspace's first owner (`w` is the workspace), as SQL. */
@@ -108,6 +129,7 @@ export class PgStore {
   readonly fileUploads: FileUploads;
   readonly integrationWebhooks: IntegrationWebhooks;
   readonly sshKeys: SshKeys;
+  readonly e2e: E2eStore;
   /** Row and field rules of databases. */
   readonly databaseRules: DatabaseRulesStore;
 
@@ -134,6 +156,7 @@ export class PgStore {
     this.fileUploads = new FileUploads(this.pool);
     this.integrationWebhooks = new IntegrationWebhooks(this.pool);
     this.sshKeys = new SshKeys(this.pool);
+    this.e2e = new E2eStore(this.pool);
     this.databaseRules = new DatabaseRulesStore(this.pool);
   }
 
@@ -298,6 +321,33 @@ export class PgStore {
   async appendUpdates(workspaceId: string, updates: readonly NewUpdate[]): Promise<number[]> {
     if (updates.length === 0) return [];
     return this.transaction(async (client) => {
+      // Which docs are in encrypted scopes, and those scopes' epochs. FOR SHARE: a rotation
+      // (which raises the epoch) waits for this append, or this append sees the new epoch.
+      const { rows: placed } = await client.query<{ doc_id: string; epoch: number }>(
+        `SELECT ds.doc_id, s.epoch FROM doc_scopes ds JOIN scopes s ON s.id = ds.scope_id
+         WHERE ds.workspace_id = $1 AND ds.doc_id = ANY($2::text[]) AND s.encrypted
+         FOR SHARE OF s`,
+        [workspaceId, [...new Set(updates.map((u) => u.docId))]],
+      );
+      const epochs = new Map(placed.map((r) => [r.doc_id, r.epoch]));
+      for (const u of updates) {
+        const epoch = epochs.get(u.docId);
+        if (epoch === undefined && u.sealedEpoch !== undefined) {
+          throw new SealedMismatchError(
+            u.docId,
+            'A sealed update for a doc outside encrypted scopes',
+          );
+        }
+        if (epoch !== undefined && u.sealedEpoch === undefined) {
+          throw new SealedMismatchError(u.docId, 'A plain update for a doc of an encrypted scope');
+        }
+        if (epoch !== undefined && u.sealedEpoch !== epoch) {
+          throw new SealedMismatchError(
+            u.docId,
+            `Sealed under epoch ${u.sealedEpoch}, not ${epoch}`,
+          );
+        }
+      }
       const { rows } = await client.query<{ last_seq: number }>(
         'UPDATE workspaces SET last_seq = last_seq + $2 WHERE id = $1 RETURNING last_seq',
         [workspaceId, updates.length],
@@ -305,19 +355,145 @@ export class PgStore {
       if (!rows[0]) throw new Error(`Unknown workspace ${workspaceId}`);
       const first = rows[0].last_seq - updates.length + 1;
       const seqs = updates.map((_, i) => first + i);
+      const plain = updates
+        .map((u, i) => ({ u, seq: seqs[i]! }))
+        .filter((x) => x.u.sealedEpoch === undefined);
+      const sealed = updates
+        .map((u, i) => ({ u, seq: seqs[i]! }))
+        .filter((x) => x.u.sealedEpoch !== undefined);
+      if (plain.length > 0) {
+        await client.query(
+          `INSERT INTO doc_updates (workspace_id, seq, doc_id, data, device_id, user_id)
+           SELECT $1, * FROM unnest($2::bigint[], $3::text[], $4::bytea[], $5::text[], $6::uuid[])`,
+          [
+            workspaceId,
+            plain.map((x) => x.seq),
+            plain.map((x) => x.u.docId),
+            plain.map((x) => Buffer.from(x.u.data)),
+            plain.map((x) => x.u.deviceId ?? null),
+            plain.map((x) => x.u.userId ?? null),
+          ],
+        );
+      }
+      if (sealed.length > 0) {
+        await client.query(
+          `INSERT INTO sealed_updates (workspace_id, seq, doc_id, data, epoch, device_id, user_id)
+           SELECT $1, * FROM unnest($2::bigint[], $3::text[], $4::bytea[], $5::int[], $6::text[],
+             $7::uuid[])`,
+          [
+            workspaceId,
+            sealed.map((x) => x.seq),
+            sealed.map((x) => x.u.docId),
+            sealed.map((x) => Buffer.from(x.u.data)),
+            sealed.map((x) => x.u.sealedEpoch),
+            sealed.map((x) => x.u.deviceId ?? null),
+            sealed.map((x) => x.u.userId ?? null),
+          ],
+        );
+      }
+      return seqs;
+    });
+  }
+
+  /**
+   * The whole log after `cursor` for syncing devices: plain and sealed updates, in order.
+   * Everything else on the server reads `updatesSince`, which has the plain ones only.
+   */
+  async logSince(workspaceId: string, cursor: number, limit = 500): Promise<LoggedUpdate[]> {
+    const { rows } = await this.pool.query<{
+      seq: number;
+      doc_id: string;
+      data: Buffer;
+      device_id: string | null;
+      user_id: string | null;
+      sealed: boolean;
+    }>(
+      `(SELECT seq, doc_id, data, device_id, user_id, false AS sealed FROM doc_updates
+        WHERE workspace_id = $1 AND seq > $2 ORDER BY seq LIMIT $3)
+       UNION ALL
+       (SELECT seq, doc_id, data, device_id, user_id, true AS sealed FROM sealed_updates
+        WHERE workspace_id = $1 AND seq > $2 ORDER BY seq LIMIT $3)
+       ORDER BY seq LIMIT $3`,
+      [workspaceId, cursor, limit],
+    );
+    return rows.map((r) => ({
+      seq: Number(r.seq),
+      docId: r.doc_id,
+      data: toBytes(r.data),
+      deviceId: r.device_id,
+      userId: r.user_id,
+      ...(r.sealed ? { sealed: true } : {}),
+    }));
+  }
+
+  /** A sealed doc's stored updates, oldest first (the server can't merge them). */
+  async sealedRows(workspaceId: string, docId: string): Promise<Uint8Array[]> {
+    const { rows } = await this.pool.query<{ data: Buffer }>(
+      'SELECT data FROM sealed_updates WHERE workspace_id = $1 AND doc_id = $2 ORDER BY seq',
+      [workspaceId, docId],
+    );
+    return rows.map((r) => toBytes(r.data));
+  }
+
+  /** How many sealed updates a doc has, and the newest seq (for a member's compaction). */
+  async sealedCount(workspaceId: string, docId: string): Promise<{ count: number; last: number }> {
+    const { rows } = await this.pool.query<{ count: string; last: string | null }>(
+      'SELECT count(*) AS count, max(seq) AS last FROM sealed_updates WHERE workspace_id = $1 AND doc_id = $2',
+      [workspaceId, docId],
+    );
+    return { count: Number(rows[0]?.count ?? 0), last: Number(rows[0]?.last ?? 0) };
+  }
+
+  /**
+   * A member's compaction of a sealed doc: `snapshot` (their sealed merge of everything up
+   * to `upTo`, under the current epoch) replaces those rows, under a new seq. The server
+   * checked the snapshot's signature and binding; it can't check what's inside, so only a
+   * member with write access may do this.
+   */
+  async compactSealed(
+    workspaceId: string,
+    docId: string,
+    upTo: number,
+    snapshot: NewUpdate & { sealedEpoch: number },
+  ): Promise<number | null> {
+    return this.transaction(async (client) => {
+      await client.query('SELECT last_seq FROM workspaces WHERE id = $1 FOR UPDATE', [workspaceId]);
+      const { rows: scope } = await client.query<{ epoch: number }>(
+        `SELECT s.epoch FROM doc_scopes ds JOIN scopes s ON s.id = ds.scope_id
+         WHERE ds.workspace_id = $1 AND ds.doc_id = $2 AND s.encrypted FOR SHARE OF s`,
+        [workspaceId, docId],
+      );
+      if (!scope[0]) throw new SealedMismatchError(docId, 'Not a doc of an encrypted scope');
+      if (scope[0].epoch !== snapshot.sealedEpoch) {
+        throw new SealedMismatchError(
+          docId,
+          `Sealed under epoch ${snapshot.sealedEpoch}, not ${scope[0].epoch}`,
+        );
+      }
+      const { rowCount } = await client.query(
+        'DELETE FROM sealed_updates WHERE workspace_id = $1 AND doc_id = $2 AND seq <= $3',
+        [workspaceId, docId, upTo],
+      );
+      if (!rowCount) return null;
+      const { rows: next } = await client.query<{ last_seq: number }>(
+        'UPDATE workspaces SET last_seq = last_seq + 1 WHERE id = $1 RETURNING last_seq',
+        [workspaceId],
+      );
+      const seq = next[0]!.last_seq;
       await client.query(
-        `INSERT INTO doc_updates (workspace_id, seq, doc_id, data, device_id, user_id)
-         SELECT $1, * FROM unnest($2::bigint[], $3::text[], $4::bytea[], $5::text[], $6::uuid[])`,
+        `INSERT INTO sealed_updates (workspace_id, seq, doc_id, data, epoch, device_id, user_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
         [
           workspaceId,
-          seqs,
-          updates.map((u) => u.docId),
-          updates.map((u) => Buffer.from(u.data)),
-          updates.map((u) => u.deviceId ?? null),
-          updates.map((u) => u.userId ?? null),
+          seq,
+          docId,
+          Buffer.from(snapshot.data),
+          snapshot.sealedEpoch,
+          snapshot.deviceId ?? null,
+          snapshot.userId ?? null,
         ],
       );
-      return seqs;
+      return seq;
     });
   }
 
@@ -380,7 +556,11 @@ export class PgStore {
       'DELETE FROM doc_updates WHERE workspace_id = $1 AND doc_id = ANY($2::text[])',
       [workspaceId, docIds],
     );
-    return rowCount ?? 0;
+    const { rowCount: sealed } = await this.pool.query(
+      'DELETE FROM sealed_updates WHERE workspace_id = $1 AND doc_id = ANY($2::text[])',
+      [workspaceId, docIds],
+    );
+    return (rowCount ?? 0) + (sealed ?? 0);
   }
 
   /** Stored docs whose ids start with `prefix`. */

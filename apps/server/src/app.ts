@@ -53,7 +53,9 @@ import { mailRoutes } from './mail/routes';
 import { connectedRoutes } from './connected/routes';
 import { settingsRoutes } from './settings-routes';
 import { SshGateway } from './ssh/gateway';
+import { GoGateway, type Gateway } from './ssh/sshgate';
 import { sshRoutes } from './ssh/routes';
+import { e2eRoutes } from './e2e/routes';
 import { webApp } from './web';
 import { workspaceRoutes } from './workspaces';
 
@@ -76,7 +78,7 @@ declare module 'fastify' {
     /** Integrations' webhook events (main.ts starts their catch-up after listening). */
     webhooks: WebhookEvents;
     /** The SSH gateway, when SSH_PORT is set (main.ts starts it after listening). */
-    ssh: SshGateway | null;
+    ssh: Gateway | null;
   }
 }
 
@@ -164,6 +166,8 @@ export function buildServer({
     appendFromServer: (workspaceId, updates, userId) =>
       live().hub.appendFromServer(workspaceId, updates, userId),
     disconnect: (workspaceId, userId, removed) => live().disconnect(workspaceId, userId, removed),
+    signal: (workspaceId, userId, payload) => endpoint?.hub.deliver(workspaceId, userId, payload),
+    logChanged: (workspaceId) => endpoint?.hub.notify(workspaceId),
   };
   const access = new AccessService(store, {
     onError: (error, workspaceId) =>
@@ -191,6 +195,28 @@ export function buildServer({
     onError: (error, job) =>
       app.log.error({ err: error, job: job?.id, kind: job?.kind }, 'job failed'),
   });
+  /** The SSH gateway: sshgate (Go) or the one in this process, as config says. */
+  const makeGateway = (ssh: NonNullable<Config['ssh']>): Gateway => {
+    const options = {
+      port: ssh.port,
+      hostKeyFile: ssh.hostKeyFile,
+      // Forwards go to this server's own port, on this machine (where it listens).
+      upstream: () => {
+        const address = app.server.address();
+        const bound = typeof address === 'object' && address ? address : null;
+        const listening = bound?.address ?? config.host;
+        const host = listening === '0.0.0.0' || listening === '::' ? '127.0.0.1' : listening;
+        return { host, port: bound?.port ?? config.port };
+      },
+      store,
+      log: (message: string, details?: Record<string, unknown>) =>
+        app.log.info(details ?? {}, message),
+      relay: ssh.relay,
+    };
+    return ssh.gateway === 'go'
+      ? new GoGateway({ ...options, bin: ssh.sshgateBin })
+      : new SshGateway(options);
+  };
   const ctx: ServerContext = {
     config,
     store,
@@ -205,23 +231,7 @@ export function buildServer({
     docs: new DocEditor(store, access, realtime),
     members: new MembersDoc({ store, append: realtime.appendFromServer }),
     mailer: mailer === undefined ? smtpMailer(config) : mailer,
-    ssh: config.ssh
-      ? new SshGateway({
-          port: config.ssh.port,
-          hostKeyFile: config.ssh.hostKeyFile,
-          // Forwards go to this server's own port, on this machine (where it listens).
-          upstream: () => {
-            const address = app.server.address();
-            const bound = typeof address === 'object' && address ? address : null;
-            const listening = bound?.address ?? config.host;
-            const host = listening === '0.0.0.0' || listening === '::' ? '127.0.0.1' : listening;
-            return { host, port: bound?.port ?? config.port };
-          },
-          store,
-          log: (message, details) => app.log.info(details ?? {}, message),
-          relay: config.ssh.relay,
-        })
-      : null,
+    ssh: config.ssh ? makeGateway(config.ssh) : null,
     // Made just below: they need the context.
     sharing: null as unknown as Sharing,
     automations: null as unknown as Automations,
@@ -330,6 +340,7 @@ export function buildServer({
     fileRoutes(scope, ctx);
     settingsRoutes(scope, ctx);
     sshRoutes(scope, ctx);
+    e2eRoutes(scope, ctx);
     memberRoutes(scope, ctx);
     inviteRoutes(scope, ctx);
     scopeRoutes(scope, ctx);

@@ -314,6 +314,9 @@ importers:
       '@workspace/mcp':
         specifier: workspace:*
         version: link:../../packages/mcp
+      '@workspace/native':
+        specifier: workspace:*
+        version: link:../../packages/native
       '@workspace/storage-remote':
         specifier: workspace:*
         version: link:../../packages/storage-remote
@@ -417,6 +420,9 @@ importers:
       '@workspace/mobile':
         specifier: workspace:*
         version: link:../mobile
+      '@workspace/native':
+        specifier: workspace:*
+        version: link:../../packages/native
       '@workspace/storage-remote':
         specifier: workspace:*
         version: link:../../packages/storage-remote
@@ -714,6 +720,9 @@ importers:
       '@workspace/mcp':
         specifier: workspace:*
         version: link:../mcp
+      '@workspace/native':
+        specifier: workspace:*
+        version: link:../native
       '@workspace/sync':
         specifier: workspace:*
         version: link:../sync

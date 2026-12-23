@@ -293,6 +293,15 @@ export class Teams {
   }
 
   async inviteInfo(token: string): Promise<InviteInfo | null> {
+    return this.inviteByHash(hashSecret(token));
+  }
+
+  /**
+   * An invite by the SHA-256 of its token, which is what's kept (the Go SSH gateway sends only
+   * that, so the token never leaves it).
+   */
+  async inviteByHash(tokenHash: Buffer): Promise<InviteInfo | null> {
+    if (tokenHash.length !== 32) return null;
     const { rows } = await this.pool.query<
       InviteRow & {
         workspace_name: string;
@@ -305,7 +314,7 @@ export class Teams {
        FROM workspace_invites i JOIN workspaces w ON w.id = i.workspace_id
        LEFT JOIN users u ON u.id = i.invited_by
        WHERE i.token_hash = $1`,
-      [hashSecret(token)],
+      [tokenHash],
     );
     const r = rows[0];
     if (!r) return null;

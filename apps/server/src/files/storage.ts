@@ -24,9 +24,13 @@ export interface FileStorage {
 
 /** File ids: a sha256 and an optional extension (as made by the desktop's file store). */
 export const FILE_ID = /^[0-9a-f]{64}(\.[a-z0-9]{1,10})?$/;
+/** Sealed attachments of encrypted teamspaces: `e2e-` and a keyed hash (unchecked here). */
+export const E2E_FILE_ID = /^e2e-[0-9a-f]{64}$/;
+/** Either kind (what the file routes take). */
+export const STORED_FILE_ID = /^(?:[0-9a-f]{64}(?:\.[a-z0-9]{1,10})?|e2e-[0-9a-f]{64})$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export function fileKey(workspaceId: string, fileId: string): string {
-  if (!UUID.test(workspaceId) || !FILE_ID.test(fileId)) throw new Error('Invalid file key');
+  if (!UUID.test(workspaceId) || !STORED_FILE_ID.test(fileId)) throw new Error('Invalid file key');
   return `${workspaceId}/${fileId}`;
 }

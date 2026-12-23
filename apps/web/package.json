@@ -25,6 +25,7 @@
     "@workspace/editor": "workspace:*",
     "@workspace/mail": "workspace:*",
     "@workspace/mobile": "workspace:*",
+    "@workspace/native": "workspace:*",
     "@workspace/storage-remote": "workspace:*",
     "@workspace/sync": "workspace:*",
     "@workspace/ui": "workspace:*",

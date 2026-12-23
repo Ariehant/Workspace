@@ -44,11 +44,18 @@
  * notifications only. The server sends them no updates (`caught-up` right after hello, at the
  * log's end), and they may not push or open docs. A local hub keeps one open to the server
  * while pages and databases sync only when the person asks.
+ *
+ * Version 9 adds scope flags to `access` (a new message type, so a version 8 client never
+ * gets one): bit 0 marks an end-to-end encrypted scope, whose docs' updates are sealed bytes
+ * the server can't read (`@workspace/native`). The server still accepts version 8 clients,
+ * and leaves encrypted scopes out of what it tells and sends them.
  */
 import * as encoding from 'lib0/encoding';
 import * as decoding from 'lib0/decoding';
 
-export const PROTOCOL_VERSION = 8;
+export const PROTOCOL_VERSION = 9;
+/** The oldest version the server still accepts (without encrypted scopes). */
+export const OLDEST_PROTOCOL_VERSION = 8;
 
 /** Largest message a client may send (the server's WebSocket limit). */
 export const MAX_CLIENT_MESSAGE_BYTES = 16 * 1024 * 1024;
@@ -90,7 +97,17 @@ export interface AccessScope {
   /** The scope a shared page was split from ('' for none). */
   parent: string;
   role: ScopeRole;
+  /** `SCOPE_ENCRYPTED`, …; left out when 0 (always, from a version 8 server). */
+  flags?: number;
 }
+
+/** The scope is end-to-end encrypted: its docs' updates are sealed (version 9). */
+export const SCOPE_ENCRYPTED = 1;
+/** Flags this version knows (others are refused, so a new one can't be ignored by mistake). */
+const KNOWN_FLAGS = SCOPE_ENCRYPTED;
+
+export const isEncryptedScope = (scope: Pick<AccessScope, 'flags'>) =>
+  ((scope.flags ?? 0) & SCOPE_ENCRYPTED) !== 0;
 
 export type ScopeRole = 'full' | 'edit' | 'content' | 'create' | 'comment' | 'view';
 /** Roles on the wire, by index (new ones go at the end). */
@@ -193,6 +210,8 @@ const T = {
   pong: 9,
   pinged: 21,
   acked: 22,
+  /** `access` with flags (version 9). */
+  accessFlags: 23,
 } as const;
 
 // --- Encoding ----------------------------------------------------------------------------
@@ -248,7 +267,14 @@ export function encodeClient(message: ClientMessage): Uint8Array {
   return encoding.toUint8Array(e);
 }
 
-export function encodeServer(message: ServerMessage): Uint8Array {
+/**
+ * `protocol`: the version the client said in `hello`. A version 8 client gets `access`
+ * without flags, and never an encrypted scope in it.
+ */
+export function encodeServer(
+  message: ServerMessage,
+  protocol: number = PROTOCOL_VERSION,
+): Uint8Array {
   const e = encoding.createEncoder();
   switch (message.type) {
     case 'updates':
@@ -287,18 +313,22 @@ export function encodeServer(message: ServerMessage): Uint8Array {
       encoding.writeVarUint(e, T.refused);
       encoding.writeVarString(e, message.docId);
       break;
-    case 'access':
-      encoding.writeVarUint(e, T.access);
-      encoding.writeVarUint(e, message.scopes.length);
-      for (const scope of message.scopes) {
+    case 'access': {
+      const flags = protocol >= 9;
+      const scopes = flags ? message.scopes : message.scopes.filter((s) => !isEncryptedScope(s));
+      encoding.writeVarUint(e, flags ? T.accessFlags : T.access);
+      encoding.writeVarUint(e, scopes.length);
+      for (const scope of scopes) {
         encoding.writeVarString(e, scope.id);
         encoding.writeVarUint(e, KINDS.indexOf(scope.kind));
         encoding.writeVarString(e, scope.name);
         encoding.writeVarString(e, scope.treeDoc);
         encoding.writeVarString(e, scope.parent);
         encoding.writeVarUint(e, ROLES.indexOf(scope.role));
+        if (flags) encoding.writeVarUint(e, scope.flags ?? 0);
       }
       break;
+    }
     case 'backfill':
       encoding.writeVarUint(e, T.backfill);
       encoding.writeVarUint(e, message.items.length);
@@ -461,7 +491,8 @@ export function decodeClient(data: Uint8Array): ClientMessage {
 export function decodeServer(data: Uint8Array): ServerMessage {
   const r = new Reader(data);
   let message: ServerMessage;
-  switch (r.uint()) {
+  const type = r.uint();
+  switch (type) {
     case T.updates: {
       const cursor = r.uint();
       const count = r.uint();
@@ -493,7 +524,9 @@ export function decodeServer(data: Uint8Array): ServerMessage {
     case T.refused:
       message = { type: 'refused', docId: r.docId() };
       break;
-    case T.access: {
+    case T.access:
+    case T.accessFlags: {
+      const withFlags = type === T.accessFlags;
       const count = r.uint();
       if (count > MAX_SCOPES) throw new ProtocolError('Too many scopes');
       const scopes: AccessScope[] = [];
@@ -505,7 +538,13 @@ export function decodeServer(data: Uint8Array): ServerMessage {
         const parent = r.string(MAX_DOC_ID_LENGTH);
         const role = ROLES[r.uint()];
         if (!kind || !role) throw new ProtocolError('Unknown scope kind or role');
-        scopes.push({ id, kind, name, treeDoc, parent, role });
+        const flags = withFlags ? r.uint() : 0;
+        if (flags !== (flags & KNOWN_FLAGS)) throw new ProtocolError('Unknown scope flags');
+        scopes.push(
+          flags
+            ? { id, kind, name, treeDoc, parent, role, flags }
+            : { id, kind, name, treeDoc, parent, role },
+        );
       }
       message = { type: 'access', scopes };
       break;
