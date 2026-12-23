@@ -79,11 +79,13 @@ Set `PERF_RESULTS=<file>` to record the results as JSON, and compare two runs wi
 2. The [release workflow](.github/workflows/release.yml) sets the version in every app from the
    tag (`node scripts/version.mjs set`), then:
    - builds Workspace (`.deb`, AppImage, Snap, Flatpak) and Workspace Calendar (`.deb`,
-     AppImage) on Linux, and both apps' Windows installers;
+     AppImage) on Linux, both apps' Windows installers, and both apps for macOS (a universal
+     `.dmg`, and the `.zip` a signed app updates from);
    - checks that the AppImages, the installed `.deb`s and the installed Windows apps update
      themselves to a newer build;
    - installs each package in a clean system (the `.deb`s on Ubuntu 24.04 and 26.04, the
-     installers silently on Windows) and starts it;
+     installers silently on Windows, the Mac apps from their `.dmg` into Applications) and
+     starts it;
    - publishes the GitHub release with checksums, then the update feed, then (releases only) the
      apt repository on GitHub Pages (`gh-pages`, under `apt/`) with both `.deb`s.
 3. **The update feed** is the `updates` pre-release: small files the apps read
@@ -100,12 +102,19 @@ Set `PERF_RESULTS=<file>` to record the results as JSON, and compare two runs wi
      key once with `node scripts/update-sign.mjs keypair`, on a computer you trust: store
      `UPDATE_SIGNING_KEY` as the repository secret, and keep a copy offline. Apps only trust the
      key they were built with, so a new key means people install the next version by hand.
-   - `GPG_PRIVATE_KEY` (and `GPG_PASSPHRASE`) sign the checksums, the `.deb`, AppImage and `.exe`
-     files and the apt repository.
+   - `GPG_PRIVATE_KEY` (and `GPG_PASSPHRASE`) sign the checksums, the `.deb`, AppImage, `.exe`
+     and `.dmg` files and the apt repository.
 6. Other secrets:
    - `SNAPCRAFT_STORE_CREDENTIALS` uploads the snap to the stable channel;
    - `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` build in Workspace Calendar's own Google client
      ([how to make it](docs/google-oauth.md)).
+   - An Apple Developer ID signs and notarizes the Mac apps, so Gatekeeper opens them without
+     asking and they update themselves: `MAC_CERTIFICATE` (the Developer ID Application
+     certificate as a base64 `.p12`), `MAC_CERTIFICATE_PASSWORD`, `MAC_IDENTITY` (its name, as
+     `Name (TEAMID)`), and an App Store Connect API key for the notary service: `MAC_NOTARY_KEY`
+     (the `.p8` file's text), `MAC_NOTARY_KEY_ID` and `MAC_NOTARY_ISSUER`. Without them the
+     Mac apps are signed ad hoc: people open them once with right-click → **Open**, and an
+     update is a new `.dmg` to download (the app says when there's one).
 
    Without them those steps are skipped, and the workflow log says so.
 

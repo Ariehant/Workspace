@@ -1,6 +1,6 @@
 # Workspace Calendar: user guide
 
-Workspace Calendar is a desktop calendar for Linux and Windows. It shows the dated rows of your
+Workspace Calendar is a desktop calendar for Linux, Windows and macOS. It shows the dated rows of your
 Workspace databases (tasks, meetings, deadlines, plans) as events, lets you create, move and
 change them, and notifies you before they start. It talks to your Workspace server through its
 API, so it shows what's on the server.
@@ -20,12 +20,18 @@ subscribed to by address (ICS feeds, such as public holidays). See [the build pl
   (`chmod +x Workspace-Calendar-*.AppImage`, then open it).
 - **Windows:** run `Workspace-Calendar-Setup-*.exe`. It installs for your user, with a Start menu
   shortcut.
+- **macOS 12 or later** (Intel or Apple Silicon): open `Workspace-Calendar-*-universal.dmg` and
+  drag **Workspace Calendar** to Applications. It isn't signed by Apple yet: the first time,
+  right-click it and choose **Open**, then **Open** again (as for
+  [Workspace](../desktop.md#on-a-mac)). Its icon sits in the menu bar; closing the window
+  leaves it running, and ⌘Q quits.
 
 Download them from the repository's [Releases](https://github.com/Ariehant/Workspace/releases)
 (each release has both apps, Workspace and Workspace Calendar), or the
 [latest build](https://github.com/Ariehant/Workspace/releases/tag/latest-build) of `main`, which CI
 publishes after its tests pass. CI also builds them for every pull request, as the
-`calendar-linux-packages` and `calendar-windows-installer` artifacts of its run.
+`calendar-linux-packages`, `calendar-windows-installer` and `calendar-mac-app` artifacts of its
+run.
 
 **Updates:** the `.deb`, the AppImage and the Windows app update themselves: a new version
 downloads in the background, and **Settings → Updates** (or the tray menu) offers **Restart to
@@ -35,10 +41,13 @@ and nothing changes). Turn that off, or **Check now**, in Settings →
 Updates. Installed from a release candidate (`1.0.0-rc.1`), the calendar gets the next candidates
 and releases; from a release, releases only. From the project's apt repository (from 1.0.0; see
 [Install](../desktop.md#install) in the Workspace guide, then `sudo apt install
-workspace-calendar`), it also updates with the system.
+workspace-calendar`), it also updates with the system. On a Mac, Settings → Updates says when a
+new version is out, and **Download** gets its `.dmg` (drag it to Applications again; your
+calendars stay).
 
 **Uninstall:** `sudo apt remove workspace-calendar`; your calendars stay in
-`~/.config/Workspace Calendar`. The [uninstaller](../uninstall.md) removes both apps, a server on
+`~/.config/Workspace Calendar`. On a Mac, drag the app from Applications to the Trash; its data
+is in `~/Library/Application Support/Workspace Calendar`. The [uninstaller](../uninstall.md) removes both apps, a server on
 this computer and all their data in one command.
 
 ## Connect Workspace

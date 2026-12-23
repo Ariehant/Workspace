@@ -2,20 +2,20 @@
 
 ## Using Workspace
 
-| Guide                                       | What's in it                                                                 |
-| ------------------------------------------- | ---------------------------------------------------------------------------- |
-| [Getting started](getting-started.md)       | A short tour: pages, databases, finding things, importing, working together  |
-| [Features](features.md)                     | Everything the app and the server do, area by area                           |
-| [The desktop app](desktop.md)               | Installing, data and backups, linked files, the local hub, sync, shortcuts   |
-| [Self-hosting the server](self-hosting.md)  | Docker Compose, settings, single sign-on, email, S3, backups, the admin CLI  |
-| [The API](api.md)                           | Integrations, tokens, endpoints, webhooks, and differences from Notion       |
-| [AI agents](agents.md)                      | ChatGPT, Claude, Gemini, Grok and others over MCP; apps on this computer     |
-| [Integrations](integrations.md)             | Connect GitHub, Slack, Linear, Notion… per person; previews, `/`, Quick find |
-| [OAuth apps](oauth-apps.md)                 | Workspace's own sign-in apps for GitHub, Google, Microsoft, and your own     |
-| [Row and field permissions](permissions.md) | Show people only their rows and hide fields; enforced by the server          |
-| [The web clipper](clipper.md)               | Save articles and selections from Chrome or Firefox into a database          |
-| [Security](security.md)                     | How access is checked, the limits that keep the server up, and known gaps    |
-| [Uninstall from Ubuntu](uninstall.md)       | One command removes the apps, a server on this computer and all their data   |
+| Guide                                       | What's in it                                                                                                    |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| [Getting started](getting-started.md)       | A short tour: pages, databases, finding things, importing, working together                                     |
+| [Features](features.md)                     | Everything the app and the server do, area by area                                                              |
+| [The desktop app](desktop.md)               | Installing, data and backups, linked files, the local hub, sync, shortcuts                                      |
+| [Self-hosting the server](self-hosting.md)  | Docker Compose, settings, single sign-on, email, S3, backups, the admin CLI                                     |
+| [The API](api.md)                           | Integrations, tokens, endpoints, webhooks, and differences from Notion                                          |
+| [AI agents](agents.md)                      | ChatGPT, Claude, Gemini, Grok and others over MCP; apps on this computer                                        |
+| [Integrations](integrations.md)             | Connect GitHub, Slack, Linear, Notion… per person; previews, `/`, Quick find                                    |
+| [OAuth apps](oauth-apps.md)                 | Workspace's own sign-in apps for GitHub, Google, Microsoft, and your own                                        |
+| [Row and field permissions](permissions.md) | Show people only their rows and hide fields; enforced by the server                                             |
+| [The web clipper](clipper.md)               | Save articles and selections from Chrome or Firefox into a database                                             |
+| [Security](security.md)                     | How access is checked, the limits that keep the server up, and known gaps                                       |
+| [Uninstall](uninstall.md)                   | One command on Ubuntu removes the apps, a server on this computer and all their data; Windows and Mac steps too |
 
 ## How it's built
 
