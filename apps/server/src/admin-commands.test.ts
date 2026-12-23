@@ -76,7 +76,7 @@ describe('workspace-admin', () => {
     const ws = await store.createWorkspace('Lab', owner!.id);
     const { out } = await run('list-workspaces');
     expect(out).toContain(`${ws.id}\tLab\t1 members\t0 updates\t0.0 MB`);
-    expect((await run('migrate')).out).toEqual(['Schema at version 30']);
+    expect((await run('migrate')).out).toEqual(['Schema at version 31']);
     expect((await run('schema-version')).out).toEqual(['30']);
     expect((await run('compact')).out).toEqual(['Compacted 0 docs']);
     const unknown = await run('frobnicate');
