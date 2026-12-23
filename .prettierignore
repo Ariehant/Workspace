@@ -7,4 +7,6 @@ apps/desktop/build/
 packages/importers/fixtures
 # Native core: Rust/Go/C++ sources, vectors and build output
 native/
+# The Android project (Android Studio's own formatting; its web assets are copied in)
+apps/mobile/android/
 docs/native/

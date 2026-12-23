@@ -1,0 +1,30 @@
+{
+  "name": "@workspace/mobile",
+  "version": "1.0.0-rc.1",
+  "private": true,
+  "description": "The Android and iOS apps: the web app's app build (apps/web/dist-app) in Capacitor",
+  "type": "module",
+  "exports": {
+    "./bridge": "./src/bridge.ts"
+  },
+  "scripts": {
+    "sync": "pnpm --filter @workspace/web build:app && cap sync",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "test:android": "playwright test"
+  },
+  "dependencies": {
+    "@capacitor/android": "9.2.1",
+    "@capacitor/app": "9.0.3",
+    "@capacitor/core": "9.2.1",
+    "@capgo/capacitor-native-biometric": "9.0.2",
+    "@capgo/capacitor-share-target": "9.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "9.2.1",
+    "@playwright/test": "^1.63.0",
+    "@types/node": "^24.19.0",
+    "@workspace/server": "workspace:*"
+  },
+  "license": "AGPL-3.0-or-later"
+}

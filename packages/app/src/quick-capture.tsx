@@ -71,10 +71,18 @@ export function captureTargets(
   return databases.sort((a, b) => rank(a.id) - rank(b.id) || a.title.localeCompare(b.title));
 }
 
-export function QuickCapture() {
+export function QuickCapture({
+  initial,
+  onClose,
+}: {
+  /** Filled in already (something shared from another app). */
+  initial?: { title: string; note: string };
+  /** Shown inside the app (a sheet) rather than as its own window, which closes itself. */
+  onClose?: () => void;
+} = {}) {
   const { client, workspace, user, pages, platform } = useApp();
-  const [title, setTitle] = useState('');
-  const [note, setNote] = useState('');
+  const [title, setTitle] = useState(initial?.title ?? '');
+  const [note, setNote] = useState(initial?.note ?? '');
   const [target, setTarget] = useState<'page' | PageId>('page');
   const [recent, setRecent] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -82,7 +90,7 @@ export function QuickCapture() {
   const titleRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    document.title = 'Quick capture';
+    if (!onClose) document.title = 'Quick capture';
     void Promise.all([
       platform.getSetting<string>(CAPTURE_SETTING.target),
       platform.getSetting<string[]>(CAPTURE_SETTING.recent),
@@ -91,7 +99,7 @@ export function QuickCapture() {
       setRecent(Array.isArray(used) ? used : []);
     });
     titleRef.current?.focus();
-  }, [platform]);
+  }, [platform, onClose]);
 
   const targets = useMemo(
     () => captureTargets(workspace, (id) => roleAllows(pages.role(id), 'edit'), recent),
@@ -100,7 +108,7 @@ export function QuickCapture() {
   // A database that's gone (or can't be edited now): back to a new page.
   const chosen = target === 'page' || targets.some((t) => t.id === target) ? target : 'page';
 
-  const close = () => window.close();
+  const close = onClose ?? (() => window.close());
 
   const add = async () => {
     if (!title.trim() || busy) return;
@@ -145,7 +153,7 @@ export function QuickCapture() {
 
   return (
     <div
-      className="flex h-screen flex-col gap-3 bg-surface p-4 text-fg"
+      className="flex h-full flex-col gap-3 bg-surface p-4 text-fg"
       onKeyDown={keys}
       data-testid="quick-capture"
     >

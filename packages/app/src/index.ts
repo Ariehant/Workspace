@@ -15,6 +15,7 @@ export type {
   ScopeInfo,
   ScopesPlatform,
   SearchHit,
+  SharedItem,
   SyncInfo,
   SyncPlatform,
   LocalAgentAccess,

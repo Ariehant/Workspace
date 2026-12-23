@@ -12,7 +12,14 @@ import type {
   ScopeInfo,
   UnsplashPhoto,
 } from '@workspace/app';
-import { fileAddress, refreshMediaToken, serverFetch, syncSocketUrl } from './transport';
+import { onShared } from './shared-inbox';
+import {
+  fileAddress,
+  isAppBuild,
+  refreshMediaToken,
+  serverFetch,
+  syncSocketUrl,
+} from './transport';
 import {
   parseNotification,
   searchOptionsToParams,
@@ -288,6 +295,8 @@ export function createWebPlatform(options: {
         null,
     },
     onCommand: () => () => {},
+    // The phone apps' Share → Workspace.
+    onShared: isAppBuild() ? onShared : undefined,
     // Links to pages (#page=…) in this tab.
     onNavigate: (listener) => {
       const onHash = () => {

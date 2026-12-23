@@ -419,6 +419,80 @@ jobs:
         shell: pwsh
         run: ./scripts/test-windows-update.ps1 -App desktop
 
+  # The Android app: the web app's app build in Capacitor, built into a debug APK, installed on
+  # an emulator and driven through its WebView (apps/mobile/e2e/android.spec.ts) against a test
+  # server on the runner. The APK is kept as an artifact, for trying it on a phone.
+  android:
+    name: Android app (build, emulator)
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: The app's web part, copied into the Android project
+        run: pnpm --filter @workspace/mobile sync
+      # The runner has the Android SDK and JDK 21 (Capacitor 9 builds with it); the SDK
+      # platform the app compiles against, and the emulator's system image, come from
+      # Google's SDK repository.
+      - name: Android SDK packages
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdkmanager" --licenses > /dev/null
+          "$sdkmanager" --install "platforms;android-37" "platform-tools" "emulator" \
+            "system-images;android-35;google_apis;x86_64" > /dev/null
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+      - name: Build the APK (debug)
+        working-directory: apps/mobile/android
+        run: ./gradlew --no-daemon assembleDebug
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: android-apk
+          path: apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
+      - name: Start an emulator (KVM)
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --force -n ci \
+            -k "system-images;android-35;google_apis;x86_64"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd ci -no-window -no-audio -no-boot-anim \
+            -no-snapshot -gpu swiftshader_indirect -memory 4096 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          adb wait-for-device
+          for _ in $(seq 120); do
+            [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break
+            sleep 5
+          done
+          adb shell getprop sys.boot_completed | grep -q 1
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+      - name: Install the APK
+        run: adb install -r apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+      # The web app too: the test checks from a browser what the phone wrote.
+      - run: pnpm --filter @workspace/web build
+      - run: pnpm --filter @workspace/mobile exec playwright install chromium
+      - name: Drive the app (apps/mobile/e2e/android.spec.ts)
+        run: pnpm --filter @workspace/mobile test:android
+      - name: Logs
+        if: failure()
+        run: |
+          adb logcat -d -t 2000 | grep -iE 'chromium|capacitor|workspace|AndroidRuntime' | tail -300 || true
+          tail -100 "$RUNNER_TEMP/emulator.log" || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: failure()
+        with:
+          name: android-playwright-report
+          path: apps/mobile/playwright-report
+          retention-days: 7
+
   server:
     name: Server image and Compose stack
     needs: check

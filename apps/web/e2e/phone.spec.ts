@@ -117,6 +117,8 @@ test('the phone app connects to a server, signs in with a token and syncs', asyn
   await page.getByLabel('Server address').fill(server.base);
   await page.getByRole('button', { name: 'Connect' }).click();
   await expect(page.getByText(new URL(server.base).host)).toBeVisible();
+  // A plain http:// server is said to be unencrypted.
+  await expect(page.getByTestId('unencrypted-server')).toBeVisible();
   await createAccount(page, 'grace@lab.io');
 
   // A page, written in the app.

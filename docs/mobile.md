@@ -4,8 +4,9 @@ Workspace works on a phone in two ways:
 
 - **In the phone's browser.** Open your server's address, as on a computer. Below 640 px wide the
   layout changes for a phone (see below). Nothing to install.
-- **The Android and iOS apps.** They wrap the same web app (Capacitor) and connect to your server.
-  The Android app is the next step after this one, then iOS; see [the plan](#whats-next).
+- **The Android app.** The same web app in an app (Capacitor), connected to your server, with
+  the sign-in kept in the phone's Keystore and **Share → Workspace**
+  ([below](#the-android-app)). The iOS app comes next ([what's next](#whats-next)).
 
 Either way the phone is a client of **your server**: what you write is kept on the phone too
 (the same offline cache as the web app) and sent when it's back online. There's no phone-only
@@ -45,7 +46,7 @@ across that, so the apps sign in like the desktop app does, with a token.
    own network). It checks that a Workspace server answers there.
 2. **Sign in.** The usual sign-in and sign-up form, against that server. The server makes a
    **phone** session (180 days, renewed as you use it) and gives the app its token. The app keeps
-   the token on the phone; the apps will move it to the Android Keystore or the iOS Keychain.
+   the token in the Android Keystore (the iOS app: the Keychain).
    Single sign-on (Google, Microsoft, OIDC) isn't offered in the apps yet.
 3. **Use it.** Everything goes to your server with the token. Signing out in the app ends the
    phone's session on the server; so does an admin's `reset-password` (it signs you out
@@ -71,7 +72,34 @@ keeps the server's address.
 Both endpoints refuse anything but a token (`400 bearer_only`), so a web page with your cookie
 can't get either. See [Security](security.md#phone-apps) for more.
 
-## Building the app's web part
+## The Android app
+
+**Install it.** Until releases carry it, the APK comes from CI: open a run of the **CI** workflow
+on `main`, and download the `android-apk` artifact (signed in to GitHub). Unzip it, copy
+`app-debug.apk` to the phone and open it; Android asks to allow installing apps from wherever
+you opened it (your file manager or browser). It's a debug build, signed with a debug key: fine
+for trying it, and the release APK will replace it. It needs Android 8 or later.
+
+**First start.** Enter your server's address and sign in ([how it connects](#how-the-apps-connect)).
+A server at home on plain `http://` (say `http://192.168.1.20:3000`) works, and the sign-in
+screen says it isn't encrypted.
+
+**What the app adds to the web app:**
+
+- **The sign-in is in the Android Keystore,** not in the app's web storage. It stays when the
+  app is closed or the phone restarts, until you sign out.
+- **The back button** closes what's open first (a menu, a dialog, the sidebar drawer, the
+  **Add to** sheet), then goes back a page, then leaves the app.
+- **Share → Workspace.** Share text or a link from another app (a browser, a chat) and choose
+  **Workspace**: the **Add to** sheet opens with it filled in, a link as the note with its page's
+  title. Add it as **a new page** (your private pages) or as a row of a database, the same choice
+  as the desktop's quick capture. It works offline too, and syncs when the phone is back online.
+
+Not in the app yet: sharing images and files (text and links only), unlocking with a fingerprint,
+single sign-on, `workspace://` links, and notifications. Notifications would go through Google's
+push service, so the inbox updates while the app is open instead.
+
+## Building the apps
 
 The apps carry their own copy of the web app, built for that:
 
@@ -81,17 +109,48 @@ pnpm --filter @workspace/web build:app   # → apps/web/dist-app
 
 It's the same app as `build`, with two differences: it starts with **Connect to your server**,
 and its content security policy lets it talk to any `https:`/`wss:` server (the web build only
-talks to its own server). There's no service worker in it; the app itself is the cache.
+talks to its own server). There's no service worker in it; the app itself is the cache. What only
+the apps do (the Keystore, the back button, sharing) is in `apps/mobile/src/bridge.ts`, which only
+the app build loads.
 
 `apps/web/e2e/phone.spec.ts` checks it the way the Android app serves it: from
 `https://localhost`, against a test server on another address. It connects, signs up, writes a
 page, and that page reaches the server.
 
+### Android
+
+You need JDK 21 and the Android SDK with platform 37 (Android Studio has both); Capacitor's
+command line needs Node.js 24.
+
+```sh
+pnpm --filter @workspace/mobile sync                     # build the web part, copy it into android/
+cd apps/mobile/android && ./gradlew assembleDebug        # → app/build/outputs/apk/debug/app-debug.apk
+```
+
+Or open `apps/mobile/android` in Android Studio after `sync`. `sync` also writes
+`capacitor.settings.gradle` and `app/capacitor.build.gradle`, which aren't committed: run it once
+after cloning. The launcher icons and launch screen are drawn by `apps/mobile/scripts/android-icons.py`
+from the desktop icon's shapes.
+
+A release build is signed when `WORKSPACE_ANDROID_KEYSTORE` (the keystore's path),
+`WORKSPACE_ANDROID_KEYSTORE_PASSWORD`, `WORKSPACE_ANDROID_KEY_ALIAS` and
+`WORKSPACE_ANDROID_KEY_PASSWORD` are set; the version comes from `apps/mobile/package.json`
+(`1.2.3-rc.4` is version code 1020304, `1.2.3` is 1020399).
+
+`apps/mobile/e2e/android.spec.ts` drives the installed app on an emulator or a phone (`adb
+devices`) through its WebView: connect, sign up, write a page, restart (still signed in, nothing
+in web storage), the back button, and a share, then checks from a browser that it all reached the
+server. CI runs it on an Android 15 emulator for every pull request:
+
+```sh
+adb install -r apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+pnpm --filter @workspace/web build && pnpm --filter @workspace/mobile test:android
+```
+
 ## What's next
 
-1. **Android** (`apps/mobile`): the Capacitor project around `dist-app`, the token in the Android
-   Keystore, fingerprint or face unlock, the back button, **Share → Workspace** for links, text
-   and images, and an APK in each release.
+1. **Android, next steps:** the APK in each release, fingerprint or face unlock, and sharing
+   images.
 2. **iOS**: the same for iPhone and iPad, with Face ID or Touch ID and a share extension. Without
    an Apple Developer account it runs only from Xcode on your own phone; TestFlight and the App
    Store come when there is one.

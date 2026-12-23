@@ -231,6 +231,7 @@ The first release is a release candidate, `1.0.0-rc.1`.
 | Ubuntu 24.04+      | `workspace-app_<version>_amd64.deb`                              | In a terminal: `cd ~/Downloads`, then `sudo apt install ./workspace-app_*_amd64.deb` ([step by step](docs/desktop.md#install-the-downloaded-deb)) |
 | Ubuntu, other ways | AppImage, Snap or Flatpak                                        | See [Install](docs/desktop.md#install) in the desktop guide                                                                                       |
 | The calendar too   | `Workspace-Calendar-Setup-<version>.exe` or `workspace-calendar` | Same as above ([calendar guide](docs/calendar-app/README.md#install))                                                                             |
+| An Android phone   | `app-debug.apk` (CI's `android-apk` artifact, for now)           | Open it on the phone, then connect to your server ([phone guide](docs/mobile.md#the-android-app))                                                 |
 | A server           | Nothing more                                                     | In the app: **Sync** → **Set up a server on this computer**, or one command on a Linux server (below)                                             |
 
 - **Windows:** the installers aren't signed yet, so SmartScreen may say "Windows protected your
