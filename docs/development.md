@@ -51,7 +51,12 @@ releases) makes that an error. Inside `native/` it's a normal Cargo workspace (`
 explain the design.
 
 The Windows installer is built on Windows: `pnpm --filter @workspace/desktop package:win` (into
-`apps/desktop/dist/`). End-to-end tests need a display: on a headless machine, run
+`apps/desktop/dist/`). The Mac apps are built on a Mac: `pnpm --filter @workspace/desktop
+package:mac` and `pnpm --filter @workspace/calendar package:mac` make universal `.dmg`s (Intel and
+Apple Silicon), signed ad hoc. For the secure core in them, build the addon for both first:
+`rustup target add aarch64-apple-darwin x86_64-apple-darwin`, then `pnpm --filter
+@workspace/native build:native --addon --universal`. `node scripts/mac-icons.mjs` redraws the
+Mac icons from the apps' SVGs. End-to-end tests need a display: on a headless machine, run
 `pnpm --filter @workspace/desktop build`, then `xvfb-run -a pnpm test:e2e`. See [CONTRIBUTING.md](../CONTRIBUTING.md) for how the
 repo is organised and what a change needs before it's merged.
 

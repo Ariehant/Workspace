@@ -26,6 +26,7 @@ import {
   type ReactNode,
 } from 'react';
 import { PropertyIcon } from './cells';
+import { keyLabel } from '../keys';
 
 export interface FormulaEditorProps {
   handle: DatabaseHandle;
@@ -412,7 +413,7 @@ export function FormulaEditor({
           </div>
         </div>
         <div className="flex items-center justify-end gap-2 border-t border-line px-4 py-2">
-          <span className="mr-auto text-xs text-faint">Ctrl+Enter to save</span>
+          <span className="mr-auto text-xs text-faint">{keyLabel('Ctrl+Enter')} to save</span>
           <Button onClick={onClose}>Cancel</Button>
           <Button
             disabled={!!error}

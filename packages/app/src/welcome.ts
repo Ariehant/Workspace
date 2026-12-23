@@ -1,5 +1,6 @@
 import { createPage, getPageContent, type DocClient, type PageTree } from '@workspace/core';
 import * as Y from 'yjs';
+import { keyLabel } from './keys';
 
 type Node = [type: string, text: string, attrs?: Record<string, unknown>];
 
@@ -48,10 +49,12 @@ export async function createWelcomePage(client: DocClient, workspace: PageTree):
   const handle = client.acquire(id);
   try {
     await handle.ready;
-    const blocks = WELCOME.map(([type, text, attrs]) =>
-      type === 'bullet'
-        ? element('bulletList', {}, [element('listItem', {}, [element('paragraph', {}, text)])])
-        : element(type, attrs, text),
+    // The shortcuts as this computer writes them (⌘N on a Mac).
+    const blocks = WELCOME.map(([type, raw, attrs]) => ({ type, text: keyLabel(raw), attrs })).map(
+      ({ type, text, attrs }) =>
+        type === 'bullet'
+          ? element('bulletList', {}, [element('listItem', {}, [element('paragraph', {}, text)])])
+          : element(type, attrs, text),
     );
     getPageContent(handle.doc).insert(0, blocks);
   } finally {

@@ -13,18 +13,14 @@ import type {
   DesktopSettingsInfo,
   LockPlatform,
 } from './platform';
+import { acceleratorLabel, isMac } from './keys';
 
 export const DEFAULT_CAPTURE_SHORTCUT = 'CommandOrControl+Alt+N';
 const DEFAULT_SUMMARY = '09:00';
 
-/** `CommandOrControl+Alt+N` as people read it: `Ctrl+Alt+N`. */
-export function shortcutLabel(accelerator: string): string {
-  return accelerator
-    .split('+')
-    .map((part) =>
-      part === 'CommandOrControl' || part === 'CmdOrCtrl' || part === 'Control' ? 'Ctrl' : part,
-    )
-    .join('+');
+/** `CommandOrControl+Alt+N` as people read it: `Ctrl+Alt+N`, or `⌥⌘N` on a Mac. */
+export function shortcutLabel(accelerator: string, mac: boolean = isMac()): string {
+  return acceleratorLabel(accelerator, mac);
 }
 
 const KEY_NAMES: Record<string, string> = {
@@ -48,20 +44,34 @@ const KEY_NAMES: Record<string, string> = {
  * The accelerator for a key press, or null while only modifiers are down (or the key needs
  * one and has none: a letter alone would fire while typing anywhere).
  */
-export function acceleratorFor(event: {
-  key: string;
-  code: string;
-  ctrlKey: boolean;
-  altKey: boolean;
-  shiftKey: boolean;
-  metaKey: boolean;
-}): string | null {
-  const modifiers = [
-    event.ctrlKey && 'CommandOrControl',
-    event.altKey && 'Alt',
-    event.shiftKey && 'Shift',
-    event.metaKey && 'Super',
-  ].filter((m): m is string => Boolean(m));
+export function acceleratorFor(
+  event: {
+    key: string;
+    code: string;
+    ctrlKey: boolean;
+    altKey: boolean;
+    shiftKey: boolean;
+    metaKey: boolean;
+  },
+  mac: boolean = isMac(),
+): string | null {
+  // On a Mac, ⌘ is the CommandOrControl key and Control is its own; elsewhere Ctrl is, and the
+  // Windows (Super) key its own.
+  const modifiers = (
+    mac
+      ? [
+          event.metaKey && 'CommandOrControl',
+          event.ctrlKey && 'Control',
+          event.altKey && 'Alt',
+          event.shiftKey && 'Shift',
+        ]
+      : [
+          event.ctrlKey && 'CommandOrControl',
+          event.altKey && 'Alt',
+          event.shiftKey && 'Shift',
+          event.metaKey && 'Super',
+        ]
+  ).filter((m): m is string => Boolean(m));
   let key: string | null = null;
   if (/^Key[A-Z]$/.test(event.code)) key = event.code.slice(3);
   else if (/^Digit\d$/.test(event.code)) key = event.code.slice(5);

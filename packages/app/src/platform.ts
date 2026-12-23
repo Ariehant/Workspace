@@ -22,7 +22,8 @@ export type AppCommand =
   | 'close-tab'
   | 'next-tab'
   | 'prev-tab'
-  | 'sync-settings';
+  | 'sync-settings'
+  | 'settings';
 
 /** Text or a link shared to Workspace from another app, as a title and a note. */
 export interface SharedItem {
@@ -195,7 +196,10 @@ export interface UpdateInfo {
   current: string;
   /** Look for updates by itself. */
   auto: boolean;
-  status: 'idle' | 'checking' | 'none' | 'downloading' | 'ready' | 'error';
+  /** `available`: an unsigned Mac build found a new version, to download and install by hand. */
+  status: 'idle' | 'checking' | 'none' | 'available' | 'downloading' | 'ready' | 'error';
+  /** With `available`: the new version's .dmg. */
+  download?: string | null;
   /** The version found (downloading or ready). */
   version: string | null;
   progress: number | null;
@@ -205,7 +209,7 @@ export interface UpdateInfo {
 export interface UpdatesPlatform {
   get(): Promise<UpdateInfo>;
   check(): void;
-  /** Restart into the downloaded version. */
+  /** Restart into the downloaded version (`available`: open the new version's download). */
   install(): void;
   setAuto(on: boolean): void;
   onChange(listener: (info: UpdateInfo) => void): () => void;
@@ -854,7 +858,7 @@ export interface LockInfo {
   mode: LockMode;
   idleMinutes: number;
   locked: boolean;
-  method: 'hello' | 'polkit' | 'pin';
+  method: 'hello' | 'polkit' | 'touchid' | 'pin';
   /** "Windows Hello", "Your Ubuntu password", "A PIN for Workspace". */
   methodLabel: string;
   /** While wrong PINs make it wait: when the next try is allowed. */

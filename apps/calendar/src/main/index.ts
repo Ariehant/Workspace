@@ -16,6 +16,8 @@ import {
   shell,
 } from 'electron';
 import trayIcon from '../../resources/tray.png?asset';
+import trayTemplate from '../../resources/trayTemplate.png?asset';
+import trayTemplate2x from '../../resources/trayTemplate@2x.png?asset';
 import { addDays, minutesOf, today } from '../shared/dates';
 import { IPC, type Settings, type ShowEvent } from '../shared/ipc';
 import type { Reminder } from '../shared/reminders';
@@ -29,7 +31,7 @@ import { connectHub, hubWorkspaces } from './hub';
 import { Scheduler } from './scheduler';
 import { migrateSecrets, seal, secureStorage, unseal } from './secrets';
 import { CalendarService } from './service';
-import { CalendarTray } from './tray';
+import { CalendarTray, templateIcon } from './tray';
 import { runUpdateCheck, Updates } from './updates';
 
 const SYNC_INTERVAL_MS = Number(process.env.CALENDAR_SYNC_INTERVAL_MS) || 60_000;
@@ -167,7 +169,13 @@ const clock = (time: string) =>
   `${pad(Math.floor(minutesOf(time) / 60))}:${pad(minutesOf(time) % 60)}`;
 
 function main() {
-  Menu.setApplicationMenu(null);
+  // No menu bar on Linux and Windows. macOS always has one, and its Edit menu is what makes
+  // ⌘C, ⌘V and ⌘A work, its app menu ⌘Q and ⌘H: the standard ones, nothing more.
+  Menu.setApplicationMenu(
+    process.platform === 'darwin'
+      ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }])
+      : null,
+  );
   // The calendar's page gets the clipboard and fullscreen; nothing else (no camera, location...).
   const devUrl = !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined;
   limitPermissions(
@@ -285,7 +293,7 @@ function main() {
   // The tray (HANDOFF.md 1): next event and today's list.
   try {
     tray = new CalendarTray({
-      icon: trayIcon,
+      icon: process.platform === 'darwin' ? templateIcon(trayTemplate, trayTemplate2x) : trayIcon,
       events: () => service.events(today(), addDays(today(), 1)),
       update: () => (updates.current.status === 'ready' ? updates.current.version : null),
       onInstallUpdate: () => updates.install(),
@@ -340,10 +348,14 @@ function main() {
   notifier.check();
 
   app.on('second-instance', () => showWindow());
+  // macOS: a click on the Dock icon brings the window back.
+  app.on('activate', () => showWindow());
   app.on('before-quit', () => {
     quitting = true;
   });
   app.on('window-all-closed', () => {
+    // On macOS an app stays open with its windows closed (the Dock icon brings one back).
+    if (process.platform === 'darwin' && !quitting) return;
     if (!service.settings().keepInTray || quitting) app.quit();
   });
   app.on('will-quit', () => {

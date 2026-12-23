@@ -7,6 +7,11 @@ import { Lock } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { LockInfo, LockMode, LockPlatform, LockProof, LockResult } from './platform';
 
+/** The computer's sign-in by name: Windows Hello and Touch ID by theirs, a password as such. */
+function systemName(info: LockInfo): string {
+  return info.method === 'hello' || info.method === 'touchid' ? info.methodLabel : 'your password';
+}
+
 /**
  * Whether the app is locked: undefined until known (render nothing until then). `onChange`
  * hears each lock and unlock after that.
@@ -139,7 +144,7 @@ export function LockScreen({ lock }: { lock: LockPlatform }) {
             onClick={() => void unlock({ system: true })}
             data-testid="lock-unlock-system"
           >
-            Unlock with {info.methodLabel === 'Windows Hello' ? 'Windows Hello' : 'your password'}
+            Unlock with {systemName(info)}
           </Button>
           <button
             type="button"
@@ -162,7 +167,7 @@ export function LockScreen({ lock }: { lock: LockPlatform }) {
               className="text-sm text-muted underline"
               onClick={() => setUsePin(false)}
             >
-              Use {info.methodLabel === 'Windows Hello' ? 'Windows Hello' : 'your password'} instead
+              Use {systemName(info)} instead
             </button>
           )}
         </form>
@@ -311,8 +316,7 @@ export function LockSettings({ lock }: { lock: LockPlatform }) {
           <div className="flex flex-wrap items-center gap-2">
             {system && (
               <Button variant="primary" disabled={busy} onClick={() => void save({ system: true })}>
-                Confirm with{' '}
-                {info.methodLabel === 'Windows Hello' ? 'Windows Hello' : 'your password'}
+                Confirm with {systemName(info)}
               </Button>
             )}
             <PinField

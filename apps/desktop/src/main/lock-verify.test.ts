@@ -5,6 +5,8 @@ import {
   helloScript,
   pkcheckResult,
   processSubject,
+  touchIdResult,
+  touchIdVerifier,
 } from './lock-verify';
 
 describe('Windows Hello', () => {
@@ -42,5 +44,32 @@ describe('polkit', () => {
     const stat = `4242 (work space) x) ${fields.join(' ')}`;
     // Field 22 (start time) is the 20th after the command name.
     expect(processSubject(4242, stat, 1000)).toBe('4242,22,1000');
+  });
+});
+
+describe('Touch ID', () => {
+  const prefs = (can: boolean, prompt: () => Promise<void>) => ({
+    canPromptTouchID: () => can,
+    promptTouchID: prompt,
+  });
+
+  it('is offered only where macOS can prompt for it', async () => {
+    expect(touchIdVerifier(prefs(false, async () => {}))).toBeNull();
+    const verifier = touchIdVerifier(prefs(true, async () => {}));
+    expect(verifier).toMatchObject({ method: 'touchid', label: 'Touch ID' });
+    expect(await verifier!.verify()).toBe('ok');
+  });
+
+  it('maps a cancelled or failed prompt to denied, a missing sensor to unavailable', async () => {
+    const cancelled = touchIdVerifier(
+      prefs(true, () => Promise.reject(new Error('Canceled by user.'))),
+    );
+    expect(await cancelled!.verify()).toBe('denied');
+    expect(
+      touchIdResult(new Error('Application retry limit exceeded / Authentication failed')),
+    ).toBe('denied');
+    expect(touchIdResult(new Error('Biometry is not enrolled.'))).toBe('unavailable');
+    expect(touchIdResult(new Error('Biometry is locked out.'))).toBe('unavailable');
+    expect(touchIdResult(new Error('something else'))).toBe('error');
   });
 });

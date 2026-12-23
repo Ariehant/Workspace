@@ -19,6 +19,7 @@ import { Button } from '@workspace/ui';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type * as Y from 'yjs';
 import { useApp } from './context';
+import { keyLabel } from './keys';
 
 /** Where the last capture went (`page`, or a database's id), and the databases used lately. */
 export const CAPTURE_SETTING = { target: 'capture.target', recent: 'capture.recent' } as const;
@@ -207,7 +208,9 @@ export function QuickCapture({
       {error ? (
         <p className="text-xs text-danger">{error}</p>
       ) : (
-        <p className="text-xs text-faint">Enter adds it · Ctrl+Enter from the note · Esc closes</p>
+        <p className="text-xs text-faint">
+          {keyLabel('Enter adds it · Ctrl+Enter from the note · Esc closes')}
+        </p>
       )}
     </div>
   );
