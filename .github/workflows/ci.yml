@@ -430,6 +430,10 @@ jobs:
       # The apps' own Google client (docs/google-oauth.md); empty without the secrets.
       GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
       GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+      # electron-builder skips signing in a pull request build, which leaves the app with no
+      # signature at all (Apple Silicon won't run that). Here it's only the ad hoc '-' identity:
+      # there's no certificate in these jobs to leak.
+      CSC_FOR_PULL_REQUEST: 'true'
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
@@ -495,6 +499,10 @@ jobs:
       # The apps' own Google client (docs/google-oauth.md); empty without the secrets.
       GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
       GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+      # electron-builder skips signing in a pull request build, which leaves the app with no
+      # signature at all (Apple Silicon won't run that). Here it's only the ad hoc '-' identity:
+      # there's no certificate in these jobs to leak.
+      CSC_FOR_PULL_REQUEST: 'true'
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
