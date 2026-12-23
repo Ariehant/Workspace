@@ -17,6 +17,7 @@ import { accountChannel, OfflineStore, type AccountMessage } from './offline';
 import { createWebPlatform } from './platform';
 import {
   Card,
+  ConnectServer,
   InviteScreen,
   ShareLinkScreen,
   DuplicateScreen,
@@ -25,6 +26,14 @@ import {
   WorkspacePicker,
   type ShareLinkInfo,
 } from './shell';
+import {
+  chooseServer,
+  currentSession,
+  isAppBuild,
+  loadSession,
+  refreshMediaToken,
+  saveSession,
+} from './transport';
 import './web.css';
 
 const LAST_WORKSPACE = 'workspace.last';
@@ -95,6 +104,12 @@ async function signOut(user: Me | null) {
   openStore?.close();
   openStore = null;
   await api('POST', '/api/auth/logout', {}).catch(() => {});
+  // The phone apps forget the token, and stay with the same server.
+  const session = currentSession();
+  if (session) {
+    chooseServer(session.server);
+    await saveSession(null);
+  }
   remember(null);
   // Nothing of the account stays in this browser.
   keepBoot(null);
@@ -109,6 +124,7 @@ document.documentElement.dataset.theme = matchMedia('(prefers-color-scheme: dark
 
 type State =
   | { screen: 'loading' }
+  | { screen: 'connect' }
   | { screen: 'sign-in' }
   | { screen: 'invite'; token: string; invite: InviteInfo | null; user: Me | null }
   | {
@@ -134,7 +150,19 @@ async function resolveState(): Promise<State> {
   // Who kept things here last (a copy from before per-account databases is theirs).
   const lastUser = keptBoot()?.user.id ?? null;
   try {
+    // The phone apps: which server, and their saved sign-in.
+    if (isAppBuild()) {
+      const session = currentSession() ?? (await loadSession());
+      if (!session) return { screen: 'connect' };
+      await refreshMediaToken();
+    }
     const user = await me();
+    // Signed out elsewhere (or the token was revoked): sign in again, on the same server.
+    const session = currentSession();
+    if (!user && session) {
+      chooseServer(session.server);
+      await saveSession(null);
+    }
     // An app sent the person to sign in (connecting an AI agent): back to it.
     const next = nextAfterSignIn();
     if (user && next) {
@@ -254,8 +282,15 @@ function Root() {
           <Loader2 className="animate-spin text-muted" />
         </div>
       );
+    case 'connect':
+      return <ConnectServer onConnected={() => setState({ screen: 'sign-in' })} />;
     case 'sign-in':
-      return <SignIn onSignedIn={() => void resolveState().then(setState)} />;
+      return (
+        <SignIn
+          onSignedIn={() => void resolveState().then(setState)}
+          onChangeServer={isAppBuild() ? () => setState({ screen: 'connect' }) : undefined}
+        />
+      );
     case 'invite':
       return (
         <InviteScreen
@@ -404,7 +439,8 @@ function Workspace({
 }
 
 // Keeps the app's own files, so it opens offline (production builds; dev serves them live).
-if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+// (The phone apps carry their files with them.)
+if (import.meta.env.PROD && !isAppBuild() && 'serviceWorker' in navigator) {
   void navigator.serviceWorker.register('/sw.js').catch(() => {});
 }
 

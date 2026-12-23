@@ -41,7 +41,15 @@ import {
 } from '@workspace/core';
 import type { OpenPagesIn } from '@workspace/database';
 import { useAppliedTheme, type ThemePreference } from '@workspace/ui';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type SetStateAction,
+} from 'react';
 import { AppContext, useApp } from './context';
 import { DatabaseRegistry } from './database/registry';
 import { useRegistryVersion } from './database/hooks';
@@ -76,7 +84,7 @@ import {
   NewTeamspaceDialog,
   TeamspaceSettingsDialog,
 } from './teamspace-dialogs';
-import { useDoc, useDocVersion } from './hooks';
+import { useDoc, useDocVersion, usePhone } from './hooks';
 import { PageView } from './page-view';
 import { can, type AppCommand, type Platform } from './platform';
 import { QuickFind } from './quick-find';
@@ -391,7 +399,15 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
   const [favorites, setFavorites] = useState<PageId[]>(initial.favorites);
   const [sidebarFilter, setSidebarFilter] = useState(initial.sidebarFilter);
   const [expanded, setExpanded] = useState<ReadonlySet<PageId>>(() => new Set(initial.expanded));
-  const [sidebarOpen, setSidebarOpen] = useState(initial.sidebarOpen);
+  const [sidebarPinned, setSidebarPinned] = useState(initial.sidebarOpen);
+  // On a phone the sidebar is a drawer, closed until asked for (the setting is the desktop's).
+  const phone = usePhone();
+  const [drawer, setDrawer] = useState(false);
+  const sidebarOpen = phone ? drawer : sidebarPinned;
+  const setSidebarOpen = useCallback(
+    (open: SetStateAction<boolean>) => (phone ? setDrawer : setSidebarPinned)(open),
+    [phone],
+  );
   const [sidebarWidth, setSidebarWidth] = useState(initial.sidebarWidth);
   const [finding, setFinding] = useState(false);
   // Quick find in a page and what's inside it (Search in this page, Ctrl+Shift+F).
@@ -447,7 +463,10 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
     platform.setSetting(SETTING.tabs, saved);
   }, [platform, ownWindow, tabs]);
   useEffect(() => platform.setSetting(SETTING.expanded, [...expanded]), [platform, expanded]);
-  useEffect(() => platform.setSetting(SETTING.sidebarOpen, sidebarOpen), [platform, sidebarOpen]);
+  useEffect(
+    () => platform.setSetting(SETTING.sidebarOpen, sidebarPinned),
+    [platform, sidebarPinned],
+  );
   useEffect(() => platform.setSetting(SETTING.favorites, favorites), [platform, favorites]);
   useEffect(
     () => platform.setSetting(SETTING.sidebarFilter, sidebarFilter),
@@ -533,6 +552,18 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
     },
     [platform, tabPage, tabs.tabs.length, closeTabAt],
   );
+
+  // The phone's drawer closes once something is opened from it.
+  const shownEntry = history.entries[history.index];
+  const [drawerFor, setDrawerFor] = useState({ shownEntry, screen, active: tabs.active });
+  if (
+    drawerFor.shownEntry !== shownEntry ||
+    drawerFor.screen !== screen ||
+    drawerFor.active !== tabs.active
+  ) {
+    setDrawerFor({ shownEntry, screen, active: tabs.active });
+    setDrawer(false);
+  }
 
   const blockNonce = useRef(0);
   const go = useCallback(
@@ -849,7 +880,7 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
       window.removeEventListener('mouseup', onMouseUp);
       unsubscribe();
     };
-  }, [platform, create, go, newTab, changeTabs]);
+  }, [platform, create, go, newTab, changeTabs, setSidebarOpen]);
 
   // Links (workspace://page/…) and reminder notifications.
   const nonce = useRef(0);
@@ -1134,7 +1165,12 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
   return (
     <NavigationContext.Provider value={navigation}>
       <div className="relative flex h-full">
-        <SidebarFrame open={sidebarOpen} width={sidebarWidth}>
+        <SidebarFrame
+          open={sidebarOpen}
+          width={sidebarWidth}
+          phone={phone}
+          onClose={() => setDrawer(false)}
+        >
           {(mode) => (
             <Sidebar
               peek={mode === 'peek'}

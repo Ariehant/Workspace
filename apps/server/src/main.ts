@@ -38,6 +38,9 @@ async function main(): Promise<void> {
   const resealed = await resealPlainSecrets(store, config.plugins.secretsKey!);
   if (resealed) app.log.info({ count: resealed }, 'sealed stored app credentials');
   await app.listen({ host: config.host, port: config.port });
+  // Started by a test (with an IPC channel): say this process is the one listening, so the test
+  // can't mistake another server that took the port for this one.
+  process.send?.({ listening: config.port });
   if (!isLoopback(config.host) && !inContainer()) {
     app.log.warn(
       { host: config.host },

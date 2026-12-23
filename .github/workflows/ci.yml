@@ -77,6 +77,8 @@ jobs:
       - run: pnpm --filter @workspace/desktop build
       # The sync tests serve the web app and drive it in Chromium too.
       - run: pnpm --filter @workspace/web build
+      # The phone apps' copy, for e2e/phone.spec.ts.
+      - run: pnpm --filter @workspace/web build:app
       - run: pnpm --filter @workspace/web exec playwright install --with-deps chromium
       - run: xvfb-run -a pnpm test:e2e
       - name: Web app end-to-end (Chromium)

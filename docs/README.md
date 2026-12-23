@@ -14,6 +14,7 @@
 | [OAuth apps](oauth-apps.md)                 | Workspace's own sign-in apps for GitHub, Google, Microsoft, and your own     |
 | [Row and field permissions](permissions.md) | Show people only their rows and hide fields; enforced by the server          |
 | [The web clipper](clipper.md)               | Save articles and selections from Chrome or Firefox into a database          |
+| [On a phone](mobile.md)                     | The phone layout, how the Android and iOS apps connect, building their part  |
 | [Security](security.md)                     | How access is checked, the limits that keep the server up, and known gaps    |
 | [Uninstall from Ubuntu](uninstall.md)       | One command removes the apps, a server on this computer and all their data   |
 

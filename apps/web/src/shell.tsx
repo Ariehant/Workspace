@@ -10,6 +10,7 @@ import {
   type RemoteWorkspace,
   type ServerInfo,
 } from './api';
+import { apiBase, chooseServer, isAppBuild, normalizeServer, saveSession } from './transport';
 
 const input =
   'h-9 w-full rounded-md border border-line bg-transparent px-2.5 text-sm text-fg outline-none placeholder:text-faint focus:border-accent';
@@ -52,11 +53,95 @@ function ErrorText({ error }: { error: string | null }) {
  * Sign in, or create an account (the first one on a new server becomes its admin).
  * From an invite link, it's for the invited address, with the invite filled in.
  */
+/** A name for this phone in the server's list of sign-ins. */
+function deviceName(): string {
+  const ua = navigator.userAgent;
+  if (/iPad/.test(ua)) return 'iPad';
+  if (/iPhone/.test(ua)) return 'iPhone';
+  if (/Android/.test(ua)) return 'Android phone';
+  return 'Phone';
+}
+
+/**
+ * The phone apps' first screen: which server to connect to. Checks it answers like a
+ * Workspace server before going on to sign in.
+ */
+export function ConnectServer({ onConnected }: { onConnected(): void }) {
+  const [address, setAddress] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const server = normalizeServer(address);
+      const response = await fetch(`${server}/api/auth/config`, { credentials: 'omit' }).catch(
+        () => null,
+      );
+      const config = response?.ok
+        ? ((await response.json().catch(() => null)) as { signup?: unknown } | null)
+        : null;
+      if (!config || !('signup' in config)) {
+        throw new Error(`No Workspace server answered at ${server}. Check the address.`);
+      }
+      chooseServer(server);
+      onConnected();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card title="Connect to your server">
+      <form
+        className="flex flex-col gap-3"
+        onSubmit={(e) => void submit(e)}
+        data-testid="connect-server"
+      >
+        <p className="text-sm text-muted">
+          The address of your Workspace server, the one you open in a browser.
+        </p>
+        <Field label="Server address">
+          <input
+            className={input}
+            name="server"
+            type="text"
+            inputMode="url"
+            autoCapitalize="off"
+            autoCorrect="off"
+            placeholder="notes.example.com"
+            autoFocus
+            value={address}
+            onChange={(e) => setAddress(e.target.value)}
+          />
+        </Field>
+        <ErrorText error={error} />
+        <Button
+          variant="primary"
+          type="submit"
+          className="h-9 justify-center"
+          disabled={busy || !address.trim()}
+        >
+          {busy && <Loader2 size={14} className="animate-spin" />}
+          Connect
+        </Button>
+      </form>
+    </Card>
+  );
+}
+
 export function SignIn({
   onSignedIn,
+  onChangeServer,
   invited,
 }: {
   onSignedIn(): void;
+  /** The phone apps: back to choosing a server. */
+  onChangeServer?(): void;
   invited?: { token: string; email: string; title: string; intro: ReactNode };
 }) {
   const [info, setInfo] = useState<ServerInfo | null>(null);
@@ -86,16 +171,19 @@ export function SignIn({
     setBusy(true);
     setError(null);
     try {
-      if (create) {
-        await api('POST', '/api/auth/signup', {
-          email,
-          name,
-          password,
-          ...(invite ? { invite } : {}),
-        });
-      } else {
-        await api('POST', '/api/auth/login', { email, password });
-      }
+      // The phone apps sign in with a token, kept by the app (transport.ts).
+      const app = isAppBuild();
+      const client = app ? { client: 'mobile', deviceName: deviceName() } : {};
+      const result = create
+        ? await api<{ token?: string }>('POST', '/api/auth/signup', {
+            email,
+            name,
+            password,
+            ...(invite ? { invite } : {}),
+            ...client,
+          })
+        : await api<{ token?: string }>('POST', '/api/auth/login', { email, password, ...client });
+      if (app && result.token) await saveSession({ server: apiBase(), token: result.token });
       onSignedIn();
     } catch (e) {
       setError(e instanceof ApiError ? e.message : String(e));
@@ -114,6 +202,14 @@ export function SignIn({
   const canCreate = info.needsSetup || info.signup !== 'disabled' || !!invited;
   return (
     <Card title={invited?.title ?? (create ? 'Create your account' : 'Sign in')}>
+      {isAppBuild() && onChangeServer && (
+        <p className="-mt-2 mb-3 text-sm text-muted">
+          {new URL(apiBase()).host} ·{' '}
+          <button type="button" className="text-accent hover:underline" onClick={onChangeServer}>
+            Change server
+          </button>
+        </p>
+      )}
       <form className="flex flex-col gap-3" onSubmit={(e) => void submit(e)} data-testid="sign-in">
         {invited?.intro}
         {info.needsSetup && (
@@ -171,7 +267,8 @@ export function SignIn({
           {busy && <Loader2 size={14} className="animate-spin" />}
           {create ? 'Create account' : 'Sign in'}
         </Button>
-        {info.providers.length > 0 && (
+        {/* Single sign-on comes back to a browser; not yet to the phone apps. */}
+        {info.providers.length > 0 && !isAppBuild() && (
           <div className="flex flex-col gap-2 border-t border-line pt-3">
             {info.providers.map((p) => (
               <a
