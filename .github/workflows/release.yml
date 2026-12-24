@@ -1,7 +1,8 @@
 name: Release
 
 # A version tag (v1.2.3, or v1.2.3-rc.1 for a pre-release) builds every package of Workspace and
-# Workspace Calendar for Linux and Windows, installs each one in a clean system to smoke-test it,
+# Workspace Calendar for Linux, Windows and macOS, and the Android app; installs each desktop
+# package in a clean system to smoke-test it,
 # checks that the AppImages, the .debs and the Windows installers update themselves, then publishes a
 # GitHub release, the update feed (the `updates` release the apps read) and the apt repository.
 # Every release is signed: UPDATE_SIGNING_KEY signs the update feed, and the apps install only
@@ -287,6 +288,78 @@ jobs:
           path: packages/*
           if-no-files-found: error
 
+  build-android:
+    name: Build the Android app
+    needs: tag
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ env.TAG }}
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Version from the tag
+        run: node scripts/version.mjs set "$TAG"
+      - name: The app's web part, copied into the Android project
+        run: pnpm --filter @workspace/mobile sync
+      # As in CI: the runner's SDK and JDK 21; Gradle fetches the SDK platform once the licences
+      # are accepted.
+      - name: Android SDK licences
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+      # Android installs an update only when it's signed with the same key as the installed app,
+      # so releases are signed with one kept key: ANDROID_KEYSTORE (the keystore, base64),
+      # ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD. Without them the
+      # APK is signed with a key made for this release only: it installs, but the next release
+      # won't install over it (uninstall first).
+      - name: 'Workspace for Android: the APK'
+        env:
+          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          ks="$RUNNER_TEMP/release.keystore"
+          if [ -n "$ANDROID_KEYSTORE" ]; then
+            printf '%s' "$ANDROID_KEYSTORE" | base64 -d > "$ks"
+            export WORKSPACE_ANDROID_KEYSTORE_PASSWORD="$ANDROID_KEYSTORE_PASSWORD"
+            export WORKSPACE_ANDROID_KEY_ALIAS="$ANDROID_KEY_ALIAS"
+            export WORKSPACE_ANDROID_KEY_PASSWORD="$ANDROID_KEY_PASSWORD"
+          else
+            echo "::notice::No ANDROID_KEYSTORE secret: the APK is signed with a key made for this release only, so it won't update an earlier one in place."
+            pass="$(openssl rand -hex 24)"
+            keytool -genkeypair -noprompt -keystore "$ks" -storetype PKCS12 -alias workspace \
+              -keyalg RSA -keysize 3072 -validity 10000 -storepass "$pass" -keypass "$pass" \
+              -dname "CN=Workspace ${TAG#v} (no release key)"
+            export WORKSPACE_ANDROID_KEYSTORE_PASSWORD="$pass"
+            export WORKSPACE_ANDROID_KEY_ALIAS=workspace
+            export WORKSPACE_ANDROID_KEY_PASSWORD="$pass"
+          fi
+          export WORKSPACE_ANDROID_KEYSTORE="$ks"
+          (cd apps/mobile/android && ./gradlew --no-daemon assembleRelease)
+          rm -f "$ks"
+      - name: Signed, at this version
+        run: |
+          apk=apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+          tools="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)"
+          "${tools}apksigner" verify --print-certs "$apk"
+          "${tools}aapt" dump badging "$apk" > "$RUNNER_TEMP/badging"
+          sed -n 1p "$RUNNER_TEMP/badging"
+          grep -q "versionName='${TAG#v}'" "$RUNNER_TEMP/badging"
+          mkdir packages
+          cp "$apk" "packages/Workspace-${TAG#v}.apk"
+          ls -l packages
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: android-packages
+          path: packages/*
+          if-no-files-found: error
+
   install:
     name: Install and smoke-test (${{ matrix.app }} ${{ matrix.package }} on ${{ matrix.system }})
     needs: build
@@ -477,7 +550,7 @@ jobs:
 
   publish:
     name: Publish the release, the update feed and the apt repository
-    needs: [install, install-windows, install-mac]
+    needs: [install, install-windows, install-mac, build-android]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -500,6 +573,10 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: mac-packages
+          path: packages
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: android-packages
           path: packages
       # The feed files go to the `updates` release, not this one.
       - name: Set the update files aside
@@ -539,10 +616,10 @@ jobs:
       - name: Checksums and signatures
         working-directory: packages
         run: |
-          sha256sum *.deb *.AppImage *.snap *.flatpak *.exe *.dmg *-mac-universal.zip \
+          sha256sum *.deb *.AppImage *.snap *.flatpak *.exe *.dmg *-mac-universal.zip *.apk \
             workspace-clipper-*.zip > SHA256SUMS
           gpg --batch --yes --default-key "${{ steps.key.outputs.id }}" -abs -o SHA256SUMS.asc SHA256SUMS
-          for f in *.deb *.AppImage *.exe *.dmg; do
+          for f in *.deb *.AppImage *.exe *.dmg *.apk; do
             gpg --batch --yes --default-key "${{ steps.key.outputs.id }}" -abs -o "$f.asc" "$f"
           done
       - name: The GitHub release

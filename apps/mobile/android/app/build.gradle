@@ -8,8 +8,9 @@ def (vMajor, vMinor, vPatch) = appParts[0].split('\\.').collect { it as int }
 def vPre = appParts.length > 1 ? ((appParts[1].find(/\d+$/) ?: '0') as int) : 99
 def appVersionCode = vMajor * 1000000 + vMinor * 10000 + vPatch * 100 + vPre
 
-// A release is signed with the keystore in WORKSPACE_ANDROID_KEYSTORE when it's given (CI
-// secrets); without one, release builds are unsigned and CI ships the debug-signed APK.
+// A release build is signed with the keystore in WORKSPACE_ANDROID_KEYSTORE when it's given (the
+// release workflow always gives one: the release key, or a key made for that release); without
+// one it's unsigned.
 def keystore = System.getenv('WORKSPACE_ANDROID_KEYSTORE')
 
 def androidxAppCompatVersion = rootProject.ext.androidxAppCompatVersion

@@ -233,7 +233,7 @@ The first release is a release candidate, `1.0.0-rc.1`.
 | Ubuntu 24.04+      | `workspace-app_<version>_amd64.deb`                                                                            | In a terminal: `cd ~/Downloads`, then `sudo apt install ./workspace-app_*_amd64.deb` ([step by step](docs/desktop.md#install-the-downloaded-deb)) |
 | Ubuntu, other ways | AppImage, Snap or Flatpak                                                                                      | See [Install](docs/desktop.md#install) in the desktop guide                                                                                       |
 | The calendar too   | `Workspace-Calendar-Setup-<version>.exe`, `workspace-calendar` or `Workspace-Calendar-<version>-universal.dmg` | Same as above ([calendar guide](docs/calendar-app/README.md#install))                                                                             |
-| An Android phone   | `app-debug.apk` (CI's `android-apk` artifact, for now)                                                         | Open it on the phone, then connect to your server ([phone guide](docs/mobile.md#the-android-app))                                                 |
+| An Android phone   | `Workspace-<version>.apk`                                                                                      | Open it on the phone, then connect to your server ([phone guide](docs/mobile.md#the-android-app))                                                 |
 | A server           | Nothing more                                                                                                   | In the app: **Sync** → **Set up a server on this computer**, or one command on a Linux server (below)                                             |
 
 - **Windows:** the installers aren't signed yet, so SmartScreen may say "Windows protected your
@@ -245,7 +245,8 @@ The first release is a release candidate, `1.0.0-rc.1`.
 - **Updates:** the Windows apps, the `.deb`s and the AppImages update themselves (**Restart to
   update**; the `.deb` asks for your password to install); your data stays. On a Mac, the app
   says when a new version is out: **Download** gets the new `.dmg`, and you drag it to
-  Applications again. Check a download with `SHA256SUMS` and its signature.
+  Applications again. On Android, open the newer `.apk` ([until there's a release key](docs/mobile.md#the-android-app),
+  uninstall the old app first). Check a download with `SHA256SUMS` and its signature.
 - **Uninstall:** one command removes the apps, a server on this computer and all their data
   ([uninstaller](docs/uninstall.md)).
 - **Between releases,** the [latest build](https://github.com/Ariehant/Workspace/releases/tag/latest-build)
