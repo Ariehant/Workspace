@@ -6,10 +6,12 @@
  *   not in the WebView's storage.
  * - The back button closes what's open (a menu, a dialog, the sidebar drawer, the "Add to"
  *   sheet), then goes back, then leaves the app.
- * - Share → Workspace: text and links shared from other apps open the "Add to" sheet.
+ * - Share → Workspace: text and links shared from other apps open the "Add to" sheet. On
+ *   Android they come as an intent; on iOS the share extension keeps them (ShareInbox) and the
+ *   app takes them when it opens or comes back.
  */
 import { App } from '@capacitor/app';
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { NativeBiometric } from '@capgo/capacitor-native-biometric';
 import { CapacitorShareTarget, type ShareReceivedEvent } from '@capgo/capacitor-share-target';
 
@@ -64,6 +66,27 @@ export const keychainStore: SessionStore = {
     }
   },
 };
+
+/** What the iOS share extension kept (ios/App/App/ShareInboxPlugin.swift). */
+export interface ShareInbox {
+  take(): Promise<{ shares: Pick<ShareReceivedEvent, 'title' | 'texts'>[] }>;
+}
+
+const shareInbox = registerPlugin<ShareInbox>('ShareInbox');
+
+/** Hands everything waiting in the share extension's inbox to the web app, oldest first. */
+export async function takeShares(inbox: ShareInbox, host: Pick<Host, 'share'>): Promise<void> {
+  let shares: Pick<ShareReceivedEvent, 'title' | 'texts'>[];
+  try {
+    ({ shares } = await inbox.take());
+  } catch {
+    return;
+  }
+  for (const share of shares) {
+    const item = sharedItem({ title: share.title ?? '', texts: share.texts ?? [] });
+    if (item) host.share(item);
+  }
+}
 
 const URL_ONLY = /^https?:\/\/\S+$/i;
 const MAX_TITLE = 200;
@@ -124,9 +147,15 @@ export async function startNative(host: Host): Promise<void> {
     }
   });
 
-  // A share that opened the app waits (the plugin keeps it) until this listens.
-  await CapacitorShareTarget.addListener('shareReceived', (event) => {
-    const item = sharedItem(event);
-    if (item) host.share(item);
-  });
+  if (Capacitor.getPlatform() === 'ios') {
+    // Shares wait in the extension's inbox until the app opens or comes back.
+    await App.addListener('resume', () => void takeShares(shareInbox, host));
+    await takeShares(shareInbox, host);
+  } else {
+    // A share that opened the app waits (the plugin keeps it) until this listens.
+    await CapacitorShareTarget.addListener('shareReceived', (event) => {
+      const item = sharedItem(event);
+      if (item) host.share(item);
+    });
+  }
 }

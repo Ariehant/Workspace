@@ -5,7 +5,8 @@ import XCTest
 /// that what the app wrote reached the server.
 ///
 /// Connect to the server, sign up, make a workspace, write a page, and still be signed in after
-/// the app is restarted (the sign-in is kept in the Keychain).
+/// the app is restarted (the sign-in is kept in the Keychain). Then Share → Workspace: shares
+/// waiting in the share extension's inbox open the "Add to" sheet, one by one, and become pages.
 final class AppUITests: XCTestCase {
     private let app = XCUIApplication()
 
@@ -57,7 +58,7 @@ final class AppUITests: XCTestCase {
         element.tap()
     }
 
-    func testConnectSignUpWriteRestart() throws {
+    func testConnectSignUpWriteRestartShare() throws {
         let server = ProcessInfo.processInfo.environment["WORKSPACE_SERVER"] ?? "http://127.0.0.1:3000"
         app.launch()
 
@@ -83,5 +84,28 @@ final class AppUITests: XCTestCase {
         app.launch()
         waitFor(field("Page title"), timeout: 60)
         XCTAssertFalse(field("Server address").exists, "Signed out after a restart")
+
+        // Share → Workspace: a link from another app with its page's title, then text, shared
+        // before the app was opened. The share sheet is the system's, so the app is given the
+        // shares at launch in the extension's place (Debug builds: AppDelegate puts them in the
+        // inbox the extension writes to). They open one after the other, oldest first.
+        app.terminate()
+        app.launchArguments = [
+            "-WorkspaceTestShares",
+            #"[{"title": "Servo tuning guide", "texts": ["https://example.com/servo"]},"#
+                + #" {"title": "", "texts": ["Gripper torque\nlimit 2.5 Nm"]}]"#,
+        ]
+        app.launch()
+        let title = web([.textField], "Title", exact: true)
+        waitFor(title, timeout: 60)
+        XCTAssertEqual(title.value as? String, "Servo tuning guide")
+        tap(button("Add", exact: true))
+        let next = expectation(
+            for: NSPredicate(format: "value == %@", "Gripper torque"), evaluatedWith: title)
+        wait(for: [next], timeout: 30)
+        tap(button("Add", exact: true))
+        XCTAssertTrue(title.waitForNonExistence(timeout: 30), "The Add to sheet stayed open")
+        // Give the new page a moment to reach the server before the test ends.
+        sleep(3)
     }
 }

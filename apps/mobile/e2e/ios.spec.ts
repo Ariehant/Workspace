@@ -1,13 +1,14 @@
 /**
  * The iOS app on a Simulator (macOS with Xcode), against a test server on this Mac, which the
  * Simulator reaches at 127.0.0.1. The app is driven by its UI test (ios/App/AppUITests: connect,
- * sign up, write a page, still signed in after a restart); this starts the server for it, then
- * checks from a browser that the page reached the server.
+ * sign up, write a page, still signed in after a restart, shares open the "Add to" sheet); this
+ * checks the share extension is in the app, starts the server for the test, then checks from a
+ * browser that the pages reached the server.
  *
  * Run: build for testing and boot a Simulator (docs/mobile.md), then
  *   IOS_SIMULATOR=<udid> pnpm --filter @workspace/mobile test:ios
  */
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { startTestServer } from '@workspace/server/testing';
 import { chromium, expect, test } from '@playwright/test';
@@ -31,12 +32,21 @@ function run(cmd: string, args: string[], env: NodeJS.ProcessEnv): Promise<void>
   });
 }
 
-test('the iOS app: connect, sign up, write, restart', async () => {
+test('the iOS app: connect, sign up, write, restart, share', async () => {
   test.setTimeout(900_000);
   if (process.env.CI && process.platform === 'darwin' && !SIMULATOR) {
     throw new Error('IOS_SIMULATOR is not set');
   }
   test.skip(process.platform !== 'darwin' || !SIMULATOR, 'Needs macOS, Xcode and IOS_SIMULATOR');
+
+  // Share → Workspace: the share extension is built into the app.
+  const extension = `${DERIVED_DATA}/Build/Products/Debug-iphonesimulator/App.app/PlugIns/ShareExtension.appex`;
+  const point = execFileSync(
+    'plutil',
+    ['-extract', 'NSExtension.NSExtensionPointIdentifier', 'raw', `${extension}/Info.plist`],
+    { encoding: 'utf8' },
+  ).trim();
+  expect(point).toBe('com.apple.share-services');
 
   const server = await startTestServer({ WEB_DIR });
   try {
@@ -66,6 +76,10 @@ test('the iOS app: connect, sign up, write, restart', async () => {
     await desktop.getByLabel('Password').fill('correct horse battery');
     await desktop.getByRole('button', { name: 'Sign in' }).click();
     await desktop.getByRole('button', { name: /Robotics lab/ }).click();
+    const titles = desktop.getByTestId('sidebar-page-title');
+    for (const shared of ['Servo tuning guide', 'Gripper torque']) {
+      await expect(titles.filter({ hasText: shared })).toHaveCount(1, { timeout: 30_000 });
+    }
     await desktop.getByTestId('sidebar-row').filter({ hasText: 'From the phone' }).click();
     await expect(desktop.getByText('Torque limits checked.')).toBeVisible({ timeout: 30_000 });
     await browser.close();

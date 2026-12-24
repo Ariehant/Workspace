@@ -59,5 +59,7 @@
 	</array>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
+	<key>WorkspaceAppGroup</key>
+	<string>$(WORKSPACE_APP_GROUP)</string>
 </dict>
 </plist>
