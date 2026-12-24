@@ -54,7 +54,7 @@ final class AppUITests: XCTestCase {
     private func type(_ text: String, into element: XCUIElement) {
         waitFor(element)
         for attempt in 1...3 {
-            element.tap()
+            focus(element)
             element.typeText(text)
             if text.hasSuffix("\n") { return }
             let typed = typedValue(element)
@@ -62,9 +62,26 @@ final class AppUITests: XCTestCase {
             if attempt == 3 {
                 XCTFail("Typed \"\(text)\" but the field has \"\(typed)\"\n\(app.debugDescription)")
             } else {
-                element.tap()
-                element.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: typed.count))
+                clear(element)
             }
+        }
+    }
+
+    /// Taps a field at its end, so the cursor is after its text, and waits for the keyboard:
+    /// text typed before it's up can lose its first keys (a cold Simulator is slow to bring it).
+    private func focus(_ element: XCUIElement) {
+        element.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
+        _ = app.keyboards.firstMatch.waitForExistence(timeout: 5)
+    }
+
+    /// Empties a field: deletes from its end until nothing is left (a few tries, in case a tap
+    /// put the cursor elsewhere).
+    private func clear(_ element: XCUIElement) {
+        for _ in 1...3 {
+            let typed = typedValue(element)
+            if typed.isEmpty { return }
+            focus(element)
+            element.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: typed.count + 2))
         }
     }
 
@@ -95,7 +112,8 @@ final class AppUITests: XCTestCase {
     private func typePassword(_ text: String, into element: XCUIElement, enabling button: XCUIElement) {
         for _ in 1...3 {
             waitFor(element)
-            element.tap()
+            clear(element)
+            focus(element)
             element.typeText(text)
             if waitUntilEnabled(button, timeout: 5) { return }
         }
