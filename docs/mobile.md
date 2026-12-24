@@ -167,7 +167,7 @@ cd apps/mobile/android && ./gradlew assembleDebug        # → app/build/outputs
 
 Or open `apps/mobile/android` in Android Studio after `sync`. `sync` also writes
 `capacitor.settings.gradle` and `app/capacitor.build.gradle`, which aren't committed: run it once
-after cloning. The launcher icons and launch screen are drawn by `apps/mobile/scripts/android-icons.py`
+after cloning. The launcher icons and launch screen are drawn by `apps/mobile/scripts/app-icons.py`
 from the desktop icon's shapes.
 
 A release build is signed when `WORKSPACE_ANDROID_KEYSTORE` (the keystore's path),
