@@ -276,12 +276,14 @@ export function App({ platform }: { platform: Platform }) {
   const locked = useLocked(platform.lock, onLockChange);
   // The desktop's quick-capture window (`#capture`): only the capture form.
   const [capture] = useState(() => Boolean(platform.desktop) && isCaptureWindow());
-  // Something shared from another app (the phone apps): the capture form, as a sheet.
-  const [shared, setShared] = useState<{ key: number; item: SharedItem } | null>(null);
+  // Things shared from other apps (the phone apps): the capture form, as a sheet, one at a time
+  // (several can come at once: iOS hands over all that waited), oldest first.
+  const [shared, setShared] = useState<{ key: number; item: SharedItem }[]>([]);
   useEffect(() => {
     let count = 0;
-    return platform.onShared?.((item) => setShared({ key: ++count, item }));
+    return platform.onShared?.((item) => setShared((queue) => [...queue, { key: ++count, item }]));
   }, [platform]);
+  const sharing = shared[0];
   useEffect(() => {
     if (print) document.documentElement.dataset.theme = 'light';
   }, [print]);
@@ -362,7 +364,7 @@ export function App({ platform }: { platform: Platform }) {
   return (
     <AppContext.Provider value={context}>
       <Shell platform={platform} client={client} workspace={workspace} initial={settings} />
-      {shared ? (
+      {sharing ? (
         <div
           role="dialog"
           aria-modal="true"
@@ -370,7 +372,11 @@ export function App({ platform }: { platform: Platform }) {
           className="safe-area-y fixed inset-0 z-50 bg-surface"
           data-testid="shared-sheet"
         >
-          <QuickCapture key={shared.key} initial={shared.item} onClose={() => setShared(null)} />
+          <QuickCapture
+            key={sharing.key}
+            initial={sharing.item}
+            onClose={() => setShared((queue) => queue.slice(1))}
+          />
         </div>
       ) : null}
     </AppContext.Provider>

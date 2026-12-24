@@ -5,7 +5,8 @@ import XCTest
 /// that what the app wrote reached the server.
 ///
 /// Connect to the server, sign up, make a workspace, write a page, and still be signed in after
-/// the app is restarted (the sign-in is kept in the Keychain).
+/// the app is restarted (the sign-in is kept in the Keychain). Then Share → Workspace: shares
+/// waiting in the share extension's inbox open the "Add to" sheet, one by one, and become pages.
 final class AppUITests: XCTestCase {
     private let app = XCUIApplication()
 
@@ -46,27 +47,94 @@ final class AppUITests: XCTestCase {
         }
     }
 
+    /// Types into a field and checks it took: a tap that lands as the page moves (something
+    /// loading above the field) leaves no field focused, and the text goes nowhere. Then the field
+    /// is cleared and typed into again. (Text ending in Return has moved on, so it isn't checked;
+    /// passwords: `typePassword`.)
     private func type(_ text: String, into element: XCUIElement) {
         waitFor(element)
-        element.tap()
-        element.typeText(text)
+        for attempt in 1...3 {
+            focus(element)
+            element.typeText(text)
+            if text.hasSuffix("\n") { return }
+            let typed = typedValue(element)
+            if typed == text { return }
+            if attempt == 3 {
+                XCTFail("Typed \"\(text)\" but the field has \"\(typed)\"\n\(app.debugDescription)")
+            } else {
+                clear(element)
+            }
+        }
     }
 
+    /// Taps a field at its end, so the cursor is after its text, and waits for the keyboard:
+    /// text typed before it's up can lose its first keys (a cold Simulator is slow to bring it).
+    private func focus(_ element: XCUIElement) {
+        element.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
+        _ = app.keyboards.firstMatch.waitForExistence(timeout: 5)
+    }
+
+    /// Empties a field: deletes from its end until nothing is left (a few tries, in case a tap
+    /// put the cursor elsewhere).
+    private func clear(_ element: XCUIElement) {
+        for _ in 1...3 {
+            let typed = typedValue(element)
+            if typed.isEmpty { return }
+            focus(element)
+            element.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: typed.count + 2))
+        }
+    }
+
+    /// A field's text: an empty field gives its placeholder as its value.
+    private func typedValue(_ element: XCUIElement) -> String {
+        let value = element.value as? String ?? ""
+        return value == element.placeholderValue ? "" : value
+    }
+
+    /// Taps a button once it can be used: a disabled one means something before it didn't take.
     private func tap(_ element: XCUIElement) {
         waitFor(element)
+        if !waitUntilEnabled(element, timeout: 15) {
+            XCTFail("Still disabled: \(element)\n\(app.debugDescription)")
+        }
         element.tap()
     }
 
-    func testConnectSignUpWriteRestart() throws {
+    private func waitUntilEnabled(_ element: XCUIElement, timeout: TimeInterval) -> Bool {
+        let enabled = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "isEnabled == true"), object: element)
+        return XCTWaiter().wait(for: [enabled], timeout: timeout) == .completed
+    }
+
+    /// Types a password, whose field shows only dots, so `button` (which needs every field
+    /// filled) tells whether it took: while it stays disabled the field is still empty, and the
+    /// password is typed again.
+    private func typePassword(_ text: String, into element: XCUIElement, enabling button: XCUIElement) {
+        for _ in 1...3 {
+            waitFor(element)
+            clear(element)
+            focus(element)
+            element.typeText(text)
+            if waitUntilEnabled(button, timeout: 5) { return }
+        }
+    }
+
+    func testConnectSignUpWriteRestartShare() throws {
         let server = ProcessInfo.processInfo.environment["WORKSPACE_SERVER"] ?? "http://127.0.0.1:3000"
         app.launch()
 
+        // The first start on a fresh Simulator can be slow: WebKit's processes start then, and
+        // the page may not reach the accessibility tree until they settle (on CI WebKit has had
+        // to restart its GPU process first).
+        waitFor(field("Server address"), timeout: 120)
         type(server, into: field("Server address"))
         tap(button("Connect"))
         type("Ada", into: field("Name"))
         type("ada@lab.io", into: field("Email"))
-        type("correct horse battery", into: field("Password"))
+        typePassword("correct horse battery", into: field("Password"), enabling: button("Create account"))
         tap(button("Create account"))
+        // The list of workspaces loads above the field; wait for it so the field stays put.
+        waitFor(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "No workspaces yet")).firstMatch)
         type("Robotics lab", into: field("New workspace name"))
         tap(button("Create", exact: true))
 
@@ -83,5 +151,26 @@ final class AppUITests: XCTestCase {
         app.launch()
         waitFor(field("Page title"), timeout: 60)
         XCTAssertFalse(field("Server address").exists, "Signed out after a restart")
+
+        // Share → Workspace: a link from another app with its page's title, then text, shared
+        // before the app was opened. The share sheet is the system's, so the app is given the
+        // shares at launch in the extension's place (Debug builds: AppDelegate puts them in the
+        // inbox the extension writes to). They open one after the other, oldest first.
+        app.terminate()
+        app.launchEnvironment["WORKSPACE_TEST_SHARES"] =
+            #"[{"title": "Servo tuning guide", "texts": ["https://example.com/servo"]},"#
+            + #" {"title": "", "texts": ["Gripper torque\nlimit 2.5 Nm"]}]"#
+        app.launch()
+        let title = web([.textField], "Title", exact: true)
+        waitFor(title, timeout: 60)
+        XCTAssertEqual(title.value as? String, "Servo tuning guide")
+        tap(button("Add", exact: true))
+        let next = expectation(
+            for: NSPredicate(format: "value == %@", "Gripper torque"), evaluatedWith: title)
+        wait(for: [next], timeout: 30)
+        tap(button("Add", exact: true))
+        XCTAssertTrue(title.waitForNonExistence(timeout: 30), "The Add to sheet stayed open")
+        // Give the new page a moment to reach the server before the test ends.
+        sleep(3)
     }
 }

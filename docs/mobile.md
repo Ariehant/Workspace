@@ -7,9 +7,9 @@ Workspace works on a phone in two ways:
 - **The Android app.** The same web app in an app (Capacitor), connected to your server, with
   the sign-in kept in the phone's Keystore and **Share → Workspace**
   ([below](#the-android-app)).
-- **The iOS app**, for iPhone and iPad: the same, with the sign-in in the Keychain. Until the
-  project has an Apple Developer account you build it yourself with Xcode on a Mac
-  ([below](#the-ios-app)).
+- **The iOS app**, for iPhone and iPad: the same, with the sign-in in the Keychain and
+  **Share → Workspace**. Until the project has an Apple Developer account you build it yourself
+  with Xcode on a Mac ([below](#the-ios-app)).
 
 Either way the phone is a client of **your server**: what you write is kept on the phone too
 (the same offline cache as the web app) and sent when it's back online. There's no phone-only
@@ -127,8 +127,10 @@ one will do):
    ```
 
 2. In Xcode, select the **App** target → **Signing & Capabilities**, and choose your Apple ID's
-   team (Xcode → Settings → Accounts adds it). If Xcode says the bundle identifier is taken,
-   change it to one of your own (say `com.yourname.workspace`).
+   team (Xcode → Settings → Accounts adds it); the same for the **ShareExtension** target. If
+   Xcode says the bundle identifier is taken, change it to one of your own (say
+   `com.yourname.workspace`) in one place: the project's **Build Settings** →
+   `WORKSPACE_BUNDLE_ID` (the share extension and the App Group follow it).
 3. Connect the iPhone, choose it at the top of the window, and press **Run** (▶). The first time,
    the iPhone asks you to turn on **Developer Mode** (Settings → Privacy & Security) and to trust
    your Apple ID (Settings → General → VPN & Device Management).
@@ -141,11 +143,25 @@ pages stay). It needs iOS 16 or later.
 iOS asks to allow **Local Network** access: allow it, or the app can't reach a server at home. A
 server on plain `http://` works, and the sign-in screen says it isn't encrypted.
 
-**What the app adds to the web app:** the sign-in is kept in the **iOS Keychain**, not in the
-app's web storage, so it stays until you sign out.
+**What the app adds to the web app:**
 
-Not in the iOS app yet: **Share → Workspace** (it needs a share extension, which comes next),
-Face ID or Touch ID unlock, single sign-on, `workspace://` links, and notifications.
+- **The sign-in is in the iOS Keychain,** not in the app's web storage, so it stays until you
+  sign out.
+- **Share → Workspace.** Share text or a link from another app (Safari, a chat) and choose
+  **Workspace**: it's kept, and iOS shows **Saved**. The next time you open the app (iOS doesn't
+  let a share open it), the **Add to** sheet opens with it filled in, as on Android. Several
+  shares before you open the app all wait, oldest first.
+
+**Share → Workspace needs an App Group,** which the share extension and the app both use, and a
+free Apple ID can't sign one. So a build for an iPhone leaves it out, and the app installs with
+a free Apple ID as above; sharing then says it needs an Apple Developer account. With one, for
+both the **App** and **ShareExtension** targets: **Signing & Capabilities** → **+ Capability** →
+**App Groups**, with the group `group.` followed by your `WORKSPACE_BUNDLE_ID` (by default
+`group.io.github.ariehant.workspace`). The Simulator always has it (the entitlements files in
+`App/` and `ShareExtension/`).
+
+Not in the iOS app yet: sharing images and files (text and links only), Face ID or Touch ID
+unlock, single sign-on, `workspace://` links, and notifications.
 
 ## Building the apps
 
@@ -214,10 +230,13 @@ xcodebuild -project apps/mobile/ios/App/App.xcodeproj -scheme App \
 `apps/mobile/package.json` through `node scripts/version.mjs set`: `MARKETING_VERSION` 1.2.3 and
 the build number of the Android version code (`1.2.3-rc.4` is 1020304).
 
-`ios/App/AppUITests` is the app's UI test: connect, sign up, make a workspace, write a page, and
-still be signed in after a restart. `apps/mobile/e2e/ios.spec.ts` starts a test server for it,
-runs it on a Simulator, then checks from a browser that the page reached the server. CI runs it
-for every pull request on a macOS runner:
+`ios/App/AppUITests` is the app's UI test: connect, sign up, make a workspace, write a page,
+still be signed in after a restart, and two shares opening the **Add to** sheet one after the
+other. The share sheet is the system's, so the test gives the app the shares at launch (Debug
+builds only), which go into the same inbox the share extension writes to
+(`ios/App/Shared/ShareInbox.swift`). `apps/mobile/e2e/ios.spec.ts` checks the share extension is
+built into the app, starts a test server for the UI test, runs it on a Simulator, then checks from
+a browser that the pages reached the server. CI runs it for every pull request on a macOS runner:
 
 ```sh
 export IOS_SIMULATOR="$(node apps/mobile/scripts/ios-simulator.mjs)"   # picks and boots an iPhone
@@ -230,8 +249,8 @@ pnpm --filter @workspace/web build && pnpm --filter @workspace/mobile test:ios
 ## What's next
 
 1. **Android, next steps:** fingerprint or face unlock, and sharing images.
-2. **iOS, next steps:** **Share → Workspace** (a share extension), then Face ID or Touch ID.
-   TestFlight and the App Store come with an Apple Developer account.
+2. **iOS, next steps:** Face ID or Touch ID unlock, and sharing images. TestFlight and the App
+   Store come with an Apple Developer account.
 
 No push notifications: they would go through Google's or Apple's push service. The inbox updates
 while the app is open.
