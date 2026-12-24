@@ -204,8 +204,9 @@ export class WebE2e {
       const opened = this.keys.open(docId, data);
       if (opened.scope) this.docScopes.set(docId, opened.scope);
       this.broken += opened.broken;
+      // A doc leaves `locked` only when `refresh` asks for it again: an update that opens
+      // now doesn't bring back the earlier ones that didn't.
       if (opened.locked.length > 0) this.locked.add(docId);
-      else this.locked.delete(docId);
       this.changed();
       const valid = opened.updates.filter((u) => {
         try {
@@ -252,9 +253,12 @@ export class WebE2e {
     } catch (error) {
       this.error = error instanceof Error ? error.message : String(error);
     }
-    // What waited for a key goes; docs that couldn't be read are asked for again.
+    // What waited for a key goes; docs that couldn't be read are asked for again (whole:
+    // what still can't be opened puts them back).
     this.client.resend();
-    if (this.locked.size > 0) this.client.reload([...this.locked]);
+    const locked = [...this.locked];
+    this.locked.clear();
+    if (locked.length > 0) this.client.reload(locked);
     this.changed();
   }
 }
