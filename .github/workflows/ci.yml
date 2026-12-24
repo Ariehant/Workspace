@@ -822,9 +822,13 @@ jobs:
       - name: The app's log
         if: failure()
         run: |
+          echo "What happened to shares (subsystem Workspace):"
+          xcrun simctl spawn "$IOS_SIMULATOR" log show --last 30m --style compact --info \
+            --predicate 'subsystem == "Workspace"'
+          echo "The app's errors:"
           xcrun simctl spawn "$IOS_SIMULATOR" log show --last 30m --style compact \
-            --predicate 'process == "App" AND (eventMessage CONTAINS "Workspace" OR messageType >= 16)' \
-            | tail -n 300
+            --predicate 'process == "App" AND messageType >= 16 AND NOT (eventMessage CONTAINS "Automation type mismatch")' \
+            | tail -n 150
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure() || cancelled()
         with:

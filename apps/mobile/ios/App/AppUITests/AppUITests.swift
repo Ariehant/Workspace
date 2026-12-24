@@ -139,11 +139,9 @@ final class AppUITests: XCTestCase {
         // shares at launch in the extension's place (Debug builds: AppDelegate puts them in the
         // inbox the extension writes to). They open one after the other, oldest first.
         app.terminate()
-        app.launchArguments = [
-            "-WorkspaceTestShares",
+        app.launchEnvironment["WORKSPACE_TEST_SHARES"] =
             #"[{"title": "Servo tuning guide", "texts": ["https://example.com/servo"]},"#
-                + #" {"title": "", "texts": ["Gripper torque\nlimit 2.5 Nm"]}]"#,
-        ]
+            + #" {"title": "", "texts": ["Gripper torque\nlimit 2.5 Nm"]}]"#
         app.launch()
         let title = web([.textField], "Title", exact: true)
         waitFor(title, timeout: 60)

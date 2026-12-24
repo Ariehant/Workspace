@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// What was shared to Workspace from other apps (Share → Workspace) and the app hasn't taken
 /// yet. The share extension adds to it; the app takes all of it when it opens or comes back
@@ -8,6 +9,11 @@ enum ShareInbox {
     private static let key = "shares"
     /// The most that wait; past this the oldest go.
     private static let limit = 50
+
+    /// What happens to shares, in the system log (subsystem "Workspace"; Console.app, or
+    /// `log show --predicate 'subsystem == "Workspace"'` for the Simulator). Counts only, never
+    /// what was shared.
+    static let log = Logger(subsystem: "Workspace", category: "share")
 
     /// The App Group (WORKSPACE_APP_GROUP in the Xcode project, in each Info.plist).
     private static var appGroup: String? {
@@ -25,7 +31,10 @@ enum ShareInbox {
     /// The inbox. Without the group's container (`available`) it's still there, but only the
     /// app or the extension that wrote to it sees it: the extension checks `available` first.
     private static var store: UserDefaults? {
-        guard let appGroup = appGroup else { return nil }
+        guard let appGroup = appGroup, !appGroup.isEmpty else {
+            log.error("No App Group in Info.plist (WorkspaceAppGroup): shares aren't kept")
+            return nil
+        }
         return UserDefaults(suiteName: appGroup)
     }
 
