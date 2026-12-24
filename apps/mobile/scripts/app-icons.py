@@ -1,10 +1,12 @@
-"""Draw the Android launcher icons from the desktop icon's shapes (apps/desktop/build/icon.svg).
+"""Draw the phone apps' icons and launch screens from the desktop icon's shapes
+(apps/desktop/build/icon.svg).
 
-    python3 apps/mobile/scripts/android-icons.py
+    python3 apps/mobile/scripts/app-icons.py
 
-Writes mipmap-*/ic_launcher.png, ic_launcher_round.png and ic_launcher_foreground.png (the
-adaptive icon's white W, on the black background set in values/ic_launcher_background.xml).
-Needs Pillow. The output is committed; run it again only when the icon changes.
+Android: mipmap-*/ic_launcher.png, ic_launcher_round.png and ic_launcher_foreground.png (the
+adaptive icon's white W, on the black background set in values/ic_launcher_background.xml), and
+drawable*/splash.png. iOS: the 1024 px AppIcon (square and opaque; iOS rounds the corners) and
+the Splash images. Needs Pillow. The output is committed; run it again only when the icon changes.
 """
 from pathlib import Path
 
@@ -17,7 +19,9 @@ W = [
     [(67, 28), (82, 28), (62.5, 64), (55, 51)],
 ]
 DENSITIES = {"mdpi": 1, "hdpi": 1.5, "xhdpi": 2, "xxhdpi": 3, "xxxhdpi": 4}
-RES = Path(__file__).resolve().parent.parent / "android/app/src/main/res"
+MOBILE = Path(__file__).resolve().parent.parent
+RES = MOBILE / "android/app/src/main/res"
+ASSETS = MOBILE / "ios/App/App/Assets.xcassets"
 SS = 4  # drawn larger, then scaled down, for smooth edges
 
 
@@ -57,12 +61,25 @@ for name, k in DENSITIES.items():
 print("Wrote launcher icons to", RES)
 
 
-# The launch screen (drawable*/splash.png, sizes as the Capacitor template made them): the W on
-# black, a fifth of the shorter side wide.
-for splash in sorted(RES.glob("drawable*/splash.png")):
-    w, h = Image.open(splash).size
+# The launch screens (sizes as the Capacitor templates made them): the W on black, a fifth of the
+# shorter side wide.
+def splash(path):
+    w, h = Image.open(path).size
     im = Image.new("RGB", (w * 2, h * 2), "black")
     box = min(w, h) * 2 * 0.3
     draw_w(ImageDraw.Draw(im), None, box, ((w * 2 - box) / 2, (h * 2 - box) / 2))
-    im.resize((w, h), Image.LANCZOS).save(splash, optimize=True)
-print("Wrote launch screens")
+    im.resize((w, h), Image.LANCZOS).save(path, optimize=True)
+
+
+for path in sorted(RES.glob("drawable*/splash.png")):
+    splash(path)
+print("Wrote the Android launch screens")
+
+# iOS: one 1024 px icon, opaque (the App Store refuses transparency), square to the edges.
+big = 1024 * SS
+icon = Image.new("RGB", (big, big), "black")
+draw_w(ImageDraw.Draw(icon), big, big)
+icon.resize((1024, 1024), Image.LANCZOS).save(ASSETS / "AppIcon.appiconset/AppIcon-512@2x.png", optimize=True)
+for path in sorted(ASSETS.glob("Splash.imageset/*.png")):
+    splash(path)
+print("Wrote the iOS icon and launch screens to", ASSETS)

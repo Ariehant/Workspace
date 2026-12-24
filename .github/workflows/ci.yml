@@ -754,6 +754,78 @@ jobs:
           path: apps/mobile/playwright-report
           retention-days: 7
 
+  ios:
+    name: iOS app (build, Simulator)
+    needs: check
+    runs-on: macos-15-intel
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: The app's web part, copied into the iOS project
+        run: pnpm --filter @workspace/mobile sync
+      # Capacitor 9 needs Xcode 16 or later (iOS 16, Swift tools 6): the newest Xcode on the
+      # runner that isn't a beta. It, and the Simulator runtimes, go in the log.
+      - name: Xcode
+        run: |
+          xcode="$(printf '%s\n' /Applications/Xcode_*.app | grep -iv beta | sort -V | tail -1 || true)"
+          if [ -d "$xcode" ]; then
+            sudo xcode-select -s "$xcode/Contents/Developer"
+          fi
+          xcodebuild -version
+          xcrun simctl list runtimes available
+      - name: An iPhone Simulator
+        run: |
+          udid="$(node apps/mobile/scripts/ios-simulator.mjs)"
+          echo "IOS_SIMULATOR=$udid" >> "$GITHUB_ENV"
+          # What the test types stays as typed: no autocorrection, prediction or capitals.
+          for key in KeyboardAutocorrection KeyboardPrediction KeyboardAutocapitalization \
+            KeyboardCheckSpelling; do
+            xcrun simctl spawn "$udid" defaults write com.apple.Preferences "$key" -bool NO
+          done
+      - name: Build the app and its UI test (Simulator)
+        run: |
+          xcodebuild -quiet build-for-testing -project apps/mobile/ios/App/App.xcodeproj \
+            -scheme App -destination "id=$IOS_SIMULATOR" -derivedDataPath "$RUNNER_TEMP/ios-build"
+      # The web app too: the test checks from a browser what the phone wrote.
+      - run: pnpm --filter @workspace/web build
+      - run: pnpm --filter @workspace/mobile exec playwright install chromium
+      # The test server's Postgres (a throwaway cluster from the binaries). Homebrew builds it
+      # from source on Intel Macs (no bottles), which takes most of an hour: the prebuilt,
+      # self-contained binaries of zonky's embedded-postgres on Maven Central instead, checked
+      # against this hash.
+      - name: PostgreSQL
+        env:
+          PG_JAR: https://repo1.maven.org/maven2/io/zonky/test/postgres/embedded-postgres-binaries-darwin-amd64/16.16.0/embedded-postgres-binaries-darwin-amd64-16.16.0.jar
+          PG_SHA256: 551a49cfc9997905b271bc49e06e5e55f2874e1606d8ff88993700520addab30
+        run: |
+          pg="$RUNNER_TEMP/postgres"
+          mkdir -p "$pg"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/pg.jar" "$PG_JAR"
+          echo "$PG_SHA256  $RUNNER_TEMP/pg.jar" | shasum -a 256 -c -
+          unzip -q -o "$RUNNER_TEMP/pg.jar" -d "$RUNNER_TEMP/pg-jar"
+          tar -xJf "$RUNNER_TEMP"/pg-jar/postgres-darwin-x86_64.txz -C "$pg"
+          "$pg/bin/postgres" --version
+          echo "WORKSPACE_TEST_PG_BIN=$pg/bin" >> "$GITHUB_ENV"
+      - name: Drive the app (apps/mobile/e2e/ios.spec.ts)
+        env:
+          IOS_DERIVED_DATA: ${{ runner.temp }}/ios-build
+          IOS_RESULT_BUNDLE: ${{ runner.temp }}/ios-tests.xcresult
+        run: pnpm --filter @workspace/mobile test:ios
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: failure() || cancelled()
+        with:
+          name: ios-test-results
+          path: |
+            ${{ runner.temp }}/ios-tests.xcresult
+            apps/mobile/playwright-report
+          retention-days: 7
+
   server:
     name: Server image and Compose stack
     needs: check

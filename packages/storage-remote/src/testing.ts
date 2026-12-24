@@ -1,7 +1,8 @@
 /**
  * Throwaway Postgres for tests: a cluster started from the installed binaries in a temp
- * dir (or `WORKSPACE_TEST_PG_URL` when one is provided, e.g. a CI service), and a fresh
- * database per test file.
+ * dir (`WORKSPACE_TEST_PG_BIN` names their folder when `pg_config` can't), or
+ * `WORKSPACE_TEST_PG_URL` when one is provided (e.g. a CI service); and a fresh database
+ * per test file.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { chownSync, existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
@@ -11,6 +12,9 @@ import { join } from 'node:path';
 import pg from 'pg';
 
 function binDir(): string {
+  // Binaries unpacked somewhere of their own (CI on macOS), with no pg_config beside them.
+  const given = process.env.WORKSPACE_TEST_PG_BIN;
+  if (given) return given;
   try {
     return execFileSync('pg_config', ['--bindir'], { encoding: 'utf8' }).trim();
   } catch {

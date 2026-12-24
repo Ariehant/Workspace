@@ -1,0 +1,17 @@
+App/build
+App/Pods
+App/output
+App/App/public
+DerivedData
+xcuserdata
+
+# Cordova plugins for Capacitor
+capacitor-cordova-ios-plugins
+
+# Generated Config files
+App/App/capacitor.config.json
+App/App/config.xml
+
+# Written by `cap sync` (pnpm --filter @workspace/mobile sync): the plugins' paths in node_modules
+App/CapApp-SPM/Package.swift
+App/CapApp-SPM/symlinks

@@ -234,6 +234,7 @@ The first release is a release candidate, `1.0.0-rc.1`.
 | Ubuntu, other ways | AppImage, Snap or Flatpak                                                                                      | See [Install](docs/desktop.md#install) in the desktop guide                                                                                       |
 | The calendar too   | `Workspace-Calendar-Setup-<version>.exe`, `workspace-calendar` or `Workspace-Calendar-<version>-universal.dmg` | Same as above ([calendar guide](docs/calendar-app/README.md#install))                                                                             |
 | An Android phone   | `Workspace-<version>.apk`                                                                                      | Open it on the phone, then connect to your server ([phone guide](docs/mobile.md#the-android-app))                                                 |
+| An iPhone or iPad  | Nothing yet (no App Store version)                                                                             | Build it with Xcode on a Mac and run it on your phone ([iOS app](docs/mobile.md#the-ios-app))                                                     |
 | A server           | Nothing more                                                                                                   | In the app: **Sync** → **Set up a server on this computer**, or one command on a Linux server (below)                                             |
 
 - **Windows:** the installers aren't signed yet, so SmartScreen may say "Windows protected your

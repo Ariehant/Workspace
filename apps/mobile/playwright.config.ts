@@ -1,6 +1,9 @@
 import { defineConfig } from '@playwright/test';
 
-/** The Android app on an emulator or a phone (adb), driven through its WebView. */
+/**
+ * The Android app on an emulator or a phone (adb), driven through its WebView (`test:android`),
+ * and the iOS app on a Simulator, driven by its UI test (`test:ios`).
+ */
 export default defineConfig({
   testDir: 'e2e',
   timeout: 240_000,

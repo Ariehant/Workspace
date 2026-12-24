@@ -9,4 +9,6 @@ packages/importers/fixtures
 native/
 # The Android project (Android Studio's own formatting; its web assets are copied in)
 apps/mobile/android/
+# The iOS project (Xcode's own formatting; its web assets are copied in)
+apps/mobile/ios/
 docs/native/
