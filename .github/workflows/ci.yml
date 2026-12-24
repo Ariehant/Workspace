@@ -751,6 +751,22 @@ jobs:
       # The web app too: the test checks from a browser what the phone wrote.
       - run: pnpm --filter @workspace/web build
       - run: pnpm --filter @workspace/mobile exec playwright install chromium
+      # The test server's Postgres (a throwaway cluster from the binaries): Homebrew's.
+      - name: PostgreSQL
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
+        run: |
+          pg=""
+          for d in /usr/local/opt/postgresql@*/bin /opt/homebrew/opt/postgresql@*/bin; do
+            if [ -x "$d/initdb" ]; then pg="$d"; fi
+          done
+          if [ -z "$pg" ]; then
+            brew install postgresql@16
+            pg="$(brew --prefix postgresql@16)/bin"
+          fi
+          echo "$pg" >> "$GITHUB_PATH"
+          "$pg/pg_config" --version
       - name: Drive the app (apps/mobile/e2e/ios.spec.ts)
         env:
           IOS_DERIVED_DATA: ${{ runner.temp }}/ios-build
