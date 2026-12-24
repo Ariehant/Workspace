@@ -751,22 +751,23 @@ jobs:
       # The web app too: the test checks from a browser what the phone wrote.
       - run: pnpm --filter @workspace/web build
       - run: pnpm --filter @workspace/mobile exec playwright install chromium
-      # The test server's Postgres (a throwaway cluster from the binaries): Homebrew's.
+      # The test server's Postgres (a throwaway cluster from the binaries). Homebrew builds it
+      # from source on Intel Macs (no bottles), which takes most of an hour: the prebuilt,
+      # self-contained binaries of zonky's embedded-postgres on Maven Central instead, checked
+      # against this hash.
       - name: PostgreSQL
         env:
-          HOMEBREW_NO_AUTO_UPDATE: 1
-          HOMEBREW_NO_INSTALL_CLEANUP: 1
+          PG_JAR: https://repo1.maven.org/maven2/io/zonky/test/postgres/embedded-postgres-binaries-darwin-amd64/16.16.0/embedded-postgres-binaries-darwin-amd64-16.16.0.jar
+          PG_SHA256: 551a49cfc9997905b271bc49e06e5e55f2874e1606d8ff88993700520addab30
         run: |
-          pg=""
-          for d in /usr/local/opt/postgresql@*/bin /opt/homebrew/opt/postgresql@*/bin; do
-            if [ -x "$d/initdb" ]; then pg="$d"; fi
-          done
-          if [ -z "$pg" ]; then
-            brew install postgresql@16
-            pg="$(brew --prefix postgresql@16)/bin"
-          fi
-          echo "$pg" >> "$GITHUB_PATH"
-          "$pg/pg_config" --version
+          pg="$RUNNER_TEMP/postgres"
+          mkdir -p "$pg"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/pg.jar" "$PG_JAR"
+          echo "$PG_SHA256  $RUNNER_TEMP/pg.jar" | shasum -a 256 -c -
+          unzip -q -o "$RUNNER_TEMP/pg.jar" -d "$RUNNER_TEMP/pg-jar"
+          tar -xJf "$RUNNER_TEMP"/pg-jar/postgres-darwin-x86_64.txz -C "$pg"
+          "$pg/bin/postgres" --version
+          echo "WORKSPACE_TEST_PG_BIN=$pg/bin" >> "$GITHUB_ENV"
       - name: Drive the app (apps/mobile/e2e/ios.spec.ts)
         env:
           IOS_DERIVED_DATA: ${{ runner.temp }}/ios-build
