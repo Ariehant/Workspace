@@ -47,10 +47,31 @@ final class AppUITests: XCTestCase {
         }
     }
 
+    /// Types into a field and checks it took: a tap that lands as the page moves (something
+    /// loading above the field) leaves no field focused, and the text goes nowhere. Then the field
+    /// is cleared and typed into again. (Secure fields show dots, and text ending in Return has
+    /// moved on, so those aren't checked.)
     private func type(_ text: String, into element: XCUIElement) {
         waitFor(element)
-        element.tap()
-        element.typeText(text)
+        for attempt in 1...3 {
+            element.tap()
+            element.typeText(text)
+            if element.elementType == .secureTextField || text.hasSuffix("\n") { return }
+            let typed = typedValue(element)
+            if typed == text { return }
+            if attempt == 3 {
+                XCTFail("Typed \"\(text)\" but the field has \"\(typed)\"\n\(app.debugDescription)")
+            } else {
+                element.tap()
+                element.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: typed.count))
+            }
+        }
+    }
+
+    /// A field's text: an empty field gives its placeholder as its value.
+    private func typedValue(_ element: XCUIElement) -> String {
+        let value = element.value as? String ?? ""
+        return value == element.placeholderValue ? "" : value
     }
 
     private func tap(_ element: XCUIElement) {
@@ -68,6 +89,8 @@ final class AppUITests: XCTestCase {
         type("ada@lab.io", into: field("Email"))
         type("correct horse battery", into: field("Password"))
         tap(button("Create account"))
+        // The list of workspaces loads above the field; wait for it so the field stays put.
+        waitFor(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "No workspaces yet")).firstMatch)
         type("Robotics lab", into: field("New workspace name"))
         tap(button("Create", exact: true))
 
