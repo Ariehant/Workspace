@@ -103,6 +103,31 @@ body {
   background: var(--ws-selection);
 }
 
+/* Phones and notched screens: keep clear of the status bar, the notch and the home indicator
+   (zero everywhere else). Fixed layers, like the phone's sidebar drawer, use safe-area-y. */
+#root {
+  box-sizing: border-box;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
+}
+
+@utility safe-area-y {
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+/* Touch screens the size of a phone: things to tap are big enough for a finger. */
+@media (pointer: coarse) and (max-width: 639px) {
+  [role='menuitem'],
+  [role='option'] {
+    min-height: 44px;
+  }
+  button {
+    min-width: 32px;
+    min-height: 32px;
+  }
+}
+
 /* Thin, unobtrusive scrollbars like the rest of the desktop. */
 * {
   scrollbar-width: thin;

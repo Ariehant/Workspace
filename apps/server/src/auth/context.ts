@@ -1,4 +1,5 @@
 import type { Session, SessionKind, User } from '@workspace/storage-remote';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { ServerContext } from '../context';
 import { randomToken } from './passwords';
@@ -11,15 +12,31 @@ export const CLIENT_HEADER = 'x-workspace-client';
 export const SESSION_TTL_MS: Record<SessionKind, number> = {
   web: 30 * 24 * 3_600_000,
   desktop: 180 * 24 * 3_600_000,
+  mobile: 180 * 24 * 3_600_000,
 };
+
+/**
+ * The pages the phone apps run in (Capacitor's WebView: iOS, then Android). They call the API
+ * from another origin with a bearer token, so CORS lets them, never with credentials; and a
+ * request from one of them never signs in with a cookie (see `authenticate`).
+ */
+export const APP_ORIGINS: ReadonlySet<string> = new Set([
+  'capacitor://localhost',
+  'https://localhost',
+]);
+export const isAppOrigin = (origin: string | undefined): boolean =>
+  origin !== undefined && APP_ORIGINS.has(origin);
 /** How often "last seen" (and the expiry) is written back, at most. */
 const TOUCH_EVERY_MS = 5 * 60_000;
 
 export interface Auth {
   user: User;
   session: Session;
-  /** Where the token came from: a cookie (browser) or an Authorization header (desktop). */
-  via: 'cookie' | 'bearer';
+  /**
+   * Where the token came from: a cookie (browser), an Authorization header (desktop, phone),
+   * or a media token in the address (a phone app's images; file downloads only).
+   */
+  via: 'cookie' | 'bearer' | 'media';
 }
 
 declare module 'fastify' {
@@ -47,7 +64,9 @@ export async function authenticate(
   request: FastifyRequest,
 ): Promise<Auth | null> {
   const fromHeader = bearer(request);
-  const token = fromHeader ?? request.cookies[SESSION_COOKIE];
+  const token =
+    fromHeader ??
+    (isAppOrigin(request.headers.origin) ? undefined : request.cookies[SESSION_COOKIE]);
   if (!token) return null;
   const found = await ctx.store.accounts.sessionByToken(token);
   if (!found) return null;
@@ -67,6 +86,56 @@ export function requireUser(ctx: ServerContext) {
   return async (request: FastifyRequest, reply: FastifyReply) => {
     request.auth = await authenticate(ctx, request);
     if (!request.auth) return fail(reply, 401, 'unauthenticated', 'Sign in first.');
+  };
+}
+
+/** How long a media token lasts; the app asks for a new one well before. */
+export const MEDIA_TOKEN_TTL_MS = 6 * 3_600_000;
+
+const mediaSignature = (tokenHash: Buffer, sessionId: string, expires: number) =>
+  createHmac('sha256', tokenHash).update(`media:${sessionId}:${expires}`).digest('base64url');
+
+/**
+ * A media token: lets a phone app show a workspace's images and files with a plain address
+ * (an `<img>` can't send a bearer token). It reads files only, for its session's person, and
+ * stops working when it expires or the session is signed out. It's signed with the session
+ * token's hash, which the server keeps, so it needs no secret of its own.
+ */
+export function mediaToken(session: Session, token: string, now = Date.now()) {
+  const expires = now + MEDIA_TOKEN_TTL_MS;
+  const tokenHash = createHash('sha256').update(token).digest();
+  return {
+    token: `${session.id}.${expires}.${mediaSignature(tokenHash, session.id, expires)}`,
+    expiresAt: new Date(expires).toISOString(),
+  };
+}
+
+/** The signed-in person a media token stands for, or null. */
+export async function authenticateMedia(ctx: ServerContext, media: string): Promise<Auth | null> {
+  const [sessionId, exp, sig, extra] = media.split('.');
+  const expires = Number(exp);
+  if (!sessionId || !sig || extra !== undefined || !Number.isSafeInteger(expires)) return null;
+  if (expires < Date.now() || expires > Date.now() + MEDIA_TOKEN_TTL_MS) return null;
+  if (!/^[0-9a-f-]{36}$/i.test(sessionId)) return null;
+  const found = await ctx.store.accounts.sessionById(sessionId);
+  if (!found) return null;
+  const expected = Buffer.from(mediaSignature(found.tokenHash, sessionId, expires));
+  const given = Buffer.from(sig);
+  if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
+  return { user: found.user, session: found.session, via: 'media' };
+}
+
+/** preHandler for file downloads: signed in, or a media token in `?media=`. */
+export function requireUserOrMedia(ctx: ServerContext) {
+  const signedIn = requireUser(ctx);
+  return async (request: FastifyRequest, reply: FastifyReply) => {
+    const media = (request.query as { media?: unknown } | undefined)?.media;
+    if (typeof media === 'string' && media && !bearer(request)) {
+      request.auth = await authenticateMedia(ctx, media);
+      if (!request.auth) return fail(reply, 401, 'unauthenticated', 'This link has expired.');
+      return;
+    }
+    return signedIn(request, reply);
   };
 }
 
@@ -99,7 +168,7 @@ export function csrfGuard(request: FastifyRequest, reply: FastifyReply, done: ()
   done();
 }
 
-/** Start a session; browsers get it as a cookie, the desktop app as a token. */
+/** Start a session; browsers get it as a cookie, the desktop and phone apps as a token. */
 export async function startSession(
   ctx: ServerContext,
   reply: FastifyReply,

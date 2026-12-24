@@ -5,6 +5,7 @@
  * Refusals complete the upgrade and then close with an application code (4401 sign in
  * again, 4403 no access), since browsers can't see the HTTP status of a failed handshake.
  */
+import type { SyncTickets } from '../auth/app-clients';
 import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import type { DatabaseRules } from '@workspace/database';
@@ -35,6 +36,8 @@ export interface SyncOptions {
   maxPending?: number;
   /** A socket not checked by then is closed. */
   authTimeoutMs?: number;
+  /** The phone apps' one-time tickets (`?ticket=`; see auth/app-clients.ts). */
+  tickets?: SyncTickets;
 }
 
 /**
@@ -68,6 +71,7 @@ export function syncEndpoint(app: FastifyInstance, ctx: ServerContext, options: 
     maxSocketsPerUser = 50,
     maxPending = 256,
     authTimeoutMs = 10_000,
+    tickets,
   } = options;
   const { store } = ctx;
   const publicOrigin = new URL(ctx.config.publicUrl).origin;
@@ -102,6 +106,9 @@ export function syncEndpoint(app: FastifyInstance, ctx: ServerContext, options: 
     const header = request.headers.authorization;
     const bearer = header ? /^Bearer\s+(\S+)$/i.exec(header)?.[1] : undefined;
     if (bearer) return bearer;
+    // A phone app's WebView can't set headers on a socket: it brings a one-time ticket.
+    const ticket = new URL(request.url ?? '/', 'http://local').searchParams.get('ticket');
+    if (ticket) return tickets?.take(ticket) ?? null;
     // A cookie is sent by the browser whatever page opened the socket: only trust it
     // when the page is ours (cross-site WebSocket hijacking).
     if (request.headers.origin !== publicOrigin) return null;

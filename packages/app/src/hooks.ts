@@ -39,3 +39,22 @@ export function useDocVersion(doc: Changing | null): number {
   }, [doc]);
   return version;
 }
+
+/** Phones: narrower than 640px. The sidebar is a drawer there, closed by default. */
+export const PHONE_QUERY = '(max-width: 639px)';
+
+/** True while the window is phone-sized (follows rotation and resizing). */
+export function usePhone(): boolean {
+  const [phone, setPhone] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia?.(PHONE_QUERY).matches === true,
+  );
+  useEffect(() => {
+    const query = window.matchMedia?.(PHONE_QUERY);
+    if (!query) return;
+    const update = () => setPhone(query.matches);
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
+  return phone;
+}

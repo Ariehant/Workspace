@@ -16,7 +16,8 @@ export interface UserWithPassword extends User {
   passwordHash: string | null;
 }
 
-export type SessionKind = 'web' | 'desktop';
+/** Where a session signed in: a browser (cookie), the desktop app or the phone app (token). */
+export type SessionKind = 'web' | 'desktop' | 'mobile';
 
 /** Emails about unread notifications: mentions soon after, a daily digest, or none. */
 export type EmailDigest = 'mentions' | 'daily' | 'never';
@@ -232,6 +233,31 @@ export class Accounts {
       user: withoutPassword(
         toUser({ ...u, created_at: new Date(u.created_at), disabled_at: null }),
       ),
+    };
+  }
+
+  /**
+   * A live session by id, with its token's hash (the key its media tokens are signed with).
+   * Null when it's revoked, expired, or its person is disabled.
+   */
+  async sessionById(
+    id: string,
+  ): Promise<{ session: Session; user: User; tokenHash: Buffer } | null> {
+    const { rows } = await this.pool.query<SessionRow & { token_hash: Buffer; u: UserRow }>(
+      `SELECT s.*, row_to_json(u) AS u FROM sessions s JOIN users u ON u.id = s.user_id
+       WHERE s.id = $1 AND s.revoked_at IS NULL AND s.expires_at > now()
+         AND u.disabled_at IS NULL AND u.kind = 'person'`,
+      [id],
+    );
+    const row = rows[0];
+    if (!row) return null;
+    const u = row.u;
+    return {
+      session: toSession(row),
+      user: withoutPassword(
+        toUser({ ...u, created_at: new Date(u.created_at), disabled_at: null }),
+      ),
+      tokenHash: row.token_hash,
     };
   }
 

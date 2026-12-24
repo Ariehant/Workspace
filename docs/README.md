@@ -15,6 +15,7 @@
 | [Row and field permissions](permissions.md) | Show people only their rows and hide fields; enforced by the server                                             |
 | [Encrypted teamspaces](encryption.md)       | Pages sealed on members' devices; the server stores only what it can't read                                     |
 | [The web clipper](clipper.md)               | Save articles and selections from Chrome or Firefox into a database                                             |
+| [On a phone](mobile.md)                     | The phone layout, how the Android and iOS apps connect, building their part                                     |
 | [Security](security.md)                     | How access is checked, the limits that keep the server up, and known gaps                                       |
 | [Uninstall](uninstall.md)                   | One command on Ubuntu removes the apps, a server on this computer and all their data; Windows and Mac steps too |
 

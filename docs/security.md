@@ -70,6 +70,27 @@ membership.
 
 The local hub on a desktop listens on `127.0.0.1` only and checks its token before upgrading.
 
+## Phone apps
+
+The Android and iOS apps load the web app from `https://localhost` and `capacitor://localhost`, so
+they're another origin than the server, and sign in with a token ([how](mobile.md#how-the-apps-connect)).
+
+- **CORS** is answered only for those two origins, and never with credentials: a request from
+  them is authenticated by its `Authorization` header alone, and a cookie it carries is ignored.
+  A page elsewhere that fetches with the browser's cookie gets no CORS headers, as before.
+- **Sync tickets** (`POST /api/sync/ticket`) stand in for the token on the sync socket, which can't
+  send headers. A ticket is random (256 bits), works once, for 30 seconds, for the session that
+  asked, and lives only in the server's memory (at most 10 000 outstanding; past that the oldest is dropped). The socket still
+  checks membership as usual.
+- **Media keys** (`POST /api/auth/media-token`) let `<img>` and download links send
+  `?media=<key>` instead of the token. A key is `session.expiry.signature`, signed with HMAC-SHA256
+  keyed by the session token's hash, so it's useless without that session: it ends when the
+  session does, and after 6 hours. It's accepted only on file downloads (`GET`), which check access
+  to the file as for anyone, and only when no token header is sent. Keys can end up in logs or
+  history like any URL, hence the short life and the narrow use.
+- Both endpoints take only a token (`400 bearer_only`), so a cookie-signed page can't get a ticket
+  or a key, and their sessions are `mobile` ones (180 days, renewed as they're used).
+
 ## On this computer (localhost)
 
 - **Bind address.** The server listens on `127.0.0.1` unless `HOST` says otherwise; the Docker

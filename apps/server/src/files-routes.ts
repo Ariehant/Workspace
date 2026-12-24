@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import type { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { atLeast } from './access/roles';
-import { fail, requireUser } from './auth/context';
+import { fail, requireUser, requireUserOrMedia } from './auth/context';
 import type { ServerContext } from './context';
 import { E2E_FILE_ID, STORED_FILE_ID, fileKey, type ByteRange } from './files';
 import { hashOf } from './files/refs';
@@ -57,6 +57,8 @@ const HEAD_BYTES = 512;
 
 export function fileRoutes(app: FastifyInstance, ctx: ServerContext) {
   const signedIn = requireUser(ctx);
+  // Downloads also take a phone app's media token (`?media=`), for `<img>` and links.
+  const reader = requireUserOrMedia(ctx);
   const { store, files, config } = ctx;
 
   // Uploads arrive as raw bytes; the handler streams them (no buffering in memory).
@@ -139,7 +141,7 @@ export function fileRoutes(app: FastifyInstance, ctx: ServerContext) {
 
   app.get<{ Params: { id: string; fileId: string } }>(
     '/api/workspaces/:id/files/:fileId',
-    { preHandler: signedIn, schema: { params } },
+    { preHandler: reader, schema: { params } },
     async (request, reply) => {
       const { id, fileId } = request.params;
       // Not found either way: whether a file exists isn't told to who may not see it.

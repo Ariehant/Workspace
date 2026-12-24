@@ -12,6 +12,7 @@ import type {
   ScopeInfo,
   UnsplashPhoto,
 } from '@workspace/app';
+import { fileAddress, refreshMediaToken, serverFetch, syncSocketUrl } from './transport';
 import {
   parseNotification,
   searchOptionsToParams,
@@ -61,7 +62,6 @@ export function createWebPlatform(options: {
 }): WebHost {
   const { workspace, user } = options;
   const listeners = new Set<(docId: string, update: Uint8Array) => void>();
-  const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   // The person's scopes: the server says on connecting, and when they change.
   // Offline, the ones it had last time.
   let scopes: ScopeInfo[] | undefined = options.offline.scopes ?? undefined;
@@ -133,11 +133,10 @@ export function createWebPlatform(options: {
           );
           if (sources.length) mermaid = await drawDiagrams(sources);
         }
-        const response = await fetch(`${base}/export`, {
+        const response = await serverFetch(`${base}/export`, {
           method: 'POST',
-          credentials: 'same-origin',
           signal: controller.signal,
-          headers: { 'content-type': 'application/json', 'x-workspace-client': 'web' },
+          headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ ...body, mermaid }),
         });
         if (!response.ok) {
@@ -217,15 +216,28 @@ export function createWebPlatform(options: {
       if (notification) for (const listener of notificationListeners) listener(notification);
     },
     connect: (handlers) => {
-      // The session cookie authenticates the socket (same origin).
-      const ws = new WebSocket(`${protocol}//${location.host}/api/sync/${workspace.id}`);
-      ws.binaryType = 'arraybuffer';
-      ws.onopen = () => handlers.onOpen();
-      ws.onmessage = (event) => handlers.onMessage(new Uint8Array(event.data as ArrayBuffer));
-      ws.onclose = (event) => handlers.onClose(event.code, event.reason);
+      // The session cookie authenticates the socket (same origin); the phone apps bring a
+      // one-time ticket, asked for first (syncSocketUrl).
+      let ws: WebSocket | null = null;
+      let closed = false;
+      void syncSocketUrl(workspace.id).then(
+        (url) => {
+          if (closed) return;
+          ws = new WebSocket(url);
+          ws.binaryType = 'arraybuffer';
+          ws.onopen = () => handlers.onOpen();
+          ws.onmessage = (event) => handlers.onMessage(new Uint8Array(event.data as ArrayBuffer));
+          ws.onclose = (event) => handlers.onClose(event.code, event.reason);
+        },
+        // No ticket (offline, signed out): like a socket that couldn't connect; it retries.
+        () => !closed && handlers.onClose(1006, 'Can’t reach the server'),
+      );
       return {
-        send: (data) => ws.send(data as Uint8Array<ArrayBuffer>),
-        close: () => ws.close(),
+        send: (data) => ws?.send(data as Uint8Array<ArrayBuffer>),
+        close: () => {
+          closed = true;
+          ws?.close();
+        },
       };
     },
   });
@@ -234,7 +246,10 @@ export function createWebPlatform(options: {
 
   const settings = new Map(Object.entries(options.settings));
   const keyOf = (key: string) => (GLOBAL_SETTINGS.has(key) ? key : `${workspace.id}:${key}`);
-  const fileUrl = (id: string) => `/api/workspaces/${workspace.id}/files/${id}`;
+  const filePath = (id: string) => `/api/workspaces/${workspace.id}/files/${id}`;
+  // What `<img>` and links use: in the phone apps, with a media token (they can't send one).
+  const fileUrl = (id: string) => fileAddress(filePath(id));
+  void refreshMediaToken();
 
   const platform: Platform = {
     transport: {
@@ -353,12 +368,10 @@ export function createWebPlatform(options: {
     importFile: async (file) => {
       const bytes = await file.arrayBuffer();
       const id = `${await sha256(bytes)}${extensionFor(file.name)}`;
-      const response = await fetch(fileUrl(id), {
+      const response = await serverFetch(filePath(id), {
         method: 'PUT',
-        credentials: 'same-origin',
         headers: {
           'content-type': 'application/octet-stream',
-          'x-workspace-client': 'web',
           'x-file-name': encodeURIComponent(file.name),
           'x-file-mime': file.type || 'application/octet-stream',
         },

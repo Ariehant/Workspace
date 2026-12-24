@@ -10,6 +10,7 @@ import type { PgStore } from '@workspace/storage-remote';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { AccessService } from './access/service';
 import { adminRoutes } from './admin-routes';
+import { appClientRoutes, SyncTickets } from './auth/app-clients';
 import { csrfGuard } from './auth/context';
 import { DocEditor } from './docs-edit';
 import { OidcClients } from './auth/oidc';
@@ -285,6 +286,9 @@ export function buildServer({
     }),
   });
   app.addHook('onRequest', csrfGuard);
+  // The phone apps: CORS for their pages, sync tickets and media tokens.
+  const syncTickets = new SyncTickets();
+  appClientRoutes(app, ctx, syncTickets);
   // Errors as `{ error, message }`, like the routes' own.
   app.setErrorHandler(
     (
@@ -364,7 +368,7 @@ export function buildServer({
   void app.register(async (scope) => agentRoutes(scope, ctx, agentOptions));
   void app.register(async (scope) => clipRoutes(scope, ctx));
   webApp(app, config.webDir);
-  endpoint = syncEndpoint(app, ctx, sync);
+  endpoint = syncEndpoint(app, ctx, { tickets: syncTickets, ...sync });
 
   return app;
 }

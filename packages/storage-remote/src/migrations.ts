@@ -938,6 +938,12 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX scope_files_scope ON scope_files (scope_id);
   `,
+  // 32: the phone apps sign in with a token, like the desktop app.
+  `
+  ALTER TABLE sessions DROP CONSTRAINT sessions_kind_check;
+  ALTER TABLE sessions ADD CONSTRAINT sessions_kind_check
+    CHECK (kind IN ('web', 'desktop', 'mobile'));
+  `,
 ];
 
 /** Bring the schema up to date. Safe with several servers starting at once (a lock). */

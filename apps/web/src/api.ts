@@ -1,4 +1,5 @@
-/** The server's API, from the browser (same origin, session cookie). */
+/** The server's API: same origin with the session cookie, or the phone apps' server (transport.ts). */
+import { serverFetch } from './transport';
 
 export class ApiError extends Error {
   constructor(
@@ -13,13 +14,12 @@ export class ApiError extends Error {
 export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(path, {
+    // The client header proves this isn't a cross-site form post (the server refuses changes
+    // without it); serverFetch adds it, and the apps' bearer token.
+    response = await serverFetch(path, {
       method,
-      credentials: 'same-origin',
       headers: {
         accept: 'application/json',
-        // Proves this isn't a cross-site form post (the server refuses changes without it).
-        'x-workspace-client': 'web',
         ...(body === undefined ? {} : { 'content-type': 'application/json' }),
       },
       body: body === undefined ? undefined : JSON.stringify(body),

@@ -1,7 +1,8 @@
 /**
  * Where the sidebar sits: in the layout while it's open (sliding in and out as it opens and
  * closes), and, while it's closed, shown over the page when the mouse rests on the window's left
- * edge (a peek), hiding again when the mouse leaves it.
+ * edge (a peek), hiding again when the mouse leaves it. On a phone it's a drawer over the page,
+ * with a backdrop that closes it.
  */
 import { cn } from '@workspace/ui';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -19,16 +20,72 @@ const reducedMotion = () =>
 const popupOpen = () =>
   !!document.querySelector('[role="menu"], [role="dialog"], [data-radix-popper-content-wrapper]');
 
-export type SidebarMode = 'docked' | 'peek';
+export type SidebarMode = 'docked' | 'peek' | 'drawer';
 
 export function SidebarFrame({
   open,
   width,
+  phone = false,
+  onClose,
   children,
 }: {
   open: boolean;
   width: number;
+  /** Phone-sized: a drawer, shown only while open. */
+  phone?: boolean;
+  /** The drawer's backdrop was tapped (or Escape pressed). */
+  onClose?(): void;
   children: (mode: SidebarMode) => ReactNode;
+}) {
+  if (phone) return <SidebarDrawer open={open} width={width} onClose={onClose} render={children} />;
+  return <DesktopSidebarFrame open={open} width={width} render={children} />;
+}
+
+function SidebarDrawer({
+  open,
+  width,
+  onClose,
+  render,
+}: {
+  open: boolean;
+  width: number;
+  onClose?(): void;
+  render: (mode: SidebarMode) => ReactNode;
+}) {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => event.key === 'Escape' && onClose?.();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+  if (!open) return null;
+  return (
+    <>
+      <div
+        aria-hidden
+        data-testid="sidebar-backdrop"
+        className="fixed inset-0 z-40 bg-black/40"
+        onClick={onClose}
+      />
+      <div
+        data-testid="sidebar-drawer"
+        className="safe-area-y fixed inset-y-0 left-0 z-50 flex shadow-2xl"
+        style={{ width: `min(${width}px, 85vw)` }}
+      >
+        {render('drawer')}
+      </div>
+    </>
+  );
+}
+
+function DesktopSidebarFrame({
+  open,
+  width,
+  render: children,
+}: {
+  open: boolean;
+  width: number;
+  render: (mode: SidebarMode) => ReactNode;
 }) {
   // In the layout (docked), and the width while it slides (null: not sliding).
   const [docked, setDocked] = useState(open);
