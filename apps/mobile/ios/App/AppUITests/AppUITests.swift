@@ -83,6 +83,10 @@ final class AppUITests: XCTestCase {
         let server = ProcessInfo.processInfo.environment["WORKSPACE_SERVER"] ?? "http://127.0.0.1:3000"
         app.launch()
 
+        // The first start on a fresh Simulator can be slow: WebKit's processes start then, and
+        // the page may not reach the accessibility tree until they settle (on CI WebKit has had
+        // to restart its GPU process first).
+        waitFor(field("Server address"), timeout: 120)
         type(server, into: field("Server address"))
         tap(button("Connect"))
         type("Ada", into: field("Name"))
