@@ -77,11 +77,21 @@ can't get either. See [Security](security.md#phone-apps) for more.
 
 ## The Android app
 
-**Install it.** Until releases carry it, the APK comes from CI: open a run of the **CI** workflow
-on `main`, and download the `android-apk` artifact (signed in to GitHub). Unzip it, copy
-`app-debug.apk` to the phone and open it; Android asks to allow installing apps from wherever
-you opened it (your file manager or browser). It's a debug build, signed with a debug key: fine
-for trying it, and the release APK will replace it. It needs Android 8 or later.
+**Install it.** Download `Workspace-<version>.apk` from the
+[latest release](https://github.com/Ariehant/Workspace/releases/latest) on the phone (or copy it
+over) and open it; Android asks to allow installing apps from wherever you opened it (your file
+manager or browser). It needs Android 8 or later. `SHA256SUMS` in the release has its checksum,
+signed like the other downloads.
+
+**Updates** are a newer APK, opened the same way: Android installs it over the old one and keeps
+your sign-in. That works between releases signed with the same key. Until the project has its
+release key, each release's APK is signed with a key of its own, and Android refuses it over an
+earlier one ("App not installed"): uninstall the old app first (your pages are on your server;
+you sign in again). The release notes say when that's no longer needed.
+
+To try a build from a pull request, the **CI** workflow's `android-apk` artifact is a debug
+build (signed in to GitHub to download it); it won't install over a release, or a release over
+it, without uninstalling first.
 
 **First start.** Enter your server's address and sign in ([how it connects](#how-the-apps-connect)).
 A server at home on plain `http://` (say `http://192.168.1.20:3000`) works, and the sign-in
@@ -170,15 +180,18 @@ Or open `apps/mobile/android` in Android Studio after `sync`. `sync` also writes
 after cloning. The launcher icons and launch screen are drawn by `apps/mobile/scripts/app-icons.py`
 from the desktop icon's shapes.
 
-A release build is signed when `WORKSPACE_ANDROID_KEYSTORE` (the keystore's path),
-`WORKSPACE_ANDROID_KEYSTORE_PASSWORD`, `WORKSPACE_ANDROID_KEY_ALIAS` and
-`WORKSPACE_ANDROID_KEY_PASSWORD` are set; the version comes from `apps/mobile/package.json`
-(`1.2.3-rc.4` is version code 1020304, `1.2.3` is 1020399).
+A release build (`./gradlew assembleRelease`, minified by R8) is signed when
+`WORKSPACE_ANDROID_KEYSTORE` (the keystore's path), `WORKSPACE_ANDROID_KEYSTORE_PASSWORD`,
+`WORKSPACE_ANDROID_KEY_ALIAS` and `WORKSPACE_ANDROID_KEY_PASSWORD` are set; the version comes
+from `apps/mobile/package.json` (`1.2.3-rc.4` is version code 1020304, `1.2.3` is 1020399). The
+[release workflow](../.github/workflows/release.yml) builds it for every release
+([its signing key](../CONTRIBUTING.md#making-a-release)).
 
 `apps/mobile/e2e/android.spec.ts` drives the installed app on an emulator or a phone (`adb
 devices`) through its WebView: connect, sign up, write a page, restart (still signed in, nothing
 in web storage), the back button, and a share, then checks from a browser that it all reached the
-server. CI runs it on an Android 15 emulator for every pull request:
+server. CI runs it on an Android 15 emulator for every pull request, then installs the release
+build (R8, signed with the debug key) and checks that it starts and shows the connect screen:
 
 ```sh
 adb install -r apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
@@ -216,8 +229,7 @@ pnpm --filter @workspace/web build && pnpm --filter @workspace/mobile test:ios
 
 ## What's next
 
-1. **Android, next steps:** the APK in each release, fingerprint or face unlock, and sharing
-   images.
+1. **Android, next steps:** fingerprint or face unlock, and sharing images.
 2. **iOS, next steps:** **Share → Workspace** (a share extension), then Face ID or Touch ID.
    TestFlight and the App Store come with an Apple Developer account.
 

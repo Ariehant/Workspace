@@ -630,6 +630,20 @@ jobs:
       - name: Build the APK (debug)
         working-directory: apps/mobile/android
         run: ./gradlew --no-daemon assembleDebug
+      # What a release ships: minified by R8, and signed (here with the debug key the debug build
+      # just made, standing in for the release key). It's started on the emulator after the test.
+      - name: Build the APK (release)
+        working-directory: apps/mobile/android
+        run: |
+          ks="$(find "$HOME" -maxdepth 4 -name debug.keystore 2>/dev/null | head -1)"
+          if [ -z "$ks" ]; then
+            echo "::error::No debug keystore after the debug build"
+            exit 1
+          fi
+          WORKSPACE_ANDROID_KEYSTORE="$ks" WORKSPACE_ANDROID_KEYSTORE_PASSWORD=android \
+            WORKSPACE_ANDROID_KEY_ALIAS=androiddebugkey WORKSPACE_ANDROID_KEY_PASSWORD=android \
+            ./gradlew --no-daemon assembleRelease
+          ls -l app/build/outputs/apk/release/
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: android-apk
@@ -694,6 +708,36 @@ jobs:
       - run: pnpm --filter @workspace/mobile exec playwright install chromium
       - name: Drive the app (apps/mobile/e2e/android.spec.ts)
         run: pnpm --filter @workspace/mobile test:android
+      # The release build can't be driven like that (its WebView can't be inspected), so: it
+      # starts, stays up, and shows the connect screen. That needs its native parts after R8
+      # (the sign-in kept in the Keystore is read before the screen shows).
+      - name: Start the release build
+        timeout-minutes: 5
+        run: |
+          pkg=io.github.ariehant.workspace
+          adb uninstall "$pkg" > /dev/null || true
+          adb install apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+          adb logcat -c
+          adb shell am start -W -n "$pkg/.MainActivity"
+          shown=""
+          for _ in $(seq 1 20); do
+            sleep 3
+            timeout 20 adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 || continue
+            ui="$(timeout 10 adb shell cat /sdcard/ui.xml || true)"
+            if grep -q 'Server address' <<< "$ui"; then
+              shown=yes
+              break
+            fi
+          done
+          pid="$(timeout 10 adb shell pidof "$pkg" | tr -d '\r' || true)"
+          crashes="$(timeout 30 adb logcat -d -b crash | tr -d '\r' || true)"
+          if [ -z "$shown" ] || [ -z "$pid" ] || [ -n "$crashes" ]; then
+            echo "::error::The release build didn't start (connect screen: ${shown:-no}, running: ${pid:-no})"
+            echo "$crashes"
+            timeout 30 adb logcat -d -t 1000 | grep -iE 'AndroidRuntime|capacitor|chromium|console' | tail -150 || true
+            exit 1
+          fi
+          echo "The release build is up (pid $pid) and shows the connect screen"
       - name: Logs
         if: failure() || cancelled()
         timeout-minutes: 3
