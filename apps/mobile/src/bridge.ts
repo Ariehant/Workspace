@@ -79,7 +79,8 @@ export async function takeShares(inbox: ShareInbox, host: Pick<Host, 'share'>): 
   let shares: Pick<ShareReceivedEvent, 'title' | 'texts'>[];
   try {
     ({ shares } = await inbox.take());
-  } catch {
+  } catch (error) {
+    console.error('Couldn’t read what was shared to Workspace', error);
     return;
   }
   for (const share of shares) {

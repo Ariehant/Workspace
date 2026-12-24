@@ -817,6 +817,14 @@ jobs:
           IOS_DERIVED_DATA: ${{ runner.temp }}/ios-build
           IOS_RESULT_BUNDLE: ${{ runner.temp }}/ios-tests.xcresult
         run: pnpm --filter @workspace/mobile test:ios
+      # What the app logged on the Simulator (its own lines, and anything that went wrong), in the
+      # job's log: the result bundle above has it too, but needs downloading and Xcode.
+      - name: The app's log
+        if: failure()
+        run: |
+          xcrun simctl spawn "$IOS_SIMULATOR" log show --last 30m --style compact \
+            --predicate 'process == "App" AND (eventMessage CONTAINS "Workspace" OR messageType >= 16)' \
+            | tail -n 300
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure() || cancelled()
         with:

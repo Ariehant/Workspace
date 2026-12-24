@@ -22,8 +22,10 @@ enum ShareInbox {
         return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup) != nil
     }
 
+    /// The inbox. Without the group's container (`available`) it's still there, but only the
+    /// app or the extension that wrote to it sees it: the extension checks `available` first.
     private static var store: UserDefaults? {
-        guard let appGroup = appGroup, available else { return nil }
+        guard let appGroup = appGroup else { return nil }
         return UserDefaults(suiteName: appGroup)
     }
 

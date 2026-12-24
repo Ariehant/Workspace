@@ -12,6 +12,8 @@ class ShareInboxPlugin: CAPPlugin, CAPBridgedPlugin {
     ]
 
     @objc func take(_ call: CAPPluginCall) {
-        call.resolve(["shares": ShareInbox.take()])
+        let shares = ShareInbox.take()
+        if !shares.isEmpty { NSLog("Workspace: %d shared item(s) taken from the share inbox", shares.count) }
+        call.resolve(["shares": shares])
     }
 }

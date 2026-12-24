@@ -8,10 +8,13 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         // (-WorkspaceTestShares '[{"title": …, "texts": […]}, …]') wait as if shared.
         if let json = UserDefaults.standard.string(forKey: "WorkspaceTestShares"),
            let shares = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [[String: Any]] {
-            for share in shares {
-                ShareInbox.add(
-                    title: share["title"] as? String ?? "", texts: share["texts"] as? [String] ?? [])
+            let added = shares.filter {
+                ShareInbox.add(title: $0["title"] as? String ?? "", texts: $0["texts"] as? [String] ?? [])
             }
+            NSLog("Workspace: %d of %d test share(s) put in the share inbox (App Group container: %@)",
+                  added.count, shares.count, ShareInbox.available ? "yes" : "no")
+        } else if UserDefaults.standard.object(forKey: "WorkspaceTestShares") != nil {
+            NSLog("Workspace: WorkspaceTestShares isn't a JSON list of shares")
         }
         #endif
         return true
