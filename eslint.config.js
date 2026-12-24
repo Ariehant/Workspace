@@ -13,6 +13,7 @@ export default tseslint.config(
       '**/.turbo/**',
       'native/**',
       'apps/mobile/android/**',
+      'apps/mobile/ios/**',
     ],
   },
   js.configs.recommended,

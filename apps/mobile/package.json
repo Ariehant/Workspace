@@ -11,12 +11,14 @@
     "sync": "pnpm --filter @workspace/web build:app && cap sync",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
-    "test:android": "playwright test"
+    "test:android": "playwright test android",
+    "test:ios": "playwright test ios"
   },
   "dependencies": {
     "@capacitor/android": "9.2.1",
     "@capacitor/app": "9.0.3",
     "@capacitor/core": "9.2.1",
+    "@capacitor/ios": "9.2.1",
     "@capgo/capacitor-native-biometric": "9.0.2",
     "@capgo/capacitor-share-target": "9.0.0"
   },

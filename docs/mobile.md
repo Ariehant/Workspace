@@ -6,7 +6,10 @@ Workspace works on a phone in two ways:
   layout changes for a phone (see below). Nothing to install.
 - **The Android app.** The same web app in an app (Capacitor), connected to your server, with
   the sign-in kept in the phone's Keystore and **Share → Workspace**
-  ([below](#the-android-app)). The iOS app comes next ([what's next](#whats-next)).
+  ([below](#the-android-app)).
+- **The iOS app**, for iPhone and iPad: the same, with the sign-in in the Keychain. Until the
+  project has an Apple Developer account you build it yourself with Xcode on a Mac
+  ([below](#the-ios-app)).
 
 Either way the phone is a client of **your server**: what you write is kept on the phone too
 (the same offline cache as the web app) and sent when it's back online. There's no phone-only
@@ -99,6 +102,41 @@ Not in the app yet: sharing images and files (text and links only), unlocking wi
 single sign-on, `workspace://` links, and notifications. Notifications would go through Google's
 push service, so the inbox updates while the app is open instead.
 
+## The iOS app
+
+There's no App Store or TestFlight version yet: both need a paid Apple Developer account. Until
+then you put the app on your own iPhone or iPad from Xcode, on a Mac, with your Apple ID (a free
+one will do):
+
+1. On the Mac: Xcode 16 or later, Node.js 24 and pnpm. Then, in a copy of this repository:
+
+   ```sh
+   pnpm install
+   pnpm --filter @workspace/mobile sync      # the web part, copied into the iOS project
+   open apps/mobile/ios/App/App.xcodeproj
+   ```
+
+2. In Xcode, select the **App** target → **Signing & Capabilities**, and choose your Apple ID's
+   team (Xcode → Settings → Accounts adds it). If Xcode says the bundle identifier is taken,
+   change it to one of your own (say `com.yourname.workspace`).
+3. Connect the iPhone, choose it at the top of the window, and press **Run** (▶). The first time,
+   the iPhone asks you to turn on **Developer Mode** (Settings → Privacy & Security) and to trust
+   your Apple ID (Settings → General → VPN & Device Management).
+
+With a free Apple ID the app runs for 7 days; then run it from Xcode again (your sign-in and
+pages stay). It needs iOS 16 or later.
+
+**First start.** Enter your server's address and sign in, as on Android
+([how it connects](#how-the-apps-connect)). The first time it reaches a server on your network,
+iOS asks to allow **Local Network** access: allow it, or the app can't reach a server at home. A
+server on plain `http://` works, and the sign-in screen says it isn't encrypted.
+
+**What the app adds to the web app:** the sign-in is kept in the **iOS Keychain**, not in the
+app's web storage, so it stays until you sign out.
+
+Not in the iOS app yet: **Share → Workspace** (it needs a share extension, which comes next),
+Face ID or Touch ID unlock, single sign-on, `workspace://` links, and notifications.
+
 ## Building the apps
 
 The apps carry their own copy of the web app, built for that:
@@ -147,13 +185,41 @@ adb install -r apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
 pnpm --filter @workspace/web build && pnpm --filter @workspace/mobile test:android
 ```
 
+### iOS
+
+You need a Mac with Xcode 16 or later (Capacitor 9: iOS 16, Swift tools 6) and Node.js 24.
+
+```sh
+pnpm --filter @workspace/mobile sync          # build the web part, copy it into ios/
+open apps/mobile/ios/App/App.xcodeproj         # or build it from the command line:
+xcodebuild -project apps/mobile/ios/App/App.xcodeproj -scheme App \
+  -destination 'generic/platform=iOS Simulator' build
+```
+
+`sync` also writes `ios/App/CapApp-SPM/Package.swift` (the plugins, as Swift packages from
+`node_modules`), which isn't committed: run it once after cloning. The version comes from
+`apps/mobile/package.json` through `node scripts/version.mjs set`: `MARKETING_VERSION` 1.2.3 and
+the build number of the Android version code (`1.2.3-rc.4` is 1020304).
+
+`ios/App/AppUITests` is the app's UI test: connect, sign up, make a workspace, write a page, and
+still be signed in after a restart. `apps/mobile/e2e/ios.spec.ts` starts a test server for it,
+runs it on a Simulator, then checks from a browser that the page reached the server. CI runs it
+for every pull request on a macOS runner:
+
+```sh
+export IOS_SIMULATOR="$(node apps/mobile/scripts/ios-simulator.mjs)"   # picks and boots an iPhone
+export IOS_DERIVED_DATA="$PWD/apps/mobile/ios/DerivedData"
+xcodebuild build-for-testing -project apps/mobile/ios/App/App.xcodeproj -scheme App \
+  -destination "id=$IOS_SIMULATOR" -derivedDataPath "$IOS_DERIVED_DATA"
+pnpm --filter @workspace/web build && pnpm --filter @workspace/mobile test:ios
+```
+
 ## What's next
 
 1. **Android, next steps:** the APK in each release, fingerprint or face unlock, and sharing
    images.
-2. **iOS**: the same for iPhone and iPad, with Face ID or Touch ID and a share extension. Without
-   an Apple Developer account it runs only from Xcode on your own phone; TestFlight and the App
-   Store come when there is one.
+2. **iOS, next steps:** **Share → Workspace** (a share extension), then Face ID or Touch ID.
+   TestFlight and the App Store come with an Apple Developer account.
 
 No push notifications: they would go through Google's or Apple's push service. The inbox updates
 while the app is open.
