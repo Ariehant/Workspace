@@ -33,7 +33,9 @@ import {
   loadSession,
   refreshMediaToken,
   saveSession,
+  setSessionStore,
 } from './transport';
+import { share } from './shared-inbox';
 import './web.css';
 
 const LAST_WORKSPACE = 'workspace.last';
@@ -444,8 +446,19 @@ if (import.meta.env.PROD && !isAppBuild() && 'serviceWorker' in navigator) {
   void navigator.serviceWorker.register('/sw.js').catch(() => {});
 }
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <Root />
-  </StrictMode>,
+// The phone apps: the system keychain, the back button and Share → Workspace. (The condition
+// is spelled out so the web build leaves the bridge and Capacitor out altogether.)
+const native =
+  import.meta.env.MODE === 'app'
+    ? import('@workspace/mobile/bridge')
+        .then(({ startNative }) => startNative({ setSessionStore, share }))
+        .catch((error: unknown) => console.error('The app’s native parts didn’t start', error))
+    : Promise.resolve();
+
+void native.then(() =>
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <Root />
+    </StrictMode>,
+  ),
 );

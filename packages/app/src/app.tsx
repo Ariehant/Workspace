@@ -88,7 +88,7 @@ import {
 } from './teamspace-dialogs';
 import { useDoc, useDocVersion, usePhone } from './hooks';
 import { PageView } from './page-view';
-import { can, type AppCommand, type Platform } from './platform';
+import { can, type AppCommand, type Platform, type SharedItem } from './platform';
 import { QuickFind } from './quick-find';
 import { ButtonEditorHost } from './buttons/button-dialog';
 import { SIDEBAR_WIDTH, Sidebar } from './sidebar';
@@ -276,6 +276,12 @@ export function App({ platform }: { platform: Platform }) {
   const locked = useLocked(platform.lock, onLockChange);
   // The desktop's quick-capture window (`#capture`): only the capture form.
   const [capture] = useState(() => Boolean(platform.desktop) && isCaptureWindow());
+  // Something shared from another app (the phone apps): the capture form, as a sheet.
+  const [shared, setShared] = useState<{ key: number; item: SharedItem } | null>(null);
+  useEffect(() => {
+    let count = 0;
+    return platform.onShared?.((item) => setShared({ key: ++count, item }));
+  }, [platform]);
   useEffect(() => {
     if (print) document.documentElement.dataset.theme = 'light';
   }, [print]);
@@ -356,6 +362,17 @@ export function App({ platform }: { platform: Platform }) {
   return (
     <AppContext.Provider value={context}>
       <Shell platform={platform} client={client} workspace={workspace} initial={settings} />
+      {shared ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Add to Workspace"
+          className="safe-area-y fixed inset-0 z-50 bg-surface"
+          data-testid="shared-sheet"
+        >
+          <QuickCapture key={shared.key} initial={shared.item} onClose={() => setShared(null)} />
+        </div>
+      ) : null}
     </AppContext.Provider>
   );
 }

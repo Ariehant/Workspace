@@ -595,6 +595,121 @@ jobs:
           path: apps/calendar/dist/*.dmg
           retention-days: 14
 
+  # The Android app: the web app's app build in Capacitor, built into a debug APK, installed on
+  # an emulator and driven through its WebView (apps/mobile/e2e/android.spec.ts) against a test
+  # server on the runner. The APK is kept as an artifact, for trying it on a phone.
+  android:
+    name: Android app (build, emulator)
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: The app's web part, copied into the Android project
+        run: pnpm --filter @workspace/mobile sync
+      # The runner has the Android SDK and JDK 21 (Capacitor 9 builds with it). The emulator
+      # and its system image come from Google's SDK repository; the SDK platform the app
+      # compiles against (compileSdk 37) is fetched by Gradle itself, whose package name for
+      # it the repository decides (`platforms;android-37` isn't one), once the licences are
+      # accepted. The platforms on offer go in the log, for when that fails.
+      - name: Android SDK packages
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdkmanager" --licenses > /dev/null || true
+          "$sdkmanager" --list 2>/dev/null | grep -E '^ *platforms;android-3[5-9]' | sort -u || true
+          "$sdkmanager" --install "platform-tools" "emulator" \
+            "system-images;android-35;google_apis;x86_64" > /dev/null
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+      - name: Build the APK (debug)
+        working-directory: apps/mobile/android
+        run: ./gradlew --no-daemon assembleDebug
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: android-apk
+          path: apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
+      # Watches the emulator while it boots: if it exits, or hasn't booted in 10 minutes, the
+      # step stops there with its log (a bare `adb wait-for-device` waited out the job's hour).
+      - name: Start an emulator (KVM)
+        timeout-minutes: 15
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+          "$ANDROID_HOME/emulator/emulator" -accel-check || true
+          df -h "$HOME" | tail -1
+          # avdmanager and the emulator must agree on where the AVD is: avdmanager can write it
+          # under XDG_CONFIG_HOME (set on the runner) while the emulator looks elsewhere
+          # ("Unknown AVD name [ci]"). Both get the same homes, and the emulator is pointed at
+          # wherever ci.ini ends up.
+          export ANDROID_USER_HOME="$HOME/.android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --force -n ci \
+            -k "system-images;android-35;google_apis;x86_64"
+          ini="$(find "$HOME" -maxdepth 5 -name ci.ini -path '*avd*' 2>/dev/null | head -1)"
+          if [ -z "$ini" ]; then
+            echo "::error::avdmanager didn't make the AVD"
+            exit 1
+          fi
+          ANDROID_AVD_HOME="$(dirname "$ini")"
+          echo "The AVD: $ini"
+          echo "ANDROID_USER_HOME=$ANDROID_USER_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          "$ANDROID_HOME/emulator/emulator" -list-avds
+          log="$RUNNER_TEMP/emulator.log"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd ci -no-window -no-audio -no-boot-anim \
+            -no-snapshot -gpu swiftshader_indirect -memory 4096 > "$log" 2>&1 &
+          emu=$!
+          start=$SECONDS
+          until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do
+            if ! kill -0 "$emu" 2>/dev/null; then
+              echo "::error::The emulator exited before it booted"
+              cat "$log"
+              exit 1
+            fi
+            if [ $((SECONDS - start)) -ge 600 ]; then
+              echo "::error::The emulator didn't boot in 10 minutes"
+              tail -200 "$log"
+              exit 1
+            fi
+            sleep 5
+          done
+          echo "Booted in $((SECONDS - start)) s"
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+      - name: Install the APK
+        run: adb install -r apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+      # The web app too: the test checks from a browser what the phone wrote.
+      - run: pnpm --filter @workspace/web build
+      - run: pnpm --filter @workspace/mobile exec playwright install chromium
+      - name: Drive the app (apps/mobile/e2e/android.spec.ts)
+        run: pnpm --filter @workspace/mobile test:android
+      - name: Logs
+        if: failure() || cancelled()
+        timeout-minutes: 3
+        run: |
+          # Without a device, adb would wait for one until the job's time runs out.
+          if timeout 10 adb get-state > /dev/null 2>&1; then
+            timeout 60 adb logcat -d -t 2000 | grep -iE 'chromium|capacitor|workspace|AndroidRuntime' | tail -300 || true
+          fi
+          tail -100 "$RUNNER_TEMP/emulator.log" || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: failure() || cancelled()
+        with:
+          name: android-playwright-report
+          path: apps/mobile/playwright-report
+          retention-days: 7
+
   server:
     name: Server image and Compose stack
     needs: check

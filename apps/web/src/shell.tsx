@@ -208,6 +208,11 @@ export function SignIn({
           <button type="button" className="text-accent hover:underline" onClick={onChangeServer}>
             Change server
           </button>
+          {apiBase().startsWith('http://') && (
+            <span className="mt-1 block text-xs text-danger" data-testid="unencrypted-server">
+              Not encrypted (http://): use this server only on a network you trust.
+            </span>
+          )}
         </p>
       )}
       <form className="flex flex-col gap-3" onSubmit={(e) => void submit(e)} data-testid="sign-in">

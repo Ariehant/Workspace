@@ -43,14 +43,23 @@ const macrosKey = new PluginKey<number>('mathMacros');
 
 /** The workspace's KaTeX macros this editor renders with. */
 export function mathMacros(editor: Editor): Record<string, string> {
+  return macrosOf(editor) ?? {};
+}
+
+/**
+ * The editor's own macros object, which its equations render with. None once the editor is
+ * destroyed: TipTap empties its storage then. A synced block's nested editor can be destroyed
+ * while the macros still change, and reading it then threw and took the synced block down.
+ */
+function macrosOf(editor: Editor): Record<string, string> | undefined {
   return (editor.storage as { mathMacros?: { katex: { macros: Record<string, string> } } })
-    .mathMacros!.katex.macros;
+    .mathMacros?.katex.macros;
 }
 
 /** Render with new macros: every equation is drawn again. */
 export function setMathMacros(editor: Editor, macros: Record<string, string>): void {
-  const current = mathMacros(editor);
-  if (JSON.stringify(current) === JSON.stringify(macros)) return;
+  const current = macrosOf(editor);
+  if (!current || JSON.stringify(current) === JSON.stringify(macros)) return;
   for (const key of Object.keys(current)) delete current[key];
   Object.assign(current, macros);
   if (!editor.isDestroyed) editor.view.dispatch(editor.state.tr.setMeta(macrosKey, true));

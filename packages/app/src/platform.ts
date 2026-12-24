@@ -25,6 +25,12 @@ export type AppCommand =
   | 'sync-settings'
   | 'settings';
 
+/** Text or a link shared to Workspace from another app, as a title and a note. */
+export interface SharedItem {
+  title: string;
+  note: string;
+}
+
 export interface SearchHit {
   id: string;
   title: string;
@@ -52,6 +58,8 @@ export interface Platform {
   /** Versions, and updates where the host updates itself (the AppImage). */
   about?: AboutPlatform;
   onCommand(listener: (command: AppCommand) => void): () => void;
+  /** Something shared from another app (the phone apps' Share → Workspace): add it somewhere. */
+  onShared?(listener: (item: SharedItem) => void): () => void;
   /** The host asks to show a page, optionally scrolled to a block (links, notifications). */
   onNavigate(listener: (pageId: string, blockId: string | null) => void): () => void;
   /** Open a page in a new window. */
