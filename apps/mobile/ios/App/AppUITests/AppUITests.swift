@@ -49,14 +49,14 @@ final class AppUITests: XCTestCase {
 
     /// Types into a field and checks it took: a tap that lands as the page moves (something
     /// loading above the field) leaves no field focused, and the text goes nowhere. Then the field
-    /// is cleared and typed into again. (Secure fields show dots, and text ending in Return has
-    /// moved on, so those aren't checked.)
+    /// is cleared and typed into again. (Text ending in Return has moved on, so it isn't checked;
+    /// passwords: `typePassword`.)
     private func type(_ text: String, into element: XCUIElement) {
         waitFor(element)
         for attempt in 1...3 {
             element.tap()
             element.typeText(text)
-            if element.elementType == .secureTextField || text.hasSuffix("\n") { return }
+            if text.hasSuffix("\n") { return }
             let typed = typedValue(element)
             if typed == text { return }
             if attempt == 3 {
@@ -74,9 +74,31 @@ final class AppUITests: XCTestCase {
         return value == element.placeholderValue ? "" : value
     }
 
+    /// Taps a button once it can be used: a disabled one means something before it didn't take.
     private func tap(_ element: XCUIElement) {
         waitFor(element)
+        if !waitUntilEnabled(element, timeout: 15) {
+            XCTFail("Still disabled: \(element)\n\(app.debugDescription)")
+        }
         element.tap()
+    }
+
+    private func waitUntilEnabled(_ element: XCUIElement, timeout: TimeInterval) -> Bool {
+        let enabled = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "isEnabled == true"), object: element)
+        return XCTWaiter().wait(for: [enabled], timeout: timeout) == .completed
+    }
+
+    /// Types a password, whose field shows only dots, so `button` (which needs every field
+    /// filled) tells whether it took: while it stays disabled the field is still empty, and the
+    /// password is typed again.
+    private func typePassword(_ text: String, into element: XCUIElement, enabling button: XCUIElement) {
+        for _ in 1...3 {
+            waitFor(element)
+            element.tap()
+            element.typeText(text)
+            if waitUntilEnabled(button, timeout: 5) { return }
+        }
     }
 
     func testConnectSignUpWriteRestartShare() throws {
@@ -91,7 +113,7 @@ final class AppUITests: XCTestCase {
         tap(button("Connect"))
         type("Ada", into: field("Name"))
         type("ada@lab.io", into: field("Email"))
-        type("correct horse battery", into: field("Password"))
+        typePassword("correct horse battery", into: field("Password"), enabling: button("Create account"))
         tap(button("Create account"))
         // The list of workspaces loads above the field; wait for it so the field stays put.
         waitFor(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "No workspaces yet")).firstMatch)
