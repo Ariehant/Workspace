@@ -96,8 +96,8 @@ Set `PERF_RESULTS=<file>` to record the results as JSON, and compare two runs wi
 2. The [release workflow](.github/workflows/release.yml) sets the version in every app from the
    tag (`node scripts/version.mjs set`), then:
    - builds Workspace (`.deb`, AppImage, Snap, Flatpak) and Workspace Calendar (`.deb`,
-     AppImage) on Linux, both apps' Windows installers, and both apps for macOS (a universal
-     `.dmg`, and the `.zip` a signed app updates from);
+     AppImage) on Linux, both apps' Windows installers, both apps for macOS (a universal
+     `.dmg`, and the `.zip` a signed app updates from), and the Android app (an `.apk`);
    - checks that the AppImages, the installed `.deb`s and the installed Windows apps update
      themselves to a newer build;
    - installs each package in a clean system (the `.deb`s on Ubuntu 24.04 and 26.04, the
@@ -119,8 +119,8 @@ Set `PERF_RESULTS=<file>` to record the results as JSON, and compare two runs wi
      key once with `node scripts/update-sign.mjs keypair`, on a computer you trust: store
      `UPDATE_SIGNING_KEY` as the repository secret, and keep a copy offline. Apps only trust the
      key they were built with, so a new key means people install the next version by hand.
-   - `GPG_PRIVATE_KEY` (and `GPG_PASSPHRASE`) sign the checksums, the `.deb`, AppImage, `.exe`
-     and `.dmg` files and the apt repository.
+   - `GPG_PRIVATE_KEY` (and `GPG_PASSPHRASE`) sign the checksums, the `.deb`, AppImage, `.exe`,
+     `.dmg` and `.apk` files and the apt repository.
 6. Other secrets:
    - `SNAPCRAFT_STORE_CREDENTIALS` uploads the snap to the stable channel;
    - `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` build in Workspace Calendar's own Google client
@@ -132,6 +132,17 @@ Set `PERF_RESULTS=<file>` to record the results as JSON, and compare two runs wi
      (the `.p8` file's text), `MAC_NOTARY_KEY_ID` and `MAC_NOTARY_ISSUER`. Without them the
      Mac apps are signed ad hoc: people open them once with right-click → **Open**, and an
      update is a new `.dmg` to download (the app says when there's one).
+   - The Android release key signs the APK, so each release installs over the last:
+     `ANDROID_KEYSTORE` (the keystore, base64), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`
+     and `ANDROID_KEY_PASSWORD`. Make it once, and keep a copy offline: Android takes an update
+     only with the same key, so losing it means everyone uninstalls to move to a new one.
+     Without it each release's APK is signed with a key made for that release only.
+
+     ```sh
+     keytool -genkeypair -keystore workspace.keystore -storetype PKCS12 -alias workspace \
+       -keyalg RSA -keysize 3072 -validity 10000
+     base64 -w0 workspace.keystore   # → ANDROID_KEYSTORE
+     ```
 
    Without them those steps are skipped, and the workflow log says so.
 
