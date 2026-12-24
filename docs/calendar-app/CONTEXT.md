@@ -168,7 +168,7 @@ You don't need Docker for integration tests. The repo already starts real server
 - **Downloads:**
   - [`latest-build`](https://github.com/Ariehant/Workspace/releases/tag/latest-build) is a
     pre-release that CI refreshes from `main` with the desktop app's `.deb` and AppImage.
-  - The first real release, `v1.0.0-rc.1`, waits on the owner pushing its tag.
+  - The first real release, `v1.0.0-rc.2`, waits on its tag (Actions → Release → Run workflow); `rc.1` was never released.
 - **Open:** PR #3 has the Workspace Write handoff (`docs/docs-app/HANDOFF.md`), a CI fix and this
   file. Its CI fix saves the perf baseline on every push to `main`.
   - **Until PR #3 merges, the "Performance budgets" job fails on every PR:** the saved baseline is

@@ -71,7 +71,7 @@ Your browser saves it to your **Downloads** folder.
    rest):
 
    ```sh
-   sudo apt install ./workspace-app_1.0.0-rc.1_amd64.deb
+   sudo apt install ./workspace-app_1.0.0-rc.2_amd64.deb
    ```
 
    Enter your password when asked (nothing shows as you type) and answer `Y`. Keep the `./`:

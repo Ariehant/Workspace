@@ -446,8 +446,8 @@ The [API guide](api.md) has the details.
   (`activeTab`), and sends to your server only.
 - Built by CI and attached to each release as `workspace-clipper-<version>.zip`.
 
-The [clipper guide](clipper.md) has the details. Android capture (Share → Workspace) is planned,
-[not built yet](PHASE8.md#web-clipper-47-and-android-capture-46).
+The [clipper guide](clipper.md) has the details. On a phone, **Share → Workspace** in the Android
+and iOS apps does the same for text and links ([phone guide](mobile.md)).
 
 ## AI apps
 
