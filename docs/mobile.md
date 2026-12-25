@@ -82,8 +82,8 @@ can't get either. See [Security](security.md#phone-apps) for more.
 
 ## The Android app
 
-**Install it.** Download `Workspace-<version>.apk` from the
-[latest release](https://github.com/Ariehant/Workspace/releases/latest) on the phone (or copy it
+**Install it.** Download `Workspace-<version>.apk` from the newest release on
+[Releases](https://github.com/Ariehant/Workspace/releases) on the phone (or copy it
 over) and open it; Android asks to allow installing apps from wherever you opened it (your file
 manager or browser). It needs Android 8 or later. `SHA256SUMS` in the release has its checksum,
 signed like the other downloads.
@@ -93,6 +93,10 @@ your sign-in. That works between releases signed with the same key. Until the pr
 release key, each release's APK is signed with a key of its own, and Android refuses it over an
 earlier one ("App not installed"): uninstall the old app first (your pages are on your server;
 you sign in again). The release notes say when that's no longer needed.
+
+Between releases, the [latest build](https://github.com/Ariehant/Workspace/releases/tag/latest-build)
+of `main` has an APK too, built and tested by CI and signed with a development key: like the
+debug build below, uninstall it before installing a release, and the other way round.
 
 To try a build from a pull request, the **CI** workflow's `android-apk` artifact is a debug
 build (signed in to GitHub to download it); it won't install over a release, or a release over
