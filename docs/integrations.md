@@ -2,8 +2,9 @@
 
 Integrations work like ChatGPT's or Claude's connectors, in both directions:
 
-- **Apps Workspace connects to.** Google Workspace (Drive, Docs, Sheets, Slides, Calendar, Chat,
-  Tasks), Microsoft 365 (OneDrive, SharePoint, Teams, Outlook Calendar, To Do, OneNote), GitHub,
+- **Apps Workspace connects to.** Google Workspace (Drive, Gmail, Docs, Sheets, Slides, Calendar,
+  Chat, Tasks), Microsoft 365 (OneDrive, SharePoint, Teams, Outlook, Outlook Calendar, To Do,
+  OneNote), GitHub,
   GitLab, Slack, Linear, Notion, Jira and Confluence, Asana, Sentry, Dropbox, Box, ClickUp,
   monday.com, Airtable, HubSpot, Hugging Face, another Workspace, or any app with an MCP server
   ([the list](#apps-in-the-directory)). Owners and admins

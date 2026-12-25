@@ -127,5 +127,6 @@ Tests:
   - the extension loaded in Chromium, signing in and saving a selection and an article into
     a database.
 
-Android capture (sharing from a phone into a database) is planned, not built yet: see
+On a phone, **Share → Workspace** in the Android and iOS apps saves text and links from other
+apps ([phone guide](mobile.md)). The original plan for it is in
 [Phase 8](PHASE8.md#web-clipper-47-and-android-capture-46).

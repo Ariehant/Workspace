@@ -38,7 +38,7 @@ downloads in the background, and **Settings → Updates** (or the tray menu) off
 update**. The AppImage and the Windows app also install it the next time the calendar quits; the
 `.deb` waits for Restart to update, because Ubuntu asks for your password to install it (cancel,
 and nothing changes). Turn that off, or **Check now**, in Settings →
-Updates. Installed from a release candidate (`1.0.0-rc.1`), the calendar gets the next candidates
+Updates. Installed from a release candidate (`1.0.0-rc.2`), the calendar gets the next candidates
 and releases; from a release, releases only. From the project's apt repository (from 1.0.0; see
 [Install](../desktop.md#install) in the Workspace guide, then `sudo apt install
 workspace-calendar`), it also updates with the system. On a Mac, Settings → Updates says when a
@@ -138,7 +138,7 @@ for:
 If someone changed the event in Google while your change waited (offline, say), your change
 still goes and the panel shows **Changed elsewhere** with what Google had.
 
-**Google Meet:** an event with a Meet call has **Join Google Meet** in its panel. On Windows the
+**Google Meet:** an event with a Meet call has **Join Google Meet** in its panel. On Windows and on a Mac the
 reminder notification has a **Join** button too; on Linux, click the notification to open the
 event.
 
@@ -223,8 +223,8 @@ another column of hours.
 ## Notifications and the tray
 
 - **Notifications** come from your system before events, as set for each calendar. All-day events
-  notify at 09:00. Clicking a notification opens the event; on Windows the notification has a
-  **Snooze 5 minutes** button, and on Linux the panel it opens has **Remind me in 5 minutes**.
+  notify at 09:00. Clicking a notification opens the event; on Windows and on a Mac the notification
+  has a **Snooze 5 minutes** button, and on Linux the panel it opens has **Remind me in 5 minutes**.
   Workspace's own date reminders aren't available to the calendar (the API doesn't have them), so
   set the calendar's own.
 - **The tray icon** shows the next event and today's list. On GNOME it needs the AppIndicator
@@ -263,7 +263,8 @@ another column of hours.
 | CalDAV ⚠ "pointed to another address"             | The server moved it to another host. If you trust that host, remove the account and connect to it.    |
 
 **Logs** are in the calendar's data folder, in `logs/` (`~/.config/Workspace Calendar/logs` on
-Linux, `%APPDATA%\Workspace Calendar\logs` on Windows). They have what the calendar did and what
+Linux, `%APPDATA%\Workspace Calendar\logs` on Windows,
+`~/Library/Application Support/Workspace Calendar/logs` on a Mac). They have what the calendar did and what
 failed, never tokens or event contents.
 
 ## For developers

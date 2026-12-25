@@ -344,7 +344,8 @@ Workspace stores times as **wall-clock times with no time zone**. The API writes
 ## 7. Not in v1
 
 Inviting people or sharing calendars, scheduling links, availability, a mobile app, editing
-Workspace's own reminders (not in the API), and macOS builds (they need signing; later).
+Workspace's own reminders (not in the API), and macOS builds (they need signing; later). (Since
+built: macOS, as an unsigned universal `.dmg`.)
 
 ## 8. What to ask the owner
 

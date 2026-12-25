@@ -28,6 +28,8 @@ admin account and upload this workspace.
   your password.
 - **Windows:** install [Docker Desktop](https://www.docker.com/products/docker-desktop/) and
   open it once first; the dialog says so if it isn't there.
+- **Mac:** install [Docker Desktop for Mac](https://www.docker.com/products/docker-desktop/);
+  Workspace opens it when it isn't running, and the dialog says so if it isn't there.
 
 The server is at `http://localhost:3000` (the next free port if that one is taken), for this
 computer only: the desktop apps, and the web app in your browser here. It starts again with the
@@ -535,9 +537,16 @@ sudo systemctl enable --now workspace
 
 ## Clients
 
-- **In a browser:** open `https://<DOMAIN>`. The web app is the same UI. It keeps only the pages
-  you open and works while connected. Exports are made by the server (PDFs by the browser's
-  print); import and backups are desktop features.
+- **In a browser:** open `https://<DOMAIN>`. The web app is the same UI. It keeps the pages you
+  open, with edits not yet sent, so it keeps working while the server is away. Exports are made
+  by the server (PDFs by the browser's print); import and backups are desktop features. On a
+  phone's browser it has a phone layout.
+- **Phone apps** (Android and iOS): enter `https://<DOMAIN>` when the app asks for your server
+  (see the [phone guide](mobile.md)). They sign in with a token, not a cookie. The server answers
+  CORS only for the apps' own origins (`https://localhost`, `capacitor://localhost`); you don't
+  configure anything for them. A plain `http://` address is allowed only on your own network.
+- **The web clipper** (Chrome, Firefox): signs in at `https://<DOMAIN>` with OAuth and can only
+  list databases and add rows ([clipper guide](clipper.md)).
 - **On a desktop:** open **Sync** in the sidebar and enter `https://<DOMAIN>` (see the
   [desktop guide](desktop.md#sync)). The desktop and the calendar refuse a plain `http://`
   address unless the server is on the same computer (`localhost`, `127.0.0.1`), so a test

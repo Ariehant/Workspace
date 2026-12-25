@@ -7,7 +7,7 @@ as events, through the Workspace server's public `/v1` API. The plan it follows 
 Status: **v1.0** (three milestones). It connects to Workspace and shows chosen databases' rows as
 events (day, week, 2–6 days, month and agenda), edits them (drag to create, move and resize, the
 event panel, delete with Undo), notifies before events, and has a tray icon. Edits are sent in
-the background and queued while offline. Packaged as `.deb`, AppImage and a Windows installer.
+the background and queued while offline. Packaged as `.deb`, AppImage, a Windows installer and a universal macOS `.dmg`.
 The user guide is [docs/calendar-app/README.md](../../docs/calendar-app/README.md).
 
 ## Develop
@@ -19,6 +19,7 @@ pnpm --filter @workspace/calendar build
 xvfb-run -a pnpm --filter @workspace/calendar test:e2e   # end-to-end, on the built app
 pnpm --filter @workspace/calendar package:linux          # .deb and AppImage in dist/
 pnpm --filter @workspace/calendar package:win            # the NSIS installer (on Windows)
+pnpm --filter @workspace/calendar package:mac            # the universal .dmg (on a Mac)
 ```
 
 `--smoke-test` starts the app on a throwaway data folder, loads the window and quits (CI runs it

@@ -62,6 +62,9 @@ function deviceName(): string {
   return 'Phone';
 }
 
+/** How long Connect waits for the server to answer. */
+const CONNECT_TIMEOUT_MS = 10_000;
+
 /**
  * The phone apps' first screen: which server to connect to. Checks it answers like a
  * Workspace server before going on to sign in.
@@ -77,9 +80,12 @@ export function ConnectServer({ onConnected }: { onConnected(): void }) {
     setError(null);
     try {
       const server = normalizeServer(address);
-      const response = await fetch(`${server}/api/auth/config`, { credentials: 'omit' }).catch(
-        () => null,
-      );
+      // A request that never answers (a wrong address that swallows packets, a network that's
+      // waking up) shouldn't leave Connect spinning: give up after a while and say so.
+      const response = await fetch(`${server}/api/auth/config`, {
+        credentials: 'omit',
+        signal: AbortSignal.timeout(CONNECT_TIMEOUT_MS),
+      }).catch(() => null);
       const config = response?.ok
         ? ((await response.json().catch(() => null)) as { signup?: unknown } | null)
         : null;

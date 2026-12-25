@@ -11,6 +11,8 @@ No account, no tracking, no AI built in: connect the AI app you already use, if 
 
 [![Download for Windows](https://img.shields.io/badge/Download-Windows%2010%20%7C%2011-0078D4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Ariehant/Workspace/releases)
 [![Download for Ubuntu](https://img.shields.io/badge/Download-Ubuntu%2024.04%2B-E95420?style=for-the-badge&logo=ubuntu&logoColor=white)](https://github.com/Ariehant/Workspace/releases)
+[![Download for macOS](https://img.shields.io/badge/Download-macOS%2012%2B-000000?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/Ariehant/Workspace/releases)
+[![Download for Android](https://img.shields.io/badge/Download-Android%208%2B-34A853?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Ariehant/Workspace/releases)
 
 [![Latest release](https://img.shields.io/github/v/release/Ariehant/Workspace?include_prereleases&sort=semver&label=release)](https://github.com/Ariehant/Workspace/releases)
 [![CI](https://github.com/Ariehant/Workspace/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/Ariehant/Workspace/actions/workflows/ci.yml?query=branch%3Amain)
@@ -34,8 +36,13 @@ No account, no tracking, no AI built in: connect the AI app you already use, if 
   Calendar, CalDAV accounts (Nextcloud, Fastmail, iCloud) and subscribed calendars.
 - **Your own server** (optional) syncs your computers, lets your team work together in real
   time, publishes pages to the web, and serves the same app in a browser.
+- **On your phone,** the Android and iOS apps open your server's workspace, keep what you've
+  opened for when you're offline, and take **Share → Workspace** from other apps. The browser
+  works on a phone too.
 
-Both apps run on **Windows 10 and 11** and **Ubuntu 24.04 and later**, and update themselves.
+Both apps run on **Windows 10 and 11**, **Ubuntu 24.04 and later** and **macOS 12 and later**
+(one download for Intel and Apple Silicon), and update themselves (on a Mac, they tell you when a
+new version is out). The phone app needs **Android 8** or **iOS 16** and later.
 
 ## What it does
 
@@ -107,7 +114,8 @@ page, **row and field permissions** (people see only the rows assigned to them, 
 fields you hide, enforced by the server), **encrypted teamspaces** (pages sealed on members'
 devices: your server stores only what it can't read), live cursors, comments and suggested edits, an inbox for mentions and reminders (and your
 Gmail and Outlook accounts, together or one at a time), and pages published to the web. Sign in with a password or your organisation's single sign-on. The same
-workspace opens in a browser, and edits made offline merge cleanly when you're back.
+workspace opens in a browser and in the [phone apps](docs/mobile.md), and edits made offline
+merge cleanly when you're back.
 
 <table>
 <tr>
@@ -168,8 +176,10 @@ once, reads a page only when you click it, and sends what you save to your serve
 ### Made for your computer
 
 - **In the tray:** today's events and reminders, a summary of the day, and it can start at login.
-- **Quick capture:** `Ctrl+Alt+N` from any app adds a page or a database row.
-- **App lock:** Windows Hello, your Ubuntu password or a PIN.
+- **Quick capture:** `Ctrl+Alt+N` (`⌥⌘N` on a Mac) from any app adds a page or a database row.
+- **App lock:** Windows Hello, Touch ID, your Ubuntu password or a PIN.
+- **On a Mac:** the menu bar, ⌘ shortcuts, the Dock menu, and your sign-in kept in the
+  Keychain.
 - **Linked files:** CAD models, datasets and recordings linked from a folder, not copied, with
   previews for images, PDFs, Word and Excel.
 - **Quick find** (`Ctrl+K`) across every title and paragraph, tags, page history, backlinks,
@@ -277,7 +287,7 @@ The first account becomes the admin. Single sign-on, email, S3 storage and backu
 
 The [getting started guide](docs/getting-started.md) is a short tour. In brief:
 
-1. **Write.** **New page** (`Ctrl+N`), then type. `/` opens every block and command.
+1. **Write.** **New page** (`Ctrl+N`; on a Mac, `⌘` wherever this says `Ctrl`), then type. `/` opens every block and command.
 2. **Organise.** Nest pages in the sidebar, star favorites, and start a database with
    `/database` or from a template in the **Templates** gallery.
 3. **Bring your work.** **Import** asks where it's from: Notion (your whole workspace, through
@@ -293,12 +303,16 @@ The [getting started guide](docs/getting-started.md) is a short tour. In brief:
 | [Getting started](docs/getting-started.md)           | A tour of the basics                                       |
 | [Desktop guide](docs/desktop.md)                     | Installing, importing, the tray, backups and where data is |
 | [Workspace Calendar](docs/calendar-app/README.md)    | Connecting calendars, views, notifications                 |
+| [On a phone](docs/mobile.md)                         | The Android and iOS apps, and the phone browser            |
+| [Web clipper](docs/clipper.md)                       | Saving web pages into a database from Chrome or Firefox    |
 | [Self-hosting](docs/self-hosting.md)                 | Running your own server                                    |
 | [AI agents](docs/agents.md)                          | Connecting ChatGPT, Claude and other AI apps               |
 | [Integrations](docs/integrations.md)                 | Google Workspace, Microsoft 365, GitHub, Slack and more    |
 | [API](docs/api.md)                                   | The Notion-compatible API, for your own scripts            |
+| [Permissions](docs/permissions.md)                   | Who sees which rows and fields of a database               |
+| [Encrypted teamspaces](docs/encryption.md)           | Pages your server stores but can't read                    |
 | [Security](docs/security.md) · [Privacy](PRIVACY.md) | How your data is protected                                 |
-| [Uninstall](docs/uninstall.md)                       | Removing everything from Ubuntu in one command             |
+| [Uninstall](docs/uninstall.md)                       | Removing the apps, a server and their data                 |
 | [All docs](docs/README.md)                           | Everything else                                            |
 
 Found a bug or have an idea? [Open an issue](https://github.com/Ariehant/Workspace/issues).

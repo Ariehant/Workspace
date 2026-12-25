@@ -67,13 +67,14 @@ own hash before keeping it.
 
 ## Where things are kept
 
-| Where             | What's kept                                                                                    |
-| ----------------- | ---------------------------------------------------------------------------------------------- |
-| The server        | Sealed changes and files, who holds which key (sealed to each device), devices' public keys    |
-| Desktop app       | The device's secret in the system keyring; the local hub holds teamspace keys in memory only   |
-| Local hub's copy  | Pages and attachments readable, as for every teamspace (this computer is one of your devices)  |
-| Web app (browser) | The device's secret in the site's storage, encrypted by a browser key that can't be exported   |
-| Browser's offline | Nothing from encrypted teamspaces: their pages stay in memory, so they need the server to open |
+| Where             | What's kept                                                                                      |
+| ----------------- | ------------------------------------------------------------------------------------------------ |
+| The server        | Sealed changes and files, who holds which key (sealed to each device), devices' public keys      |
+| Desktop app       | The device's secret in the system keyring; the local hub holds teamspace keys in memory only     |
+| Local hub's copy  | Pages and attachments readable, as for every teamspace (this computer is one of your devices)    |
+| Web app (browser) | The device's secret in the site's storage, encrypted by a browser key that can't be exported     |
+| Browser's offline | Nothing from encrypted teamspaces: their pages stay in memory, so they need the server to open   |
+| Phone apps        | As the web app: the device's secret in the app's own storage, under a key that can't be exported |
 
 Signing out (or switching server) forgets the device. Signing in again makes a new one, which a
 teammate's device hands the keys to.

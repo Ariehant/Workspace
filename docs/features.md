@@ -1,8 +1,8 @@
 # Features
 
 Everything Workspace does today, area by area. The parity target with Notion (and what's out of
-scope) is in [PLAN.md](PLAN.md#3-feature-inventory-parity-target-ai-excluded); what's still
-planned is in [PHASE7.md](PHASE7.md).
+scope) is in [PLAN.md](PLAN.md#3-feature-inventory-parity-target-ai-excluded); what's next for
+the phone apps is in [the phone guide](mobile.md#whats-next).
 
 **Contents:** [Pages and the editor](#pages-and-the-editor) ·
 [Databases](#databases) · [Workspace and navigation](#workspace-and-navigation) ·
@@ -199,10 +199,11 @@ Database" on an empty page).
 - **In the tray** (desktop): the app keeps running with its windows closed, so reminders, sync
   and automations go on. The tray lists today's events and reminders, and opens them. It can
   start at login, without a window, and show a summary of the day at a time you choose.
-- **Quick capture** (desktop): `Ctrl+Alt+N` from any app, the tray or `workspace-app --capture`
+- **Quick capture** (desktop): `Ctrl+Alt+N` (`⌥⌘N` on a Mac) from any app, the tray or `workspace-app --capture`
   opens a small window that adds a page, or a row to a database you pick.
 - **App lock** (desktop): Workspace locks at start, when the computer locks or sleeps, or after
-  minutes away, and unlocks with Windows Hello, your Ubuntu password or a PIN for Workspace.
+  minutes away, and unlocks with Windows Hello, Touch ID, your Ubuntu password or a PIN for
+  Workspace.
   While locked, nothing of the workspace is on screen, in the tray or in notifications.
 - **`workspace://page/…` links** open pages and blocks, including from other apps.
 - **Backlinks** under every page title, and **page history** with preview and restore.
@@ -311,6 +312,11 @@ These need the [self-hosted server](self-hosting.md).
   is away. Each account's copy is its own: someone else signing in on that browser doesn't see
   it, and signing out deletes it, in every tab at once. It exports Markdown & CSV and HTML (made
   by the server) and PDF (through the browser's print); import and backups are desktop features.
+- **On a phone:** below 640 px wide the web app has a phone layout (the sidebar as a drawer,
+  touch-sized menus, clear of notches). The **Android and iOS apps** are the same app connected
+  to your server with a token kept in the Keystore or Keychain, with the same offline cache, the
+  back button on Android, and **Share → Workspace** for text and links from other apps. See the
+  [phone guide](mobile.md).
 - **Server search** over everything you can read, and server-side page history and backlinks,
   so the web app has them too.
 
@@ -513,7 +519,13 @@ The [integrations guide](integrations.md) has the details.
 
 ## Packaging
 
-- `.deb` and AppImage packages for Ubuntu 24.04 and later; the `.deb` includes an AppArmor
-  profile for Chromium's sandbox. See the [desktop guide](desktop.md).
+- **Ubuntu 24.04 and later:** `.deb`, AppImage, Snap and Flatpak; the `.deb` includes an
+  AppArmor profile for Chromium's sandbox. **Windows 10 and 11:** an installer (NSIS) for your
+  user. **macOS 12 and later:** one universal `.dmg` for Intel and Apple Silicon. The calendar
+  comes as a `.deb`, an AppImage, a Windows installer and a `.dmg`. See the
+  [desktop guide](desktop.md).
+- **Phones:** an Android `.apk` (Android 8 and later) in each release; the iOS app is built with
+  Xcode ([phone guide](mobile.md)).
+- **The web clipper** as a `.zip` for Chrome and Firefox ([clipper guide](clipper.md)).
 - The server as a Docker image, with a Compose stack behind Caddy. See the
   [self-hosting guide](self-hosting.md).

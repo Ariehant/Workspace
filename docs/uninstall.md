@@ -1,8 +1,8 @@
 # Uninstall
 
-One command removes all of Workspace from an Ubuntu computer: the Workspace app, Workspace
+On Ubuntu, one command removes all of Workspace from the computer: the Workspace app, Workspace
 Calendar, a server on this computer, and everything they keep. Nothing to look up, nothing left
-behind.
+behind. Windows, a Mac, a phone and the web clipper are [further down](#on-windows).
 
 > **It deletes your workspaces.** Your notes, databases, files and calendars, and the database of
 > a server on this computer, go too, and can't be brought back. Back up first (click
@@ -85,3 +85,16 @@ A server set up on this computer runs in Docker Desktop: remove it first, with i
 containers and volumes in Docker Desktop), then `workspace-app`, which holds its settings. Your sign-in
 to a server is in the Keychain as "Workspace Safe Storage": delete it in Keychain Access if you
 like.
+
+## On a phone
+
+Uninstall the Workspace app as you would any app (Android: press and hold it → **Uninstall**;
+iPhone: press and hold it → **Remove App** → **Delete App**). Its sign-in and what it kept for
+offline use go with it. Your pages stay on your server. To end the phone's session on the server
+too, sign out in the app before you uninstall it.
+
+## The web clipper
+
+Remove **Workspace Clipper** from the browser's extensions (Chrome: `chrome://extensions`;
+Firefox: **Add-ons and themes**), and disconnect it in **Settings → Integrations** if it's still
+listed there.

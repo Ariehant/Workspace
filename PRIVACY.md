@@ -1,6 +1,7 @@
 # Privacy policy
 
-_Workspace and Workspace Calendar, desktop apps. Last updated: 26 November 2026._
+_Workspace and Workspace Calendar (desktop apps), the Workspace phone apps (Android, iOS) and
+the Workspace web clipper. Last updated: 25 December 2026._
 
 **In short: your data stays on your computer, and on servers you choose to connect. Nothing is
 sent to us.**
@@ -12,6 +13,12 @@ sent to us.**
   or your organization run.
 - **Sign-ins** (to a Workspace server, Google, a CalDAV server) are stored on your computer,
   encrypted with your system's keyring where there is one.
+- **The phone apps** keep your sign-in to your Workspace server in the phone's Android Keystore
+  or iOS Keychain, and a copy of the pages you open for when you're offline. They talk only to
+  the server you enter. Sharing to Workspace from another app sends only what you share, to that
+  server.
+- **The web clipper** reads a web page only when you click it, and sends only what you choose to
+  save, to your Workspace server. Its sign-in can only list databases and add rows.
 - **Logs** (Workspace Calendar) are on your computer. They never contain tokens or the contents
   of your events.
 - **No analytics, no tracking, no advertising.** The apps don't send usage data anywhere.
@@ -25,8 +32,8 @@ If you choose to connect a Google account:
 - **Workspace Calendar** asks to see your list of calendars and to read and change their
   events. It shows them, and sends the changes you make. It keeps a copy of the events you chose
   on your computer, so it works offline.
-- **Workspace** doesn't sign in to Google itself. Google Drive is one of your server's
-  integrations: you connect your own account there, and your server talks to Google for you
+- **Workspace** doesn't sign in to Google itself. Google's apps (Drive, Gmail, Docs, Sheets,
+  Slides, Calendar, Chat and Tasks) are your server's integrations: you connect your own account there, and your server talks to Google for you
   (see the [integrations guide](docs/integrations.md)).
 - Data from Google goes only between your computer and Google. It isn't sent to the developers
   or to anyone else, isn't used for advertising, and isn't used to train any model.

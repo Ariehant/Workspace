@@ -126,7 +126,10 @@ test('the phone app connects to a server, signs in with a token and syncs', asyn
   await page.getByRole('button', { name: 'Add a page to Robotics lab' }).click();
   await page.getByLabel('Page title').fill('From the phone');
   await page.getByLabel('Page title').press('Enter');
+  // Enter moves to the page's text; typing before it gets there goes into the title.
+  await expect(page.getByTestId('page-editor')).toBeFocused();
   await page.keyboard.type('Torque limits checked.');
+  await expect(page.getByTestId('page-editor')).toContainText('Torque limits checked.');
 
   // It reached the server: the same person, in a browser on the server's own page, sees it.
   const computer = await browser.newContext({ viewport: { width: 1280, height: 800 } });
