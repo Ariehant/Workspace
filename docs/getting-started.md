@@ -2,7 +2,8 @@
 
 A short tour for your first hour with Workspace: pages, databases, finding things, bringing your
 documents in, and working with other people. Everything here works offline in the desktop app;
-the parts about other people need the [server](self-hosting.md).
+the parts about other people need the [server](self-hosting.md). On a Mac, use `⌘` wherever
+this says `Ctrl` (and `⌥` for `Alt`).
 
 ## Pages and blocks
 
@@ -48,9 +49,15 @@ the parts about other people need the [server](self-hosting.md).
 - **Home** (in the sidebar): the pages you visited last, reminders coming up and the pages
   edited last.
 - **People** (in the sidebar): everyone in the workspace, and the pages each one made.
+- **My tasks** (in the sidebar): the rows assigned to you in every database, by due date:
+  Overdue, Today, Next 7 days, Later and No date.
 - **Quick find:** `Ctrl+K`. It searches titles and content. The filters under it narrow it:
   titles only, a section, when it was edited, who created it; and it sorts by best match, last
   edited or created.
+- **Search in this page:** `Ctrl+Shift+F` (or the page's `···` menu) searches only the page and
+  everything inside it.
+- **Several pages at once:** Shift+click pages in the sidebar, then move, tag, duplicate or trash
+  them together from the bar at the bottom.
 - **Back and forward:** `Alt+←` and `Alt+→`. **Tabs:** `Ctrl+T` and `Ctrl+click`. A second window:
   `Ctrl+Shift+N`.
 - **Backlinks** under a page's title list the pages that link to it, and **Page history** (in the
@@ -95,8 +102,9 @@ These need a Workspace server: yours, or one someone runs for you
    inbox and share it in one click.
 4. **Work together:** see who's on a page and where their cursor is, comment on text or the whole
    page, `@`-mention people, and follow what's new in the **Inbox**.
-5. **Elsewhere:** the same workspace in a browser at the server's address, and pages published
-   to the web from **Share → Publish**.
+5. **Elsewhere:** the same workspace in a browser at the server's address (with a phone layout
+   on a phone), in the [Android and iOS apps](mobile.md), and pages published to the web from
+   **Share → Publish**.
 
 ## With an AI app
 
@@ -119,3 +127,7 @@ Pages can hold text written by others, so choose **Read only** when that's enoug
 - [Running the server](self-hosting.md): Docker Compose, sign-in, email, storage, backups.
 - [The API](api.md): integrations with Notion's SDK, and webhooks.
 - [AI agents](agents.md): connecting ChatGPT, Claude, Gemini and others.
+- [On a phone](mobile.md): the Android and iOS apps, and the phone browser.
+- [The web clipper](clipper.md): saving web pages into a database.
+- [Permissions](permissions.md): who sees which rows and fields of a database.
+- [Encrypted teamspaces](encryption.md): pages your server stores but can't read.

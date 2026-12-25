@@ -1,6 +1,6 @@
 # Workspace on a phone
 
-Workspace works on a phone in two ways:
+Workspace works on a phone in three ways:
 
 - **In the phone's browser.** Open your server's address, as on a computer. Below 640 px wide the
   layout changes for a phone (see below). Nothing to install.
@@ -11,7 +11,7 @@ Workspace works on a phone in two ways:
   **Share → Workspace**. Until the project has an Apple Developer account you build it yourself
   with Xcode on a Mac ([below](#the-ios-app)).
 
-Either way the phone is a client of **your server**: what you write is kept on the phone too
+Each way, the phone is a client of **your server**: what you write is kept on the phone too
 (the same offline cache as the web app) and sent when it's back online. There's no phone-only
 workspace.
 
@@ -35,8 +35,8 @@ On a screen narrower than 640 px:
 - **The keyboard.** When the on-screen keyboard opens, the page shrinks to the space above it
   (`interactive-widget=resizes-content`) instead of sliding under it.
 
-Not done yet (they come with the apps): menus as bottom sheets, a formatting bar above the
-keyboard, and a list layout for database tables (tables scroll sideways for now).
+Not done yet: menus as bottom sheets, a formatting bar above the keyboard, and a list layout for
+database tables (tables scroll sideways for now).
 
 ## How the apps connect
 
@@ -57,6 +57,11 @@ across that, so the apps sign in like the desktop app does, with a token.
 
 **Change server** on the sign-in screen goes back to step 1. Signing out forgets the token but
 keeps the server's address.
+
+**Encrypted teamspaces** open in the apps as in a browser, when the secure core (its WASM) is
+built into the app: the phone becomes one of your devices, and a teammate's device hands it the
+keys ([encrypted teamspaces](encryption.md)). An app built without the secure core doesn't show
+them.
 
 ### What the server allows
 

@@ -74,6 +74,8 @@ The local hub on a desktop listens on `127.0.0.1` only and checks its token befo
 
 The Android and iOS apps load the web app from `https://localhost` and `capacitor://localhost`, so
 they're another origin than the server, and sign in with a token ([how](mobile.md#how-the-apps-connect)).
+The app keeps that token in the Android Keystore or the iOS Keychain, not in the web view's
+storage, and forgets it when you sign out (which also ends the session on the server).
 
 - **CORS** is answered only for those two origins, and never with credentials: a request from
   them is authenticated by its `Authorization` header alone, and a cookie it carries is ignored.
@@ -89,7 +91,8 @@ they're another origin than the server, and sign in with a token ([how](mobile.m
   to the file as for anyone, and only when no token header is sent. Keys can end up in logs or
   history like any URL, hence the short life and the narrow use.
 - Both endpoints take only a token (`400 bearer_only`), so a cookie-signed page can't get a ticket
-  or a key, and their sessions are `mobile` ones (180 days, renewed as they're used).
+  or a key, and their sessions are `mobile` ones (180 days, renewed as they're used), listed as
+  phone sessions.
 
 ## On this computer (localhost)
 
@@ -125,6 +128,17 @@ they're another origin than the server, and sign in with a token ([how](mobile.m
   the hub, not the app's config, decides each app's access, from the list in Settings.
 - **Known limit:** prompt injection. An app reading a page may follow instructions someone wrote
   in it. The consent page says so; Read only limits what such instructions can do.
+
+## The web clipper
+
+- The clipper signs in with OAuth 2.1 and PKCE, like AI apps, but its token is held to the
+  clipper's routes (`/api/clip`): it can list the databases the person can add rows to, read
+  their properties and add rows, and nothing else (no reading pages, no search, no edits).
+- `/api/clip` answers CORS only for browser-extension origins (`chrome-extension://`,
+  `moz-extension://`), takes the token, never cookies, and is rate limited.
+- In the browser it asks only for `activeTab`: it reads a page when you click it, and sends what
+  you save to your server only. Disconnect it in Settings → Integrations, or **Sign out** in it.
+  Details in the [clipper guide](clipper.md).
 
 ## Integrations (other apps' MCP servers)
 
@@ -188,8 +202,8 @@ context, Quick find, buttons and automations ([integrations guide](integrations.
   that came with a document is held until someone allows it
   ([features](features.md#automations-and-forms)).
 - **The app lock** (off until turned on) hides Workspace behind a lock screen until you unlock
-  it with the computer's sign-in (Windows Hello; your Linux password through polkit, with the
-  `.deb`) or Workspace's own PIN. The PIN is kept as a salted scrypt hash. After 5 wrong tries,
+  it with the computer's sign-in (Windows Hello; Touch ID on a Mac; your Linux password through
+  polkit, with the `.deb`) or Workspace's own PIN. The PIN is kept as a salted scrypt hash. After 5 wrong tries,
   each further try waits 30 seconds, then twice as long each time, across restarts. Changing or
   turning off the lock needs an unlock first. While locked, the window holds only the lock
   screen, not the page, and notifications and the tray show no titles.

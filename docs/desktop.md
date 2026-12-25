@@ -29,7 +29,7 @@ The installer isn't signed yet, so SmartScreen may say "Windows protected your P
 **Updates:** the installed app updates itself, like the AppImage: it downloads a new version in
 the background and offers **Restart to update** in the sidebar (turn that off, or check now, in
 Workspace menu → About Workspace). Your data stays as it is. Installed from a release candidate
-(`1.0.0-rc.1`), it gets the next candidates and releases; installed from a release, releases
+(`1.0.0-rc.2`), it gets the next candidates and releases; installed from a release, releases
 only.
 
 ### Ubuntu and other Linux desktops
@@ -448,8 +448,9 @@ Open **Sync** in the sidebar (or File → Sync…) and enter your server's addre
 password or single sign-on, then upload this workspace or use one from the server.
 
 **No server yet?** Choose **Set up a server on this computer** under the address. Workspace gets
-Docker ready (on Linux it installs or starts it after asking for your password; on Windows,
-install [Docker Desktop](https://www.docker.com/products/docker-desktop/) first), downloads the
+Docker ready (on Linux it installs or starts it after asking for your password; on Windows and
+on a Mac, install [Docker Desktop](https://www.docker.com/products/docker-desktop/) first; on a
+Mac, Workspace opens it when it isn't running), downloads the
 server, starts it at `http://localhost:3000` and waits until it answers. Then you create its
 admin account and upload this workspace. It starts again with your computer; once it's set up,
 the same button reads **Use the server on this computer**. A server on a domain, for your other
@@ -612,14 +613,15 @@ what's on today. These settings are in **Settings → This computer**.
 
 - **Keep running in the tray when its windows are closed** (on by default). Reminders, sync and
   automations go on in the background. The tray icon (the notification area on Windows, the
-  top bar on Ubuntu) lists today's events (database rows dated today) and reminders, soonest
+  top bar on Ubuntu, the menu bar on a Mac) lists today's events (database rows dated today) and reminders, soonest
   first, with the next one in its tooltip: "3 today · next: Stand-up 10:00". Click an item to
   open its page. The menu also has **Open Workspace**, **Quick Capture…**, **Sync Now** and
   **Pause Sync** (on a synced workspace), the server on this computer's status with **Start
   Server** or **Stop Server** (once it's set up), and **Quit Workspace**. File → Quit quits too. The first time you close the
   last window, a notification says the app is still running.
 - **Start Workspace when you sign in to this computer** (off by default). It starts in the
-  tray, without a window. On Windows it's a login item. On Linux it's
+  tray, without a window. On Windows and on a Mac it's a login item (on a Mac,
+  System Settings → General → Login Items lists it). On Linux it's
   `~/.config/autostart/workspace-app.desktop`, which points at the AppImage when you use one.
   The Snap and the Flatpak can't add themselves: add Workspace in your system's Startup
   Applications instead.
@@ -641,7 +643,7 @@ in its other properties later. It remembers where the last one went.
 
 Open it with:
 
-- the shortcut **`Ctrl+Alt+N`**, from any app. Change it or turn it off in Settings → This
+- the shortcut **`Ctrl+Alt+N`** (**`⌥⌘N`** on a Mac), from any app. Change it or turn it off in Settings → This
   computer, which also says when another app already has it;
 - **Quick Capture…** in the tray, or in the File menu;
 - the command `workspace-app --capture` (Settings shows the exact one for your install, with
@@ -792,3 +794,11 @@ with its own date or number format keeps it.
   Choose **More info**, then **Run anyway**.
 - **Windows: no notifications** from automations or reminders: check **Settings → System →
   Notifications** for Workspace, and that Focus (Do not disturb) is off.
+- **Mac: "Workspace can't be opened because Apple cannot check it"**: the app isn't signed by
+  Apple yet. Right-click it in Applications and choose **Open** (see [On a Mac](#on-a-mac)).
+- **Mac: it asks for your Keychain password after an update**: while the app isn't signed, macOS
+  sees each version as a new app. Choose **Always Allow**.
+- **Mac: no notifications**: check **System Settings → Notifications → Workspace**, and that a
+  Focus isn't on.
+- **Mac: main-process errors:** run `/Applications/Workspace.app/Contents/MacOS/Workspace` from
+  Terminal to see its log.

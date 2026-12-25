@@ -24,7 +24,7 @@ the end-to-end tests on a machine without a display, use `xvfb-run`.
 ## Where things are
 
 [Developing Workspace](docs/development.md#architecture) has a map of the packages. In short: `apps/` are the things
-you run (desktop, server, web), `packages/` are the libraries they share, and `infra/` deploys
+you run (desktop, calendar, server, web, the phone apps in `mobile`, and the browser `clipper`), `packages/` are the libraries they share, and `infra/` deploys
 the server. The design and the reasons behind it are in [docs/PLAN.md](docs/PLAN.md), and each
 phase's plan and notes (what changed from the plan, and why) are in `docs/PHASE*.md`.
 
@@ -62,6 +62,11 @@ pnpm --filter @workspace/web build
 xvfb-run -a pnpm test:e2e
 pnpm test:e2e:web
 ```
+
+If you changed the phone apps (`apps/mobile`, or the web app's app build), CI runs them on an
+Android emulator and an iOS Simulator; to run them yourself, see
+[Building the apps](docs/mobile.md#building-the-apps). A change to the web app's app build is
+covered here too by `apps/web/e2e/phone.spec.ts` (`pnpm --filter @workspace/web build:app` first).
 
 ## Performance
 
@@ -191,8 +196,10 @@ README_SHOTS=../../docs/images xvfb-run -a -s "-screen 0 1920x1080x24" \
   npx playwright test e2e/readme-shots.spec.ts
 ```
 
-The comments, automations and API screenshots come from the end-to-end tests that cover those
-features (`WORKSPACE_SHOTS=<dir>` saves their screenshots).
+The comments, automations, API, permissions and My tasks screenshots come from the end-to-end
+tests that cover those features (`WORKSPACE_SHOTS=<dir>` saves their screenshots). The clipper's
+popup (`clipper-popup.png`) comes from `apps/web/e2e/clipper.spec.ts` with
+`README_SHOTS=<dir>`.
 
 ## Links
 
