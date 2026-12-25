@@ -108,6 +108,17 @@ final class AppUITests: XCTestCase {
         return value == element.placeholderValue ? "" : value
     }
 
+    /// Connect, then the sign-up form. On a cold Simulator WebKit's first request can hang until
+    /// the app gives up on it (10 s, then "No Workspace server answered"), so Connect is tried
+    /// again, a few times, while the form isn't there.
+    private func connect() {
+        for _ in 1...3 {
+            tap(button("Connect"))
+            if field("Name").waitForExistence(timeout: 30) { return }
+        }
+        waitFor(field("Name"))
+    }
+
     /// Taps a button once it can be used: a disabled one means something before it didn't take.
     private func tap(_ element: XCUIElement) {
         waitFor(element)
@@ -145,7 +156,7 @@ final class AppUITests: XCTestCase {
         // to restart its GPU process first).
         waitFor(field("Server address"), timeout: 120)
         type(server, into: field("Server address"))
-        tap(button("Connect"))
+        connect()
         type("Ada", into: field("Name"))
         type("ada@lab.io", into: field("Email"))
         typePassword("correct horse battery", into: field("Password"), enabling: button("Create account"))
