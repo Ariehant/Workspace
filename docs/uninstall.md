@@ -66,7 +66,9 @@ Docker itself stays, unless you add `--remove-docker`.
 
 Uninstall **Workspace** and **Workspace Calendar** from Settings → Apps. Your data stays in
 `%APPDATA%\workspace-app`, `%APPDATA%\Workspace`, `%APPDATA%\workspace-hub` and
-`%APPDATA%\Workspace Calendar`: delete those folders to remove it too.
+`%APPDATA%\Workspace Calendar`: delete those folders to remove it too. A server set up on this
+computer is in `%APPDATA%\workspace-app\server` (its database and attachments), so it goes with
+that folder; it stops when Workspace quits.
 
 ## On a Mac
 
@@ -80,9 +82,10 @@ rm -rf /Applications/Workspace.app "/Applications/Workspace Calendar.app"
 rm -rf ~/Library/Application\ Support/{workspace-app,Workspace,workspace-hub,"Workspace Calendar"}
 ```
 
-A server set up on this computer runs in Docker Desktop: remove it first, with its data
-(`docker compose -p workspace-local down --volumes` in Terminal, or delete the `workspace-local`
-containers and volumes in Docker Desktop), then `workspace-app`, which holds its settings. Your sign-in
+A server set up on this computer is in `workspace-app/server` (its database and attachments),
+so it goes with that folder; it stops when Workspace quits. (One set up in Docker Desktop by an
+older version: remove it first, with `docker compose -p workspace-local down --volumes` in
+Terminal, or delete the `workspace-local` containers and volumes in Docker Desktop.) Your sign-in
 to a server is in the Keychain as "Workspace Safe Storage": delete it in Keychain Access if you
 like.
 

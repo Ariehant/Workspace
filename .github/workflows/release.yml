@@ -190,6 +190,14 @@ jobs:
         env:
           WORKSPACE_NATIVE: required
       - name: 'Workspace and Workspace Calendar: NSIS installers'
+        # The built-in server is built here too, with the installed-app sign-in clients the
+        # server image has (docs/oauth-apps.md).
+        env:
+          BUILTIN_OAUTH_GOOGLE_CLIENT_ID: ${{ secrets.BUILTIN_OAUTH_GOOGLE_CLIENT_ID }}
+          BUILTIN_OAUTH_GOOGLE_CLIENT_SECRET: ${{ secrets.BUILTIN_OAUTH_GOOGLE_CLIENT_SECRET }}
+          BUILTIN_OAUTH_MICROSOFT_CLIENT_ID: ${{ secrets.BUILTIN_OAUTH_MICROSOFT_CLIENT_ID }}
+          BUILTIN_OAUTH_GITHUB_CLIENT_ID: ${{ secrets.BUILTIN_OAUTH_GITHUB_CLIENT_ID }}
+          BUILTIN_OAUTH_GITHUB_CLIENT_SECRET: ${{ secrets.BUILTIN_OAUTH_GITHUB_CLIENT_SECRET }}
         run: |
           pnpm --filter @workspace/desktop package:win
           pnpm --filter @workspace/calendar package:win
@@ -256,6 +264,12 @@ jobs:
           MAC_NOTARY_KEY: ${{ secrets.MAC_NOTARY_KEY }}
           APPLE_API_KEY_ID: ${{ secrets.MAC_NOTARY_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.MAC_NOTARY_ISSUER }}
+          # The built-in server's installed-app sign-in clients, as the server image has.
+          BUILTIN_OAUTH_GOOGLE_CLIENT_ID: ${{ secrets.BUILTIN_OAUTH_GOOGLE_CLIENT_ID }}
+          BUILTIN_OAUTH_GOOGLE_CLIENT_SECRET: ${{ secrets.BUILTIN_OAUTH_GOOGLE_CLIENT_SECRET }}
+          BUILTIN_OAUTH_MICROSOFT_CLIENT_ID: ${{ secrets.BUILTIN_OAUTH_MICROSOFT_CLIENT_ID }}
+          BUILTIN_OAUTH_GITHUB_CLIENT_ID: ${{ secrets.BUILTIN_OAUTH_GITHUB_CLIENT_ID }}
+          BUILTIN_OAUTH_GITHUB_CLIENT_SECRET: ${{ secrets.BUILTIN_OAUTH_GITHUB_CLIENT_SECRET }}
         run: |
           signing=()
           if [ -n "$CSC_LINK" ] && [ -n "$MAC_IDENTITY" ]; then

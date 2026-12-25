@@ -1,7 +1,8 @@
 /**
  * The server on this computer, on and off by itself (Settings → Sync → Server):
  *
- * - **With the computer:** Docker's restart policy (`LocalServer.setRestartPolicy`).
+ * - **With the computer:** Docker's restart policy (`LocalServer.setRestartPolicy`); the
+ *   built-in server starts when the app opens, and the app opens at login.
  * - **When the app opens / quits:** started at launch, stopped on a real quit (closing to the
  *   tray isn't quitting).
  * - **On a schedule:** on in the given hours of the given days, off outside them. Checked
@@ -87,7 +88,10 @@ export function scheduleStep(
 
 export interface ServerAutomationDeps {
   store: SqliteStore;
-  server: LocalServer;
+  server: Pick<LocalServer, 'isSetUp' | 'check' | 'control' | 'setRestartPolicy'> & {
+    /** The built-in server: whether it starts when the app opens ("with the computer"). */
+    startsWithApp?(): Promise<boolean>;
+  };
   /** The status changed (the tray shows it). */
   onStatus?(info: LocalServerInfo): void;
   now?(): Date;
@@ -128,7 +132,10 @@ export class ServerAutomation {
 
   /** At launch: start the server if it should, and check the schedule every minute. */
   start(): void {
-    if (this.get().startWithApp) void this.ensure('start');
+    void (async () => {
+      const builtin = (await this.deps.server.startsWithApp?.()) ?? false;
+      if (this.get().startWithApp || builtin) await this.ensure('start');
+    })();
     void this.tick();
     this.timer = setInterval(() => void this.tick(), 60_000);
   }

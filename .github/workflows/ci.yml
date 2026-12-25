@@ -465,6 +465,18 @@ jobs:
           if (-not (Test-Path (Join-Path $env:WORKSPACE_DATA_DIR 'workspace.db'))) {
             throw "The app didn't create its database"
           }
+          # The built-in server (the smoke test checks it's there, too).
+          if (-not (Test-Path "apps/desktop/dist/win-unpacked/resources/server/main.js")) {
+            throw "The built-in server wasn't packaged"
+          }
+      # The built-in server for real on Windows: PostgreSQL downloaded and checked, its database
+      # made (as an administrator, as the runner is), the server run against it, stopped and
+      # started again (src/main/builtin-server.it.test.ts).
+      - name: The built-in server, for real
+        run: pnpm --filter @workspace/desktop exec vitest run src/main/builtin-server.it.test.ts
+        env:
+          BUILTIN_SERVER_IT: '1'
+          BUILTIN_SERVER_RUNTIME: ${{ github.workspace }}\apps\desktop\build\server\vc
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: windows-installer
@@ -528,6 +540,13 @@ jobs:
             | tee smoke.log
           test -f "$WORKSPACE_DATA_DIR/workspace.db"
           grep -q 'smoke-test: secure core ok (addon)' smoke.log
+          grep -q 'smoke-test: built-in server bundled' smoke.log
+      # The built-in server for real on a Mac: PostgreSQL downloaded and checked, its database
+      # made, the server run against it, stopped and started again.
+      - name: The built-in server, for real
+        run: pnpm --filter @workspace/desktop exec vitest run src/main/builtin-server.it.test.ts
+        env:
+          BUILTIN_SERVER_IT: '1'
       - name: The Intel half runs too (Rosetta, on an Apple Silicon runner)
         run: |
           if [ "$(uname -m)" != arm64 ]; then

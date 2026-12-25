@@ -24,6 +24,9 @@ sent to us.**
 - **No analytics, no tracking, no advertising.** The apps don't send usage data anywhere.
 - **Updates:** the apps download update information and new versions from the project's GitHub
   releases. GitHub sees your IP address when they do; nothing else is sent.
+- **A server on this computer** (Windows and Mac): when you set one up, Workspace downloads
+  PostgreSQL once from the npm registry (`registry.npmjs.org`), which sees your IP address;
+  nothing else is sent. On Linux, the server's image comes from GitHub's container registry.
 
 ## Google user data
 

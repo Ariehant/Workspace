@@ -168,7 +168,13 @@ describe('config', () => {
     expect(problems({ SSH_PORT: '2222', ...relay, SSH_RELAY_KEY: '' })).toContain('SSH_RELAY_KEY');
     expect(problems({ SSH_PORT: '2222', ...relay, SSH_RELAY_REMOTE_PORT: '' })).toContain(
       'SSH_RELAY_REMOTE_PORT',
-    );
+    ); // Where it listens: every address, unless told this computer only (the desktop's relay).
+    expect(config.ssh?.host).toBe('0.0.0.0');
+    expect(
+      loadConfig({ DATABASE_URL: 'postgres://db/w', SSH_PORT: '2222', SSH_HOST: '127.0.0.1' }).ssh
+        ?.host,
+    ).toBe('127.0.0.1');
+    expect(problems({ SSH_PORT: '2222', SSH_HOST: '-oX y' })).toContain('SSH_HOST');
   });
 
   it('reads the mail server for invites', () => {

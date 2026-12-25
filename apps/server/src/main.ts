@@ -82,6 +82,14 @@ async function main(): Promise<void> {
   };
   process.on('SIGTERM', () => stop('SIGTERM'));
   process.on('SIGINT', () => stop('SIGINT'));
+  // Run by the desktop app (its built-in server): it asks this way, as Windows has no SIGTERM.
+  const parentPort = (process as { parentPort?: NodeJS.EventEmitter }).parentPort;
+  parentPort?.on('message', (event: { data?: unknown }) => {
+    if (event?.data === 'shutdown') stop('shutdown');
+  });
+  process.on('message', (message) => {
+    if (message === 'shutdown') stop('shutdown');
+  });
 }
 
 main().catch((error: unknown) => {

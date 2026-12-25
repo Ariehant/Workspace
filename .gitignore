@@ -15,3 +15,6 @@ perf-baseline.json
 
 # Native core (native/)
 target/
+
+# The built-in server's bundle, made when the Windows and macOS apps are packaged
+apps/desktop/build/server/

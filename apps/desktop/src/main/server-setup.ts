@@ -176,7 +176,7 @@ export function sshProblem(ssh: LocalServerSsh): string | null {
 }
 
 /** The VPS relay's settings in .env (`SSH_RELAY_KEY`s are OpenSSH keys' base64 bodies). */
-const RELAY_KEYS = [
+export const RELAY_KEYS = [
   'SSH_RELAY_ID',
   'SSH_RELAY_HOST',
   'SSH_RELAY_PORT',
@@ -201,14 +201,14 @@ export function stepOf(line: string): LocalServerProgress['step'] | null {
 
 // --- Running things ---------------------------------------------------------------------
 
-interface Run {
+export interface Run {
   code: number;
   /** The command wasn't found. */
   missing: boolean;
   output: string;
 }
 
-function run(
+export function run(
   command: string,
   args: string[],
   options: { onLine?(line: string): void; timeoutMs?: number } = {},
@@ -246,7 +246,7 @@ function run(
 }
 
 /** The first port from `from` that nothing on 127.0.0.1 listens on. */
-async function freePort(from: number): Promise<number> {
+export async function freePort(from: number): Promise<number> {
   for (let port = from; port < from + 50; port++) {
     const free = await new Promise<boolean>((resolve) => {
       const server = createServer();
@@ -258,7 +258,7 @@ async function freePort(from: number): Promise<number> {
   throw new Error(`No free port from ${from}`);
 }
 
-const lastLines = (output: string, n = 3) =>
+export const lastLines = (output: string, n = 3) =>
   output
     .split(/[\r\n]+/)
     .map((line) => line.trim())

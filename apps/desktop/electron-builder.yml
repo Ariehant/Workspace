@@ -87,6 +87,11 @@ win:
   target:
     - nsis
   icon: build/icon.png
+  # The built-in server (scripts/bundle-server.mjs: the server, the web app it serves, and the
+  # Visual C++ runtime for the PostgreSQL it downloads). Linux sets its server up in Docker.
+  extraResources:
+    - from: build/server
+      to: server
 
 nsis:
   artifactName: ${productName}-Setup-${version}.${ext}
@@ -151,6 +156,11 @@ mac:
   # The secure core addon is built universal already (build:native --addon --universal), so it's
   # the same file in the Intel and Apple Silicon builds; the universal merge keeps it as it is.
   x64ArchFiles: '**/native/ws_node.node'
+  # The built-in server (scripts/bundle-server.mjs): JavaScript and the web app, the same in
+  # both halves.
+  extraResources:
+    - from: build/server
+      to: server
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
   artifactName: ${productName}-${version}-mac-${arch}.${ext}

@@ -12,7 +12,17 @@ import {
 } from '@workspace/storage-local';
 import { unzipSync } from 'fflate';
 import { limitPermissions } from '@workspace/hub/permissions';
-import { BrowserWindow, Menu, app, nativeTheme, powerMonitor, session, shell } from 'electron';
+import {
+  BrowserWindow,
+  Menu,
+  app,
+  nativeTheme,
+  net,
+  powerMonitor,
+  session,
+  shell,
+  utilityProcess,
+} from 'electron';
 import { ipcHandle } from './ipc-guard';
 import { IPC, type ThemeSource } from '../shared/ipc';
 import { createAutomations } from './automations';
@@ -26,6 +36,7 @@ import { registerImport } from './import';
 import { TeammatesSshControl } from './teammates-ssh';
 import { ServerAutomation } from './server-auto';
 import { LocalServer } from './server-setup';
+import { BuiltinServer, serverEngine, type ServerChild } from './builtin-server';
 import { localUserId, registerIpc } from './ipc';
 import { registerNotifications } from './notifications';
 import { registerPresence } from './presence';
@@ -374,6 +385,18 @@ function onRendererReady(): void {
     app.exit(1);
     return;
   }
+  // Windows and macOS: the built-in server is in the package (scripts/bundle-server.mjs).
+  if (app.isPackaged && process.platform !== 'linux') {
+    const needed = ['main.js', 'package.json', join('web', 'index.html')];
+    if (process.platform === 'win32') needed.push(join('vc', 'vcruntime140.dll'));
+    const missing = needed.filter((file) => !existsSync(join(serverResources, file)));
+    if (missing.length) {
+      console.error(`smoke-test: the built-in server is missing ${missing.join(', ')}`);
+      app.exit(1);
+      return;
+    }
+    console.log('smoke-test: built-in server bundled');
+  }
   console.log('smoke-test: ok');
   app.quit();
 }
@@ -423,18 +446,87 @@ registerImport({
     : undefined,
 });
 registerSyncIpc(sync);
-// Settings → Sync: "Set up a server on this computer".
-const localServer = new LocalServer({
-  dir: join(dataDir, 'server'),
-  version: app.getVersion(),
-  docker: process.env.WORKSPACE_DOCKER,
-  owner: process.getuid && process.getgid ? `${process.getuid()}:${process.getgid()}` : undefined,
-  emit: (progress) => {
-    for (const window of BrowserWindow.getAllWindows()) {
-      if (!window.isDestroyed()) window.webContents.send(IPC.localServerProgress, progress);
-    }
-  },
-});
+// Settings → Sync: "Set up a server on this computer". In Docker on Linux; built into the app
+// on Windows and macOS (unless set up there with Docker before).
+const serverDir = join(dataDir, 'server');
+const emitServerProgress = (progress: unknown) => {
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (!window.isDestroyed()) window.webContents.send(IPC.localServerProgress, progress);
+  }
+};
+/** The server program and the web app it serves: in the app's resources, or apps/ in dev. */
+const serverResources = app.isPackaged
+  ? join(process.resourcesPath, 'server')
+  : join(app.getAppPath(), '..', 'server', 'dist');
+const localServer =
+  serverEngine(
+    process.platform,
+    (() => {
+      try {
+        return readFileSync(join(serverDir, '.env'), 'utf8');
+      } catch {
+        return '';
+      }
+    })(),
+    process.env.WORKSPACE_SERVER_ENGINE,
+  ) === 'builtin'
+    ? new BuiltinServer({
+        dir: serverDir,
+        emit: emitServerProgress,
+        serverScript: join(serverResources, 'main.js'),
+        webDir: app.isPackaged
+          ? join(serverResources, 'web')
+          : join(app.getAppPath(), '..', 'web', 'dist'),
+        runtimeDir: app.isPackaged ? join(serverResources, 'vc') : null,
+        spawnServer: forkServer,
+        // Chromium's network stack first, so the computer's proxy settings apply; Node's if that
+        // can't connect.
+        fetch: async (input, init) => {
+          const chromium = new AbortController();
+          const connecting = setTimeout(() => chromium.abort(), 20_000);
+          init?.signal?.addEventListener('abort', () => chromium.abort());
+          try {
+            const response = await net.fetch(input as string, { ...init, signal: chromium.signal });
+            clearTimeout(connecting);
+            return response;
+          } catch (error) {
+            clearTimeout(connecting);
+            if (init?.signal?.aborted) throw error;
+            return fetch(input, init);
+          }
+        },
+        openAtLogin: (openAtLogin) => {
+          if (process.platform !== 'linux') {
+            app.setLoginItemSettings({ openAtLogin, args: [HIDDEN_ARG] });
+          }
+        },
+      })
+    : new LocalServer({
+        dir: serverDir,
+        version: app.getVersion(),
+        docker: process.env.WORKSPACE_DOCKER,
+        owner:
+          process.getuid && process.getgid ? `${process.getuid()}:${process.getgid()}` : undefined,
+        emit: emitServerProgress,
+      });
+
+/** The built-in server's program, in a utility process of the app's own. */
+function forkServer(script: string, env: Record<string, string>): ServerChild {
+  const child = utilityProcess.fork(script, [], {
+    env: { ...process.env, ...env },
+    stdio: 'pipe',
+    serviceName: 'Workspace server',
+  });
+  return {
+    stop: () => child.postMessage('shutdown'),
+    kill: () => void child.kill(),
+    onExit: (listener) => void child.on('exit', listener),
+    onOutput: (listener) => {
+      child.stdout?.on('data', (chunk: Buffer) => listener(chunk.toString()));
+      child.stderr?.on('data', (chunk: Buffer) => listener(chunk.toString()));
+    },
+  };
+}
 // Its power: on and off by hand, with the computer, the app or a schedule.
 const serverAuto = new ServerAutomation({
   store,
@@ -630,12 +722,19 @@ if (process.env.WORKSPACE_E2E) {
 }
 
 // "Stop when Workspace quits": the server stops before the app does (once; then quit again).
+// The built-in one always does: it and its database run with the app.
 let serverStopped = false;
 app.on('before-quit', (event) => {
-  if (serverStopped || restoring || !serverAuto.stopsOnQuit()) return;
+  if (serverStopped || restoring) return;
+  const builtin = localServer instanceof BuiltinServer && localServer.running;
+  if (!builtin && !serverAuto.stopsOnQuit()) return;
   event.preventDefault();
   serverStopped = true;
-  void serverAuto.stopForQuit().finally(() => app.quit());
+  const stopping =
+    localServer instanceof BuiltinServer
+      ? Promise.race([localServer.shutdown(), new Promise((r) => setTimeout(r, 30_000))])
+      : serverAuto.stopForQuit();
+  void stopping.finally(() => app.quit());
 });
 
 app.on('will-quit', () => {

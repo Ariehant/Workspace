@@ -361,6 +361,11 @@ export interface LocalServerInfo {
   state: LocalServerState;
   /** Why: Docker isn't running, or the last lines of a server that doesn't answer. */
   detail: string | null;
+  /**
+   * How it runs: in Docker (Linux, and a Mac or Windows PC set up that way before), or built
+   * into the app (`builtin`: Windows and macOS; the app downloads its database, no Docker).
+   */
+  engine?: 'docker' | 'builtin';
 }
 
 /**
