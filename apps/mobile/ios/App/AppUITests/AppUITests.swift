@@ -47,23 +47,34 @@ final class AppUITests: XCTestCase {
         }
     }
 
-    /// Types into a field and checks it took: a tap that lands as the page moves (something
-    /// loading above the field) leaves no field focused, and the text goes nowhere. Then the field
-    /// is cleared and typed into again. (Text ending in Return has moved on, so it isn't checked;
-    /// passwords: `typePassword`.)
+    /// Types into a field and checks it took. Under load the Simulator can drop keys (the last
+    /// ones, or all of them when a tap lands as the page moves), so what's missing is typed
+    /// again: the rest, when the field holds the start of the text, or all of it, after
+    /// clearing, when it holds something else. (Text ending in Return has moved on, so it isn't
+    /// checked; passwords: `typePassword`.)
     private func type(_ text: String, into element: XCUIElement) {
         waitFor(element)
-        for attempt in 1...3 {
+        if text.hasSuffix("\n") {
             focus(element)
             element.typeText(text)
-            if text.hasSuffix("\n") { return }
-            let typed = typedValue(element)
+            return
+        }
+        for attempt in 1...5 {
+            // What a field reports can trail what was typed by a moment.
+            if attempt > 1 { _ = waitForValue(text, of: element, timeout: 2) }
+            var typed = typedValue(element)
             if typed == text { return }
-            if attempt == 3 {
-                XCTFail("Typed \"\(text)\" but the field has \"\(typed)\"\n\(app.debugDescription)")
-            } else {
+            if !text.hasPrefix(typed) {
                 clear(element)
+                typed = typedValue(element)
             }
+            focus(element)
+            element.typeText(String(text.dropFirst(typed.count)))
+        }
+        _ = waitForValue(text, of: element, timeout: 2)
+        let typed = typedValue(element)
+        if typed != text {
+            XCTFail("Typed \"\(text)\" but the field has \"\(typed)\"\n\(app.debugDescription)")
         }
     }
 
@@ -83,6 +94,12 @@ final class AppUITests: XCTestCase {
             focus(element)
             element.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: typed.count + 2))
         }
+    }
+
+    private func waitForValue(_ text: String, of element: XCUIElement, timeout: TimeInterval) -> Bool {
+        let shown = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == %@", text), object: element)
+        return XCTWaiter().wait(for: [shown], timeout: timeout) == .completed
     }
 
     /// A field's text: an empty field gives its placeholder as its value.
