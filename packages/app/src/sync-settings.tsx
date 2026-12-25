@@ -1286,6 +1286,12 @@ function ServerCard({ local, probe }: { local: LocalServerPlatform; probe?: Prob
           This account can’t use Docker, so your computer asks for your password each time.
         </p>
       )}
+      {info.engine === 'builtin' && (
+        <p className="text-xs text-muted" data-testid="server-builtin-note">
+          It runs inside Workspace, so it stops when Workspace quits. To keep it up for your
+          teammates, keep Workspace in the tray when its windows close (Settings → This computer).
+        </p>
+      )}
       <ErrorText error={error} />
       {auto && schedule && (
         <fieldset className="flex flex-col gap-2 border-t border-line pt-3 text-sm">
@@ -1298,7 +1304,9 @@ function ServerCard({ local, probe }: { local: LocalServerPlatform; probe?: Prob
               checked={auto.withComputer}
               onChange={(e) => void change({ ...auto, withComputer: e.target.checked })}
             />
-            Start with the computer
+            {info.engine === 'builtin'
+              ? 'Start with the computer (Workspace opens in the tray when you sign in)'
+              : 'Start with the computer'}
           </label>
           <label className="flex items-center gap-2">
             <input
@@ -1309,15 +1317,17 @@ function ServerCard({ local, probe }: { local: LocalServerPlatform; probe?: Prob
             />
             Start when Workspace opens
           </label>
-          <label className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              data-testid="server-auto-quit"
-              checked={auto.stopOnQuit}
-              onChange={(e) => void change({ ...auto, stopOnQuit: e.target.checked })}
-            />
-            Stop when Workspace quits
-          </label>
+          {info.engine !== 'builtin' && (
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                data-testid="server-auto-quit"
+                checked={auto.stopOnQuit}
+                onChange={(e) => void change({ ...auto, stopOnQuit: e.target.checked })}
+              />
+              Stop when Workspace quits
+            </label>
+          )}
           <label className="flex items-center gap-2">
             <input
               type="checkbox"
@@ -1924,6 +1934,14 @@ const SETUP_STEPS: { step: LocalServerProgress['step']; label: string }[] = [
   { step: 'ready', label: 'Wait until it answers' },
 ];
 
+/** The built-in server (Windows, macOS): no Docker; the app downloads its database once. */
+const BUILTIN_STEPS: typeof SETUP_STEPS = [
+  { step: 'docker', label: 'Get its folder ready' },
+  { step: 'download', label: 'Download the database (once)' },
+  { step: 'start', label: 'Start it' },
+  { step: 'ready', label: 'Wait until it answers' },
+];
+
 const DOCKER_DESKTOP = 'https://www.docker.com/products/docker-desktop/';
 
 /**
@@ -1971,12 +1989,15 @@ function LocalServerSetup({
     onReady(result.ok.url);
   };
 
-  const current = SETUP_STEPS.findIndex((s) => s.step === progress?.step);
+  const builtin = info?.engine === 'builtin';
+  const steps = builtin ? BUILTIN_STEPS : SETUP_STEPS;
+  const current = steps.findIndex((s) => s.step === progress?.step);
   return (
     <div
       className="flex flex-col gap-3 border-t border-line pt-4"
       data-testid="local-server"
       data-docker={info?.docker}
+      data-engine={info?.engine ?? 'docker'}
     >
       <div className="flex items-start gap-3">
         <Server size={18} className="mt-0.5 shrink-0 text-muted" />
@@ -1987,6 +2008,12 @@ function LocalServerSetup({
           {info?.running && info.url ? (
             <span className="text-xs text-muted">
               A server runs on this computer, at {info.url}.
+            </span>
+          ) : builtin ? (
+            <span className="text-xs text-muted">
+              Run one on this computer, inside Workspace: nothing else to install. Workspace
+              downloads its database once, starts it, and starts it whenever Workspace opens. Your
+              apps and browser here reach it at http://localhost.
             </span>
           ) : (
             <span className="text-xs text-muted">
@@ -2002,7 +2029,7 @@ function LocalServerSetup({
 
       {running && (
         <ol className="flex flex-col gap-1.5 pl-1" data-testid="local-server-steps">
-          {SETUP_STEPS.map((s, i) => (
+          {steps.map((s, i) => (
             <li
               key={s.step}
               className={cn(

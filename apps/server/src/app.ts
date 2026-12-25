@@ -199,6 +199,7 @@ export function buildServer({
   const makeGateway = (ssh: NonNullable<Config['ssh']>): Gateway => {
     const options = {
       port: ssh.port,
+      host: ssh.host,
       hostKeyFile: ssh.hostKeyFile,
       // Forwards go to this server's own port, on this machine (where it listens).
       upstream: () => {

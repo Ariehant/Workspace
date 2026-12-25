@@ -1,6 +1,13 @@
-import { describe, expect, it } from 'vitest';
-import type { ServerSchedule } from '../shared/ipc';
-import { DEFAULT_AUTO, parseAuto, scheduleStep, scheduledOn } from './server-auto';
+import { describe, expect, it, vi } from 'vitest';
+import type { LocalServerInfo, ServerSchedule } from '../shared/ipc';
+import {
+  DEFAULT_AUTO,
+  ServerAutomation,
+  parseAuto,
+  scheduleStep,
+  scheduledOn,
+} from './server-auto';
+import type { SqliteStore } from '@workspace/storage-local';
 
 /** 2026-12-14 is a Monday. */
 const at = (day: number, time: string) => {
@@ -69,5 +76,47 @@ describe('the server’s automatic on and off', () => {
       on: null,
       act: null,
     });
+  });
+});
+
+describe('starting with the app', () => {
+  const stopped: LocalServerInfo = {
+    docker: 'ready',
+    canInstall: false,
+    url: 'http://localhost:3000',
+    running: false,
+    state: 'stopped',
+    detail: null,
+  };
+  const run = async (startWithApp: boolean, startsWithApp?: boolean) => {
+    const settings = new Map<string, unknown>([['server.auto', { ...DEFAULT_AUTO, startWithApp }]]);
+    const store = {
+      getSetting: (key: string) => settings.get(key),
+      setSetting: (key: string, value: unknown) => settings.set(key, value),
+    } as unknown as SqliteStore;
+    const control = vi.fn(async () => ({ ok: true as const }));
+    const automation = new ServerAutomation({
+      store,
+      server: {
+        isSetUp: async () => true,
+        check: async () => stopped,
+        control,
+        setRestartPolicy: async () => ({ ok: { applied: true } }),
+        ...(startsWithApp === undefined ? {} : { startsWithApp: async () => startsWithApp }),
+      },
+    });
+    automation.start();
+    await vi.waitFor(() => expect(automation.last).not.toBeNull());
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    automation.stop();
+    return control.mock.calls.map((call) => (call as unknown[])[0]);
+  };
+
+  it('starts the server when asked to, or when the built-in one should run', async () => {
+    expect(await run(false)).toEqual([]);
+    expect(await run(true)).toEqual(['start']);
+    // The built-in server: "with the computer" (and not stopped by hand) starts it with the app.
+    expect(await run(false, true)).toEqual(['start']);
+    expect(await run(false, false)).toEqual([]);
   });
 });

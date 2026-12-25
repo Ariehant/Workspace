@@ -503,6 +503,8 @@ export interface LocalServerInfo {
    */
   state: 'not-set-up' | 'stopped' | 'starting' | 'running' | 'unhealthy';
   detail: string | null;
+  /** In Docker, or built into the app (Windows and macOS: no Docker needed). */
+  engine?: 'docker' | 'builtin';
 }
 
 /** On and off windows: on `days` (0 Sunday … 6 Saturday), from `from` to `to` ("HH:MM"). */

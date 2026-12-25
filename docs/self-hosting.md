@@ -217,6 +217,7 @@ Without Docker, set `SSH_PORT` for the server process.
 | ------------------- | ------------------------------------------------------------------------------------------- |
 | `SSH_PORT`          | Where the gateway listens (off when empty; the compose file sets 2222 inside the container) |
 | `SSH_LISTEN_PORT`   | The port published on the machine (compose; default 2222)                                   |
+| `SSH_HOST`          | The address the gateway listens on (default `0.0.0.0`; `127.0.0.1` for a relay only)        |
 | `SSH_PUBLIC_HOST`   | The address teammates connect to, put in invite codes                                       |
 | `SSH_PUBLIC_PORT`   | The port they connect to, if the router forwards another one (default the published port)   |
 | `SSH_HOST_KEY_FILE` | The gateway's host key (default `.ssh-host-key` in the attachments folder; needed with S3)  |

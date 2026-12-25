@@ -25,8 +25,8 @@
     "test": "vitest run",
     "test:e2e": "playwright test",
     "package": "electron-vite build && electron-builder --linux --publish never",
-    "package:win": "electron-vite build && electron-builder --win --publish never -c.extraMetadata.name=workspace-app",
-    "package:mac": "electron-vite build && electron-builder --mac --publish never -c.extraMetadata.name=workspace-app -c.executableName=Workspace"
+    "package:win": "node scripts/bundle-server.mjs && electron-vite build && electron-builder --win --publish never -c.extraMetadata.name=workspace-app",
+    "package:mac": "node scripts/bundle-server.mjs && electron-vite build && electron-builder --mac --publish never -c.extraMetadata.name=workspace-app -c.executableName=Workspace"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.0",

@@ -179,8 +179,8 @@ Anyway**.
 - Your sign-in to a server is kept in the macOS Keychain. While the app isn't signed by
   Apple, macOS may ask once after each update whether Workspace may use it: choose **Always
   Allow**.
-- **Set up a server on this computer** needs [Docker Desktop for Mac](https://www.docker.com/products/docker-desktop/);
-  Workspace opens it if it isn't running.
+- **Set up a server on this computer** needs nothing else installed: the server runs inside
+  Workspace (see [Sync](#sync)).
 
 **Updates:** Workspace checks for new versions (Workspace menu → About Workspace). When one is
 out, **Download** gets its `.dmg`: drag Workspace to Applications again and choose **Replace**.
@@ -447,19 +447,36 @@ it does to `workspace-hub/hub.log`.
 Open **Sync** in the sidebar (or File → Sync…) and enter your server's address. Sign in with a
 password or single sign-on, then upload this workspace or use one from the server.
 
-**No server yet?** Choose **Set up a server on this computer** under the address. Workspace gets
-Docker ready (on Linux it installs or starts it after asking for your password; on Windows and
-on a Mac, install [Docker Desktop](https://www.docker.com/products/docker-desktop/) first; on a
-Mac, Workspace opens it when it isn't running), downloads the
-server, starts it at `http://localhost:3000` and waits until it answers. Then you create its
-admin account and upload this workspace. It starts again with your computer; once it's set up,
-the same button reads **Use the server on this computer**. A server on a domain, for your other
-devices, is one command: see the [self-hosting guide](self-hosting.md#start-it).
+**No server yet?** Choose **Set up a server on this computer** under the address. Workspace
+starts it at `http://localhost:3000` and waits until it answers. Then you create its admin
+account and upload this workspace. Once it's set up, the same button reads **Use the server on
+this computer**. A server on a domain, for your other devices, is one command: see the
+[self-hosting guide](self-hosting.md#start-it).
+
+- **On Windows and on a Mac, it's built in:** one click, nothing else to install (no Docker, no
+  administrator password, no WSL). The server runs inside Workspace, and its database is
+  PostgreSQL 17, which Workspace downloads once from the npm registry (about 40 MB on Windows,
+  120 MB on a Mac), checks against the checksum built into the app, and keeps. It runs while
+  Workspace runs, and starts when Workspace opens: to keep it up for your teammates, let
+  Workspace stay in the tray when its windows close (Settings → This computer), and tick
+  **Start with the computer** on its card (Workspace then opens in the tray when you sign in).
+  Quitting Workspace stops the server and its database cleanly.
+  - Its folder is `server` in Workspace's data folder (`%APPDATA%\workspace-app\server` on
+    Windows, `~/Library/Application Support/workspace-app/server` on a Mac): the settings
+    (`.env`), the database (`database`), attachments (`files`), and the logs `server.log` and
+    `database.log`. Back it up with Workspace closed, or use the server's own backup
+    ([self-hosting guide](self-hosting.md)).
+  - The database listens only on this computer (`127.0.0.1`, from port 54320), with a password
+    made for it.
+- **On Linux, it runs in Docker:** Workspace installs or starts Docker after asking for your
+  password, downloads the server's image and starts it. It starts again with your computer,
+  whether Workspace is open or not.
 
 **The server on this computer** has its own card at the top of Sync once it's set up: its
 status (Running, Starting…, Stopped, Not answering), **Start**, **Stop** and **Restart**, and
 **Start and stop by itself**: with the computer, when Workspace opens, when it quits, or on a
-schedule of days and hours. Stopping the server isn't the same as pausing sync: see the
+schedule of days and hours (a built-in server always stops when Workspace quits, so that choice
+isn't there). Stopping the server isn't the same as pausing sync: see the
 [self-hosting guide](self-hosting.md#start-stop-and-restart-it).
 
 **Your sign-in is protected:**

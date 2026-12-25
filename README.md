@@ -266,10 +266,12 @@ The newest is a release candidate, `1.0.0-rc.2`.
 ### Your own server
 
 - **On this computer:** open **Sync** in the sidebar and choose **Set up a server on this
-  computer**. Workspace gets Docker ready, downloads the server and starts it; you create the
-  admin account and your workspace goes up. On Windows and on a Mac, install
-  [Docker Desktop](https://www.docker.com/products/docker-desktop/) first (on a Mac, Workspace
-  opens it for you when it isn't running).
+  computer**. You create the admin account and your workspace goes up.
+  - **Windows and Mac: one click, nothing to install.** The server runs inside Workspace: it
+    downloads its database once (PostgreSQL, about 40 MB on Windows and 120 MB on a Mac), and
+    needs no Docker, no administrator password and no WSL.
+  - **Linux:** Workspace gets Docker ready (asking for your password to install it), downloads
+    the server and starts it.
 - **On a server with a domain** (its DNS pointing at it), one command:
 
   ```sh

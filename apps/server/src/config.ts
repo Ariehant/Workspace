@@ -102,6 +102,8 @@ export interface Config {
    */
   ssh: {
     port: number;
+    /** Where it listens (SSH_HOST; every address by default). */
+    host: string;
     hostKeyFile: string;
     publicHost: string | null;
     publicPort: number;
@@ -296,6 +298,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     env.SSH_HOST_KEY_FILE?.trim() ||
     (files.driver === 'fs' ? join(files.dir, '.ssh-host-key') : null);
   if (sshPort && !sshKeyFile) problems.push('SSH_HOST_KEY_FILE is required with S3 and SSH_PORT');
+  const sshHost = env.SSH_HOST?.trim() || '0.0.0.0';
+  if (!/^[A-Za-z0-9.:[\]-]+$/.test(sshHost)) problems.push('SSH_HOST must be an IP address');
   const sshPublicHost = env.SSH_PUBLIC_HOST?.trim() || null;
   if (sshPublicHost && !/^[A-Za-z0-9.:[\]-]+$/.test(sshPublicHost)) {
     problems.push('SSH_PUBLIC_HOST must be a host name or IP address');
@@ -343,6 +347,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       sshPort && sshKeyFile
         ? {
             port: sshPort,
+            host: sshHost,
             hostKeyFile: sshKeyFile,
             publicHost: sshPublicHost,
             publicPort: sshPublicPort,
