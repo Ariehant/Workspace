@@ -1,6 +1,6 @@
 {
   "name": "@workspace/mobile",
-  "version": "1.0.0-rc.1",
+  "version": "1.0.0-rc.2",
   "private": true,
   "description": "The Android and iOS apps: the web app's app build (apps/web/dist-app) in Capacitor",
   "type": "module",

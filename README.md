@@ -224,7 +224,7 @@ How: [From Notion, connected](docs/desktop.md#from-notion-connected).
 ## Download
 
 Get the newest version from [Releases](https://github.com/Ariehant/Workspace/releases).
-The first release is a release candidate, `1.0.0-rc.1`.
+The newest is a release candidate, `1.0.0-rc.2`.
 
 | You have           | Download                                                                                                       | Then                                                                                                                                              |
 | ------------------ | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
