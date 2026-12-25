@@ -644,10 +644,20 @@ jobs:
             WORKSPACE_ANDROID_KEY_ALIAS=androiddebugkey WORKSPACE_ANDROID_KEY_PASSWORD=android \
             ./gradlew --no-daemon assembleRelease
           ls -l app/build/outputs/apk/release/
+          # Named as a release names it, for the latest-build pre-release.
+          mkdir -p "$RUNNER_TEMP/android-app"
+          version="$(node -p "require('../package.json').version")"
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/android-app/Workspace-$version.apk"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: android-apk
           path: apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: android-app
+          path: ${{ runner.temp }}/android-app/*.apk
+          if-no-files-found: error
           retention-days: 14
       # Watches the emulator while it boots: if it exits, or hasn't booted in 10 minutes, the
       # step stops there with its log (a bare `adb wait-for-device` waited out the job's hour).
@@ -1005,6 +1015,7 @@ jobs:
         package-calendar-windows,
         package-mac,
         package-calendar-mac,
+        android,
         server,
       ]
     runs-on: ubuntu-24.04
@@ -1015,7 +1026,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
       TAG: latest-build
     steps:
-      # All six artifacts' files go into packages/ (their names don't overlap).
+      # Every artifact's files go into packages/ (their names don't overlap).
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: linux-packages
@@ -1040,9 +1051,17 @@ jobs:
         with:
           name: calendar-mac-app
           path: packages
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: android-app
+          path: packages
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: workspace-clipper
+          path: packages
       - name: Checksums
         working-directory: packages
-        run: sha256sum *.deb *.AppImage *.exe *.dmg > SHA256SUMS
+        run: sha256sum *.deb *.AppImage *.exe *.dmg *.apk workspace-clipper-*.zip > SHA256SUMS
       - name: The latest-build pre-release
         run: |
           set -euo pipefail
@@ -1068,6 +1087,16 @@ jobs:
           Applications. It isn't signed by Apple yet, so the first time, right-click the app and
           choose **Open**, then **Open** again (or System Settings → Privacy & Security →
           **Open Anyway**).
+
+          **Android 8 or later:** download `Workspace-*.apk` on the phone and open it (allow
+          installing apps from your browser or Files when Android asks), then connect to your
+          server. This build is signed with a development key: before installing a release (or
+          if Android says "App not installed"), uninstall this one first.
+
+          **iPhone:** there's no download yet; build it with Xcode (see `docs/mobile.md`).
+
+          **The web clipper:** `workspace-clipper-*.zip`, for Chrome or Firefox (see
+          `docs/clipper.md`).
 
           Check a download against `SHA256SUMS`.
           EOF
