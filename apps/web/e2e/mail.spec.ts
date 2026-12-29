@@ -113,6 +113,7 @@ test.afterAll(async () => {
 /** Turns on a mail app from the directory, with the lab's own OAuth client. */
 async function turnOn(page: Page, name: string) {
   const apps = page.getByTestId('integrations');
+  await apps.getByRole('tab', { name: 'Browse' }).click();
   await apps
     .getByTestId('integration-directory')
     .getByRole('button', { name: `Turn on ${name}`, exact: true })

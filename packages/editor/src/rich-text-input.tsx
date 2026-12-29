@@ -136,6 +136,14 @@ export function RichTextInput({
 }) {
   const done = useRef(false);
   const [linking, setLinking] = useState<string | null>(null);
+  // The text the link box is for, kept as it opens: the box takes the focus, and on a busy
+  // computer the editor can see its selection collapse before the address comes back.
+  const [linkRange, setLinkRange] = useState<{ from: number; to: number } | null>(null);
+  const openLink = (ed: Editor) => {
+    const { from, to } = ed.state.selection;
+    setLinkRange({ from, to });
+    setLinking((ed.getAttributes('link').href as string | undefined) ?? '');
+  };
   const finish = (editor: Editor, exit: RichTextExit) => {
     if (done.current) return;
     done.current = true;
@@ -199,7 +207,7 @@ export function RichTextInput({
           (view as unknown as { domObserver: { flush(): void } }).domObserver.flush();
         }
         if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
-          setLinking((ed.getAttributes('link').href as string | undefined) ?? '');
+          openLink(ed);
           return true;
         }
         if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'e') {
@@ -246,12 +254,17 @@ export function RichTextInput({
   );
 
   const applyLink = (href: string) => {
-    const chain = editor.chain().extendMarkRange('link');
+    const chain = editor.chain();
+    if (linkRange && linkRange.to <= editor.state.doc.content.size) {
+      chain.setTextSelection(linkRange);
+    }
+    chain.extendMarkRange('link');
     if (href.trim()) chain.setLink({ href: href.trim() }).run();
     else chain.unsetLink().run();
     // Back to the text now (TipTap's focus waits a frame, and the link box goes away first).
     editor.view.focus();
     setLinking(null);
+    setLinkRange(null);
   };
 
   return (
@@ -288,9 +301,7 @@ export function RichTextInput({
         {tool('Code', editor.isActive('code'), <Code size={14} />, () =>
           editor.chain().focus().toggleCode().run(),
         )}
-        {tool('Link', editor.isActive('link'), <LinkIcon size={14} />, () =>
-          setLinking((editor.getAttributes('link').href as string | undefined) ?? ''),
-        )}
+        {tool('Link', editor.isActive('link'), <LinkIcon size={14} />, () => openLink(editor))}
         <select
           aria-label="Color"
           className="ml-1 h-6 rounded bg-transparent text-xs text-muted hover:bg-hover"

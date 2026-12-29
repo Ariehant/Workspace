@@ -54,7 +54,7 @@ export function DialogContent({
   );
   return (
     <RadixDialog.Portal>
-      <RadixDialog.Overlay className="fixed inset-0 z-50 bg-black/40" />
+      <RadixDialog.Overlay className="ws-overlay fixed inset-0 z-50 bg-black/40" />
       <RadixDialog.Content
         aria-describedby={undefined}
         className={cn(
@@ -63,7 +63,7 @@ export function DialogContent({
           'fixed left-1/2 z-50 -translate-x-1/2',
           !/(^|\s)top-/.test(className ?? '') && 'top-[15vh]',
           !/(^|\s)w-/.test(className ?? '') && 'w-[min(560px,calc(100vw-32px))]',
-          'rounded-xl bg-menu text-sm text-fg shadow-menu outline-none',
+          'ws-dialog rounded-xl bg-menu text-sm text-fg shadow-menu outline-none',
           className,
         )}
         {...props}

@@ -38,6 +38,15 @@ test('settings: one window, its sections by keyboard, and the old menu items ope
   await settingsWindow.getByLabel('Light').check();
   await expect(window.locator('html')).toHaveAttribute('data-theme', 'light');
 
+  // Animations: Automatic is full on a roomy computer; Simple and Off apply at once.
+  const html = window.locator('html');
+  await expect(html).toHaveAttribute('data-motion', /^(full|light)$/);
+  await settingsWindow.getByLabel('Simple').check();
+  await expect(html).toHaveAttribute('data-motion', 'light');
+  await settingsWindow.getByLabel('Off').check();
+  await expect(html).toHaveAttribute('data-motion', 'off');
+  await settingsWindow.getByLabel('Automatic').check();
+
   // Down and Up move through the list; the panel follows.
   await settingsWindow.getByRole('tab', { name: 'Appearance' }).focus();
   await window.keyboard.press('ArrowDown');

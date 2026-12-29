@@ -12,7 +12,7 @@ export function MenuContent({ className, ...props }: ComponentProps<typeof Dropd
         sideOffset={4}
         align="start"
         className={cn(
-          'z-50 min-w-48 rounded-lg bg-menu p-1 text-sm text-fg shadow-menu',
+          'ws-menu z-50 min-w-48 rounded-lg bg-menu p-1 text-sm text-fg shadow-menu',
           className,
         )}
         {...props}
@@ -107,7 +107,7 @@ export function MenuSubContent({
       <DropdownMenu.SubContent
         sideOffset={4}
         className={cn(
-          'z-50 min-w-48 rounded-lg bg-menu p-1 text-sm text-fg shadow-menu',
+          'ws-menu z-50 min-w-48 rounded-lg bg-menu p-1 text-sm text-fg shadow-menu',
           className,
         )}
         {...props}

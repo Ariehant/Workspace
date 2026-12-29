@@ -773,6 +773,22 @@ The zoom applies to every window and is remembered. **Appearance** in the sideba
 level, with Zoom in, Zoom out and Actual size; so does the View menu (press `Alt` to show the
 menu bar).
 
+## Appearance and animations
+
+**Settings → Appearance** picks the theme (the system's, light or dark) and how much moves:
+
+| Animations    | What moves                                                                    |
+| ------------- | ----------------------------------------------------------------------------- |
+| **Automatic** | Full on most computers; Simple on one with 4 GB of memory or less, or 4 cores |
+| **Full**      | Windows and menus open with a small spring, lists rise in one after another   |
+| **Simple**    | Quick fades only, for little memory                                           |
+| **Off**       | Nothing moves                                                                 |
+
+Every animation moves only what the graphics card can move by itself (position, size and
+fade), runs once as something opens and leaves nothing behind, so it stays smooth on an old
+computer and costs almost no memory. Closing is immediate. **Reduce motion** in the system's
+settings turns animations off, whatever is chosen here.
+
 ## Language and region
 
 **Settings → Language and region** (`Ctrl+,`, or the workspace menu) sets how dates, times and numbers look: pick your
@@ -790,6 +806,7 @@ with its own date or number format keeps it.
   announced. Tested with axe in both themes; checked by hand with Orca before each release.
 - **Contrast:** text meets WCAG AA (4.5:1) in the light and dark themes.
 - **Zoom:** see [Keyboard shortcuts](#keyboard-shortcuts).
+- **Motion:** the system's Reduce motion is followed; see [Appearance](#appearance-and-animations).
 - **Less motion:** with the system's reduced motion setting on (GNOME: Settings → Accessibility
   → Reduce Animation), the app drops its animations (the first-start welcome included) and smooth
   scrolling.

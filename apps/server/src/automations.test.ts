@@ -28,7 +28,7 @@ import {
 } from '@workspace/database';
 import { PgStore } from '@workspace/storage-remote';
 import { createTestDatabase } from '@workspace/storage-remote/testing';
-import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, inject, it } from 'vitest';
 import * as Y from 'yjs';
 import { buildServer } from './app';
 import { automationsBotId } from './automations/runner';
@@ -43,8 +43,14 @@ const cleanups: (() => Promise<unknown> | void)[] = [];
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), 'workspace-automations-'));
 });
+// Each test's server, pool, job poller and devices go when it ends: left running, they pile up
+// (a server per test, each polling every 20 ms) and slow the later tests on a small CI runner.
+const cleanUp = async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+};
+afterEach(cleanUp);
 afterAll(async () => {
-  for (const cleanup of cleanups.reverse()) await cleanup();
+  await cleanUp();
   rmSync(dir, { recursive: true, force: true });
 });
 
