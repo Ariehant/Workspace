@@ -32,7 +32,21 @@
   --ws-shadow:
     0 0 0 1px rgba(15, 15, 15, 0.05), 0 3px 6px rgba(15, 15, 15, 0.1),
     0 9px 24px rgba(15, 15, 15, 0.2);
+  /* A raised card: a hairline and a soft drop, for tiles and cards that sit on the page. */
+  --ws-card: #ffffff;
+  --ws-card-hover: #f7f7f5;
+  --ws-card-shadow: 0 0 0 1px rgba(15, 15, 15, 0.06), 0 1px 2px rgba(15, 15, 15, 0.06);
+  --ws-tile: #ffffff;
+  --ws-tile-shadow: 0 0 0 1px rgba(15, 15, 15, 0.08), 0 2px 4px rgba(15, 15, 15, 0.06);
   color-scheme: light;
+
+  /* Motion (packages/ui/src/motion.ts sets data-motion on <html>). Everything animates only
+     transform and opacity, which the compositor does without layout or paint. */
+  --ws-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ws-ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --ws-dur-fast: 110ms;
+  --ws-dur: 170ms;
+  --ws-dur-slow: 240ms;
 }
 
 [data-theme='dark'] {
@@ -55,6 +69,11 @@
   --ws-menu: #252525;
   --ws-shadow:
     0 0 0 1px rgba(255, 255, 255, 0.06), 0 3px 6px rgba(0, 0, 0, 0.4), 0 9px 24px rgba(0, 0, 0, 0.5);
+  --ws-card: #202020;
+  --ws-card-hover: #262626;
+  --ws-card-shadow: 0 0 0 1px rgba(255, 255, 255, 0.07), 0 1px 2px rgba(0, 0, 0, 0.3);
+  --ws-tile: #2a2a2a;
+  --ws-tile-shadow: 0 0 0 1px rgba(255, 255, 255, 0.09), 0 2px 4px rgba(0, 0, 0, 0.35);
   color-scheme: dark;
 }
 
@@ -75,6 +94,13 @@
   --color-warning: var(--ws-warning);
   --color-menu: var(--ws-menu);
   --shadow-menu: var(--ws-shadow);
+  --color-card: var(--ws-card);
+  --color-card-hover: var(--ws-card-hover);
+  --color-tile: var(--ws-tile);
+  --shadow-card: var(--ws-card-shadow);
+  --shadow-tile: var(--ws-tile-shadow);
+  --ease-out-soft: var(--ws-ease-out);
+  --ease-spring: var(--ws-ease-spring);
   --font-sans:
     ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Ubuntu, Cantarell, 'Noto Sans',
     Helvetica, Arial, sans-serif, 'Apple Color Emoji', 'Noto Color Emoji', 'Segoe UI Emoji';
@@ -140,6 +166,19 @@ body {
     outline: 2px solid var(--ws-accent);
     outline-offset: 1px;
   }
+  /* Things you point at change colour softly, not in a jump (colours only: a repaint of the
+     control itself, nothing moves). A utility's own transition wins. */
+  button,
+  a,
+  summary,
+  [role='menuitem'],
+  [role='menuitemradio'],
+  [role='option'],
+  [role='tab'] {
+    transition-property: background-color, color, border-color, opacity;
+    transition-duration: var(--ws-dur-fast);
+    transition-timing-function: ease-out;
+  }
 }
 
 /* People who ask the system for less motion get none: no transitions, animations or
@@ -155,21 +194,156 @@ body {
   }
 }
 
+/*
+ * Motion. Three levels, on <html data-motion> (motion.ts):
+ * - full: dialogs and menus spring in, lists rise in one after another, cards lift on hover;
+ * - light (computers with little memory, or chosen): the same entrances, shorter and without
+ *   the spring, and nothing that animates many things at once (no staggered lists, no hover
+ *   lifts, no looping shimmer), so only one or two layers ever animate;
+ * - off: nothing moves.
+ * Only transform and opacity animate (the compositor does them, with no layout or paint), only
+ * on the way in (a closed menu or dialog goes at once), and nothing keeps a layer afterwards:
+ * no `will-change`, and entrances fill backwards only, so once one ends the element is plain
+ * again (no stacking context, no compositor layer held in memory).
+ */
+/* Light: shorter, with no spring (outside any layer, so it beats :root's values). */
+html[data-motion='light'] {
+  --ws-ease-spring: var(--ws-ease-out);
+  --ws-dur-fast: 80ms;
+  --ws-dur: 120ms;
+  --ws-dur-slow: 150ms;
+}
+
+/* In the components layer, so a utility on the same element (a radius, a size) wins. */
+@layer components {
+  @keyframes ws-fade-in {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes ws-dialog-in {
+    from {
+      opacity: 0;
+      transform: translateY(6px) scale(0.97);
+    }
+  }
+  @keyframes ws-pop-in {
+    from {
+      opacity: 0;
+      transform: scale(0.96);
+    }
+  }
+  @keyframes ws-rise-in {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+  }
+  @keyframes ws-tick-in {
+    0% {
+      opacity: 0;
+      transform: scale(0.3);
+    }
+    60% {
+      opacity: 1;
+      transform: scale(1.18);
+    }
+  }
+  @keyframes ws-pulse {
+    50% {
+      opacity: 0.45;
+    }
+  }
+
+  /* A dialog's backdrop and box. */
+  .ws-overlay[data-state='open'] {
+    animation: ws-fade-in var(--ws-dur) var(--ws-ease-out) backwards;
+  }
+  .ws-dialog[data-state='open'] {
+    animation: ws-dialog-in var(--ws-dur-slow) var(--ws-ease-spring) backwards;
+  }
+  /* Menus and popovers grow from where they open (Radix gives the origin). */
+  .ws-menu[data-state='open'] {
+    transform-origin: var(--radix-popper-transform-origin, top left);
+    animation: ws-pop-in var(--ws-dur) var(--ws-ease-out) backwards;
+  }
+  /* Something that appears in place: a section, a notice, a new row. */
+  .ws-rise {
+    animation: ws-rise-in var(--ws-dur-slow) var(--ws-ease-out) backwards;
+  }
+  .ws-fade {
+    animation: ws-fade-in var(--ws-dur) var(--ws-ease-out) backwards;
+  }
+  /* A tick or badge that just turned on. */
+  .ws-tick {
+    animation: ws-tick-in var(--ws-dur-slow) var(--ws-ease-spring) backwards;
+  }
+  /* A list that rises in one item after another (--i is the item's place; 12 at most wait). */
+  .ws-stagger > * {
+    animation: ws-rise-in var(--ws-dur-slow) var(--ws-ease-out) backwards;
+    animation-delay: calc(min(var(--i, 0), 12) * 18ms);
+  }
+  /* Something still loading. */
+  .ws-skeleton {
+    border-radius: 6px;
+    background: var(--ws-active);
+    animation: ws-pulse 1.4s ease-in-out infinite;
+  }
+  /* Lifts a little on hover (a card's tile). */
+  .ws-lift {
+    transition: transform var(--ws-dur) var(--ws-ease-out);
+  }
+  :where(.group):hover .ws-lift,
+  .ws-lift:hover {
+    transform: translateY(-1px) scale(1.04);
+  }
+  /* Pressed: buttons give a little. */
+  .ws-press {
+    transition:
+      transform var(--ws-dur-fast) var(--ws-ease-out),
+      background-color var(--ws-dur-fast) ease-out,
+      color var(--ws-dur-fast) ease-out;
+  }
+  .ws-press:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+
+  /* Light: one or two things animate at a time. */
+  html[data-motion='light'] .ws-stagger > * {
+    animation: none;
+  }
+  html[data-motion='light'] .ws-skeleton {
+    animation: none;
+  }
+  html[data-motion='light'] :where(.group):hover .ws-lift,
+  html[data-motion='light'] .ws-lift:hover {
+    transform: none;
+  }
+  /* Off: nothing moves. */
+  html[data-motion='off'] *,
+  html[data-motion='off'] ::before,
+  html[data-motion='off'] ::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 /* The first-run welcome (packages/app/src/welcome-tour.tsx). */
 .ws-welcome-tile {
   fill: var(--ws-fg);
   transform-origin: 50px 50px;
-  animation: ws-welcome-pop 520ms cubic-bezier(0.2, 0.9, 0.3, 1.25) both;
+  animation: ws-welcome-pop 520ms cubic-bezier(0.2, 0.9, 0.3, 1.25) backwards;
 }
 .ws-welcome-stroke {
   fill: var(--ws-bg);
-  animation: ws-welcome-draw 420ms ease-out both;
+  animation: ws-welcome-draw 420ms ease-out backwards;
 }
 .ws-welcome-rise {
-  animation: ws-welcome-rise 500ms ease-out 700ms both;
+  animation: ws-welcome-rise 500ms ease-out 700ms backwards;
 }
 .ws-welcome-step {
-  animation: ws-welcome-fade 260ms ease-out both;
+  animation: ws-welcome-fade 260ms ease-out backwards;
 }
 @keyframes ws-welcome-pop {
   from {
@@ -217,5 +391,24 @@ body {
   .ws-welcome-rise,
   .ws-welcome-step {
     animation: none !important;
+  }
+}
+
+@layer components {
+  /* Settings → Appearance: each animation level shows itself on hover. */
+  .group:hover .ws-motion-preview[data-preview='full'] > *,
+  .group:hover .ws-motion-preview[data-preview='auto'] > * {
+    transform-origin: bottom;
+    animation: ws-bar-full 520ms var(--ws-ease-spring) backwards;
+    animation-delay: calc(var(--i, 0) * 70ms);
+  }
+  .group:hover .ws-motion-preview[data-preview='light'] > * {
+    animation: ws-fade-in 160ms var(--ws-ease-out) backwards;
+  }
+  @keyframes ws-bar-full {
+    from {
+      opacity: 0;
+      transform: scaleY(0.2);
+    }
   }
 }

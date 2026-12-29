@@ -40,7 +40,12 @@ import {
   type RegionSettings,
 } from '@workspace/core';
 import type { OpenPagesIn } from '@workspace/database';
-import { useAppliedTheme, type ThemePreference } from '@workspace/ui';
+import {
+  useAppliedMotion,
+  useAppliedTheme,
+  type MotionPreference,
+  type ThemePreference,
+} from '@workspace/ui';
 import {
   useCallback,
   useEffect,
@@ -140,6 +145,7 @@ import { isMac } from './keys';
 
 const SETTING = {
   theme: 'ui.theme',
+  motion: 'ui.motion',
   lastPage: 'ui.lastPageId',
   tabs: 'ui.tabs',
   expanded: 'ui.expanded',
@@ -155,6 +161,7 @@ const SETTING = {
 
 interface Settings {
   theme: ThemePreference;
+  motion: MotionPreference;
   lastPage: PageId | null;
   tabs: TabsState | null;
   expanded: PageId[];
@@ -184,6 +191,7 @@ async function loadSettings(platform: Platform): Promise<Settings> {
     onboarded,
     welcomed,
     region,
+    motion,
   ] = await Promise.all([
     get<ThemePreference>(SETTING.theme),
     get<PageId>(SETTING.lastPage),
@@ -197,11 +205,13 @@ async function loadSettings(platform: Platform): Promise<Settings> {
     get<boolean>(SETTING.onboarded),
     get<boolean>(SETTING.welcomed),
     get<RegionSettings>(SETTING.region),
+    get<MotionPreference>(SETTING.motion),
   ]);
   // Formats are global: set before anything renders a date.
   setRegion(resolveRegion(region ?? {}));
   return {
     theme: theme ?? 'system',
+    motion: motion ?? 'auto',
     lastPage: lastPage ?? null,
     tabs: parseTabs(tabs),
     expanded: expanded ?? [],
@@ -432,6 +442,8 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
   const exists = useCallback((id: PageId) => pages.exists(id), [pages, registryVersion]);
 
   const [theme, setTheme] = useState(initial.theme);
+  const [motion, setMotion] = useState(initial.motion);
+  useAppliedMotion(motion);
   // A window opened on a page (`#page=`) starts with that one tab; the main window
   // gets back the tabs it had.
   const [ownWindow] = useState(() => pageFromLocation());
@@ -824,6 +836,13 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
     },
     [platform],
   );
+  const changeMotion = useCallback(
+    (next: MotionPreference) => {
+      setMotion(next);
+      platform.setSetting(SETTING.motion, next);
+    },
+    [platform],
+  );
 
   // The first-run welcome: on the desktop (the app on this computer, `platform.sync`), in the
   // main window, once.
@@ -1015,7 +1034,15 @@ function Shell({ platform, client, workspace, initial }: ShellProps) {
       id: 'appearance',
       label: 'Appearance',
       icon: <Palette size={15} />,
-      content: <AppearancePanel theme={theme} onTheme={changeTheme} zoom={platform.zoom} />,
+      content: (
+        <AppearancePanel
+          theme={theme}
+          onTheme={changeTheme}
+          motion={motion}
+          onMotion={changeMotion}
+          zoom={platform.zoom}
+        />
+      ),
     },
     {
       id: 'region',

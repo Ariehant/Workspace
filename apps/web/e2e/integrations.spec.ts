@@ -51,11 +51,27 @@ test('an integration is turned on, connected, and called from a button', async (
 
   // Linear turns on in one click (and off again).
   const directory = apps.getByTestId('integration-directory');
-  // Logos where there's one (GitHub), a letter otherwise (Slack).
+  // No app on yet: Browse opens first. Logos where there's one (GitHub), else our own symbol
+  // on the app's colour (Slack), else a letter.
+  await expect(apps.getByRole('tab', { name: 'Browse' })).toHaveAttribute('aria-selected', 'true');
   const tile = (name: string) => directory.getByTestId('directory-app').filter({ hasText: name });
   await expect(tile('GitHub').getByTestId('integration-logo').locator('svg path')).toHaveCount(1);
-  await expect(tile('Slack').getByTestId('integration-letter')).toHaveText('S');
+  await expect(tile('Slack').getByTestId('integration-glyph').locator('svg')).toHaveCount(1);
+  // The category narrows the directory.
+  await directory.getByLabel('Category').selectOption('Developer tools');
+  await expect(directory.getByTestId('directory-app')).toHaveText([
+    /GitHub/,
+    /Sentry/,
+    /GitLab/,
+    /Hugging Face/,
+  ]);
+  await directory.getByLabel('Category').selectOption('all');
+  // Turned on: Your apps opens, with it there to connect.
   await directory.getByRole('button', { name: 'Turn on Linear' }).click();
+  await expect(apps.getByRole('tab', { name: /Your apps/ })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
   const linear = apps.getByTestId('integration').filter({ hasText: 'Linear' });
   await expect(linear.getByTestId('integration-status')).toHaveText('Not connected');
   await expect(directory.getByRole('button', { name: 'Turn on Linear' })).toHaveCount(0);
@@ -67,6 +83,7 @@ test('an integration is turned on, connected, and called from a button', async (
   await expect(apps.getByTestId('integration')).toHaveCount(0);
 
   // Another Workspace asks for its address.
+  await apps.getByRole('tab', { name: 'Browse' }).click();
   await directory.getByRole('button', { name: 'Turn on Another Workspace' }).click();
   const form = directory.getByTestId('turn-on-app');
   await form.getByLabel('MCP server address').fill(`${server.base}/mcp`);

@@ -117,6 +117,7 @@ test('README screenshots: the app directory and OneDrive drilled into', async ({
   await expect(onedrive.getByTestId('integration-status')).toHaveText('Connected', {
     timeout: 15_000,
   });
+  await apps.getByRole('tab', { name: 'Browse' }).click();
   await expect(directory.getByTestId('directory-family').locator('h5')).toHaveText([
     'Google Workspace',
     'Microsoft 365',

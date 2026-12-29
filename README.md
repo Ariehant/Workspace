@@ -158,7 +158,7 @@ shows what was read, and Disconnect revokes access at the app.
 <td width="50%"><img src="docs/images/integration-insert.png" alt="From your apps: gripper searched across an issue tracker and another Workspace, three issues found, each with one line"><br><b>From your apps</b>: every app searched at once, a chip inserted</td>
 </tr>
 <tr>
-<td width="50%"><img src="docs/images/integration-directory.png" alt="Settings, Integrations: the directory of apps under Google Workspace, Microsoft 365 and More apps, with a search box"><br>The <b>app directory</b>: Google Workspace, Microsoft 365 and more</td>
+<td width="50%"><img src="docs/images/integration-directory.png" alt="Settings, Integrations, Browse: the directory of apps under Google Workspace, Microsoft 365 and More apps, with a search box and a category list"><br>The <b>app directory</b>: Google Workspace, Microsoft 365 and more</td>
 <td width="50%"><img src="docs/images/integration-onedrive.png" alt="@onedrive opened level by level: OneDrive, My files, Gripper v3, with its CAD and Firmware folders and its Word, PowerPoint and Excel files"><br><b>Drill down</b> into any app: OneDrive → My files → a folder</td>
 </tr>
 </table>

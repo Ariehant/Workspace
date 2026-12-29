@@ -23,15 +23,16 @@ import {
   type CatalogApp,
   type IntegrationSuite,
 } from '@workspace/core';
-import { Button } from '@workspace/ui';
+import { Button, SegmentedTabs, cn } from '@workspace/ui';
 import {
   BadgeCheck,
+  Check,
   ExternalLink,
   Globe,
-  Loader2,
   Mail,
   Plus,
   RefreshCw,
+  Search,
   Settings2,
   Trash2,
   Unplug,
@@ -40,6 +41,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { connectedApps } from './connected-apps';
 import { AiAppsPanel } from './ai-apps-settings';
 import { IntegrationsPanel as ApiIntegrationsPanel } from './integrations-settings';
+import { CATEGORIES, categoryOf, type Category } from './integration-categories';
 import { IntegrationTile } from './integration-tile';
 import { ActivityPanel } from './integrations-activity';
 import { DeveloperTools } from './integrations-dev-tools';
@@ -67,7 +69,7 @@ export function IntegrationsSettings({ team }: { team: TeamApi }) {
   }, [team]);
   return (
     <div className="flex flex-col" data-testid="integrations-settings">
-      <Section title="Your apps">
+      <Section title="Apps">
         <YourApps team={team} />
       </Section>
       <Section title="Activity">
@@ -118,6 +120,31 @@ const STATUS: Record<PluginInfo['status'], { text: string; className: string }> 
   failing: { text: 'Can’t reach it', className: 'text-danger' },
 };
 
+/** A status as a small pill (its colour, faintly behind it). */
+const pill =
+  'inline-flex shrink-0 items-center rounded-full px-1.5 py-px text-[11px] font-medium bg-current/10';
+
+/** Cards while the list loads. */
+function LoadingCards() {
+  return (
+    <div
+      className="grid grid-cols-1 gap-2 sm:grid-cols-2"
+      aria-hidden
+      data-testid="integrations-loading"
+    >
+      {[0, 1, 2, 3].map((i) => (
+        <div key={i} className="flex items-center gap-3 rounded-lg p-3">
+          <span className="ws-skeleton size-10 shrink-0 rounded-[10px]" />
+          <span className="flex flex-1 flex-col gap-1.5">
+            <span className="ws-skeleton h-3 w-1/3" />
+            <span className="ws-skeleton h-2.5 w-2/3" />
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function YourApps({ team }: { team: TeamApi }) {
   const [plugins, setPlugins] = useState<PluginInfo[] | null>(null);
   const [canManage, setCanManage] = useState(false);
@@ -131,6 +158,9 @@ function YourApps({ team }: { team: TeamApi }) {
   const [builtinProviders, setBuiltinProviders] = useState<string[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const [find, setFind] = useState('');
+  const [category, setCategory] = useState<Category | 'all'>('all');
+  // Browse (the directory) or Your apps: chosen once the list is in (Browse while none are on).
+  const [tab, setTab] = useState<'browse' | 'yours' | null>(null);
   /** Does the server have the built-in sign-in for this directory app? */
   const builtinFor = (a: CatalogApp) =>
     !!a.builtin && builtinProviders.includes(a.builtin.provider);
@@ -145,6 +175,8 @@ function YourApps({ team }: { team: TeamApi }) {
           setRedirectUrl(r.redirectUrl);
           setMailRedirectUrl(r.mailRedirectUrl ?? r.redirectUrl);
           setBuiltinProviders(r.builtinProviders ?? []);
+          // The first time: Browse while no app is on (for those who turn them on).
+          setTab((t) => t ?? (r.canManage && r.plugins.length === 0 ? 'browse' : 'yours'));
           setError(null);
         },
         (e: unknown) => setError(errorText(e)),
@@ -204,10 +236,12 @@ function YourApps({ team }: { team: TeamApi }) {
       setNotice(revokeWords(p.name, r.revoked));
     });
 
+  // Turned on: off to Your apps, where it rises in, to connect.
   const turnOn = (body: Parameters<TeamApi['createPlugin']>[0]) =>
     act('add', async () => {
       await team.createPlugin(body);
       setAdding(null);
+      setTab('yours');
     });
 
   const on = new Set((plugins ?? []).map((p) => p.catalogKey));
@@ -217,10 +251,11 @@ function YourApps({ team }: { team: TeamApi }) {
   const words = find.trim().toLowerCase();
   const shownApps = more.filter(
     (a) =>
-      !words ||
-      `${a.name} ${a.description} ${a.suite ? SUITE_NAMES[a.suite] : ''}`
-        .toLowerCase()
-        .includes(words),
+      (category === 'all' || categoryOf(a.key) === category) &&
+      (!words ||
+        `${a.name} ${a.description} ${a.suite ? SUITE_NAMES[a.suite] : ''}`
+          .toLowerCase()
+          .includes(words)),
   );
   const families: [string, CatalogApp[]][] = [
     ...(Object.keys(SUITE_NAMES) as IntegrationSuite[]).map((suite): [string, CatalogApp[]] => [
@@ -230,109 +265,193 @@ function YourApps({ team }: { team: TeamApi }) {
     ['More apps', shownApps.filter((a) => !a.suite)] as [string, CatalogApp[]],
   ].filter(([, apps]) => apps.length > 0);
 
+  const browsing = canManage && tab === 'browse';
+  const panel = canManage
+    ? {
+        id: 'integrations-tabs-panel',
+        role: 'tabpanel',
+        'aria-labelledby': `integrations-tabs-${tab ?? 'yours'}`,
+      }
+    : {};
+
   return (
-    <div className="flex flex-col gap-3 p-4" data-testid="integrations">
+    <div className="flex flex-col gap-4 p-4" data-testid="integrations">
       <p className="text-sm text-muted">
         Connect the apps you use. Each person connects their own account; owners and admins choose
         which apps are on. Connected apps work in buttons and automations, as the person who
         connected them.
       </p>
-      {plugins === null && !error && <Loader2 size={16} className="animate-spin text-muted" />}
-      {plugins?.length === 0 && (
-        <p className="text-sm text-faint">
-          {canManage
-            ? 'No apps are on yet. Turn one on below.'
-            : 'No apps are on yet. Owners and admins turn them on.'}
-        </p>
+      {plugins === null && !error && <LoadingCards />}
+      {canManage && plugins && tab && (
+        <SegmentedTabs<'browse' | 'yours'>
+          id="integrations-tabs"
+          label="Apps"
+          value={tab}
+          onChange={setTab}
+          className="self-start bg-hover"
+          tabs={[
+            { value: 'browse', label: 'Browse' },
+            { value: 'yours', label: 'Your apps', count: plugins.length },
+          ]}
+        />
       )}
-      <ul className="flex flex-col gap-2">
-        {plugins?.map((p) => (
-          <AppItem
-            key={p.id}
-            plugin={p}
-            canManage={canManage}
-            redirectUrl={p.mail ? mailRedirectUrl : redirectUrl}
-            busy={busy === p.id}
-            waiting={
-              waiting?.id === p.id &&
-              (p.mail ? (p.accounts?.length ?? 0) <= waiting.accounts : !p.connected)
-            }
-            team={team}
-            desktopSignIn={!!team.signInWithBrowser}
-            onSignIn={() => signIn(p)}
-            onDisconnectAccount={(accountId) =>
-              disconnect(p, () => team.disconnectMailAccount(accountId))
-            }
-            onToken={(token) => act(p.id, () => team.connectPlugin(p.id, token))}
-            onRefresh={() => void act(p.id, () => team.connectPlugin(p.id))}
-            onDisconnect={() => disconnect(p, () => team.disconnectPlugin(p.id))}
-            onChange={(changes) => {
-              // Shown at once; the list is read again once it's saved.
-              setPlugins(
-                (list) =>
-                  list?.map((x) =>
-                    x.id === p.id
-                      ? {
-                          ...x,
-                          ...(changes.usableBy && { usableBy: changes.usableBy }),
-                          ...(changes.disabledTools && { disabledTools: changes.disabledTools }),
-                        }
-                      : x,
-                  ) ?? null,
-              );
-              return act(p.id, () => team.updatePlugin(p.id, changes));
-            }}
-            onRemove={() => void act(p.id, () => team.deletePlugin(p.id))}
-          />
-        ))}
-      </ul>
 
-      {canManage && plugins && (
-        <div className="flex flex-col gap-2" data-testid="integration-directory">
-          <h4 className="text-xs font-semibold uppercase tracking-wide text-faint">
-            Turn on more apps
-          </h4>
-          <input
-            type="search"
-            aria-label="Search apps"
-            placeholder="Search apps"
-            value={find}
-            onChange={(e) => setFind(e.target.value)}
-            className="w-full rounded-md border border-line bg-transparent px-2 py-1 text-sm sm:max-w-xs"
-          />
+      {plugins && !browsing && (
+        <div {...panel} className="ws-fade flex flex-col gap-2">
+          {plugins.length === 0 && (
+            <p className="text-sm text-faint">
+              {canManage
+                ? 'No apps are on yet. Turn one on in Browse.'
+                : 'No apps are on yet. Owners and admins turn them on.'}
+            </p>
+          )}
+          <ul className="ws-stagger flex flex-col gap-2">
+            {plugins.map((p, i) => (
+              <AppItem
+                key={p.id}
+                index={i}
+                plugin={p}
+                canManage={canManage}
+                redirectUrl={p.mail ? mailRedirectUrl : redirectUrl}
+                busy={busy === p.id}
+                waiting={
+                  waiting?.id === p.id &&
+                  (p.mail ? (p.accounts?.length ?? 0) <= waiting.accounts : !p.connected)
+                }
+                team={team}
+                desktopSignIn={!!team.signInWithBrowser}
+                onSignIn={() => signIn(p)}
+                onDisconnectAccount={(accountId) =>
+                  disconnect(p, () => team.disconnectMailAccount(accountId))
+                }
+                onToken={(token) => act(p.id, () => team.connectPlugin(p.id, token))}
+                onRefresh={() => void act(p.id, () => team.connectPlugin(p.id))}
+                onDisconnect={() => disconnect(p, () => team.disconnectPlugin(p.id))}
+                onChange={(changes) => {
+                  // Shown at once; the list is read again once it's saved.
+                  setPlugins(
+                    (list) =>
+                      list?.map((x) =>
+                        x.id === p.id
+                          ? {
+                              ...x,
+                              ...(changes.usableBy && { usableBy: changes.usableBy }),
+                              ...(changes.disabledTools && {
+                                disabledTools: changes.disabledTools,
+                              }),
+                            }
+                          : x,
+                      ) ?? null,
+                  );
+                  return act(p.id, () => team.updatePlugin(p.id, changes));
+                }}
+                onRemove={() => void act(p.id, () => team.deletePlugin(p.id))}
+              />
+            ))}
+          </ul>
+          {!canManage && (
+            <p className="text-xs text-faint">
+              Want another app? Owners and admins turn more on here (Google Workspace, Microsoft
+              365, GitHub, Slack, Linear, Notion, Jira, and more, or any app with an MCP server).
+            </p>
+          )}
+        </div>
+      )}
+
+      {plugins && browsing && (
+        <div {...panel} className="ws-fade flex flex-col gap-4" data-testid="integration-directory">
+          {plugins.length === 0 && (
+            <p className="text-sm text-faint">
+              No apps are on yet. Turn one on here; each person then connects their own account.
+            </p>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="relative min-w-48 flex-1 sm:max-w-sm">
+              <Search
+                size={14}
+                aria-hidden
+                className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-faint"
+              />
+              <input
+                type="search"
+                aria-label="Search apps"
+                placeholder="Search apps"
+                value={find}
+                onChange={(e) => setFind(e.target.value)}
+                className="h-8 w-full rounded-md bg-hover pr-2 pl-8 text-sm text-fg outline-none placeholder:text-faint focus:bg-surface focus:ring-2 focus:ring-accent/40"
+              />
+            </label>
+            <select
+              aria-label="Category"
+              value={category}
+              onChange={(e) => setCategory(e.target.value as Category | 'all')}
+              className="h-8 rounded-md bg-hover px-2 text-sm text-fg outline-none focus:ring-2 focus:ring-accent/40"
+            >
+              <option value="all">All categories</option>
+              {CATEGORIES.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+            {more.some(builtinFor) && (
+              <span className="ml-auto inline-flex items-center gap-1 text-xs text-faint">
+                <BadgeCheck size={13} className="text-accent" aria-hidden /> One-click sign-in,
+                nothing to set up
+              </span>
+            )}
+          </div>
           {families.map(([family, apps]) => (
-            <section key={family} className="flex flex-col gap-2" data-testid="directory-family">
-              <h5 className="text-xs font-medium text-muted">{family}</h5>
-              <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {apps.map((a) => (
-                  <li
-                    key={a.key}
-                    className="flex items-center gap-2 rounded-md border border-line px-3 py-2"
-                    data-testid="directory-app"
-                  >
-                    <IntegrationTile app={a} name={a.name} />
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-medium">{a.name}</div>
-                      <div className="truncate text-xs text-faint">
-                        {a.signIn === 'builtin' && !builtinFor(a)
-                          ? `Needs this server’s ${a.builtin?.provider === 'microsoft' ? 'Microsoft' : 'built-in'} sign-in`
-                          : a.description}
-                      </div>
-                    </div>
-                    <Button
-                      aria-label={`Turn on ${a.name}`}
-                      disabled={busy === 'add' || (a.signIn === 'builtin' && !builtinFor(a))}
-                      onClick={() => {
-                        // One click when there's nothing to ask; else a short form.
-                        if (a.url && (a.signIn !== 'oauth-client' || builtinFor(a)))
-                          void turnOn({ catalogKey: a.key });
-                        else setAdding(a);
-                      }}
+            <section key={family} className="flex flex-col gap-1.5" data-testid="directory-family">
+              <h5 className="px-1 text-xs font-semibold text-muted">{family}</h5>
+              <ul className="ws-stagger grid grid-cols-1 gap-1 sm:grid-cols-2">
+                {apps.map((a, i) => {
+                  const needsSignIn = a.signIn === 'builtin' && !builtinFor(a);
+                  return (
+                    <li
+                      key={a.key}
+                      style={{ ['--i' as string]: i }}
+                      className="group flex items-center gap-3 rounded-lg p-2.5 transition-colors duration-150 hover:bg-card-hover"
+                      data-testid="directory-app"
                     >
-                      <Plus size={14} /> Turn on
-                    </Button>
-                  </li>
-                ))}
+                      <IntegrationTile app={a} name={a.name} size={40} className="ws-lift" />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span className="truncate text-sm font-semibold">{a.name}</span>
+                          {builtinFor(a) && (
+                            <BadgeCheck
+                              size={13}
+                              className="shrink-0 text-accent"
+                              role="img"
+                              aria-label="One-click sign-in"
+                              data-testid="one-click-sign-in"
+                            >
+                              <title>One-click sign-in: nothing to set up</title>
+                            </BadgeCheck>
+                          )}
+                        </div>
+                        <p className="line-clamp-2 text-xs leading-snug text-muted">
+                          {needsSignIn
+                            ? `Needs this server’s ${a.builtin?.provider === 'microsoft' ? 'Microsoft' : 'built-in'} sign-in`
+                            : a.description}
+                        </p>
+                      </div>
+                      <Button
+                        variant="outline"
+                        aria-label={`Turn on ${a.name}`}
+                        disabled={busy === 'add' || needsSignIn}
+                        onClick={() => {
+                          // One click when there's nothing to ask; else a short form.
+                          if (a.url && (a.signIn !== 'oauth-client' || builtinFor(a)))
+                            void turnOn({ catalogKey: a.key });
+                          else setAdding(a);
+                        }}
+                      >
+                        Turn on
+                      </Button>
+                    </li>
+                  );
+                })}
               </ul>
             </section>
           ))}
@@ -347,30 +466,26 @@ function YourApps({ team }: { team: TeamApi }) {
             </Button>
           )}
           {adding && (
-            <TurnOn
-              app={adding === 'custom' ? null : adding}
-              redirectUrl={adding !== 'custom' && adding.mail ? mailRedirectUrl : redirectUrl}
-              builtin={adding !== 'custom' && builtinFor(adding)}
-              busy={busy === 'add'}
-              onCancel={() => setAdding(null)}
-              onTurnOn={(body) => void turnOn(body)}
-            />
+            <div className="ws-rise">
+              <TurnOn
+                app={adding === 'custom' ? null : adding}
+                redirectUrl={adding !== 'custom' && adding.mail ? mailRedirectUrl : redirectUrl}
+                builtin={adding !== 'custom' && builtinFor(adding)}
+                busy={busy === 'add'}
+                onCancel={() => setAdding(null)}
+                onTurnOn={(body) => void turnOn(body)}
+              />
+            </div>
           )}
         </div>
       )}
-      {!canManage && plugins && (
-        <p className="text-xs text-faint">
-          Want another app? Owners and admins turn more on here (Google Workspace, Microsoft 365,
-          GitHub, Slack, Linear, Notion, Jira, and more, or any app with an MCP server).
-        </p>
-      )}
       {notice && !error && (
-        <p role="status" className="text-sm text-muted" data-testid="integrations-notice">
+        <p role="status" className="ws-rise text-sm text-muted" data-testid="integrations-notice">
           {notice}
         </p>
       )}
       {error && (
-        <p role="alert" className="text-sm text-danger">
+        <p role="alert" className="ws-rise text-sm text-danger">
           {error}
         </p>
       )}
@@ -381,6 +496,7 @@ function YourApps({ team }: { team: TeamApi }) {
 type Changes = Parameters<TeamApi['updatePlugin']>[1];
 
 function AppItem({
+  index = 0,
   plugin: p,
   canManage,
   redirectUrl,
@@ -396,6 +512,8 @@ function AppItem({
   onChange,
   onRemove,
 }: {
+  /** Its place in the list (they rise in one after another). */
+  index?: number;
   plugin: PluginInfo;
   canManage: boolean;
   redirectUrl: string;
@@ -479,30 +597,45 @@ function AppItem({
   }
 
   return (
-    <li className="rounded-md border border-line px-3 py-2" data-testid="integration">
-      <div className="flex items-center gap-2">
-        <IntegrationTile app={app} name={p.name} />
+    <li
+      className="rounded-lg bg-card p-3 shadow-card"
+      style={{ ['--i' as string]: index }}
+      data-testid="integration"
+    >
+      <div className="flex items-center gap-3">
+        <span className="relative shrink-0">
+          <IntegrationTile app={app} name={p.name} size={40} />
+          {p.canUse && p.connected && (
+            <span
+              aria-hidden
+              data-testid="integration-connected-badge"
+              className="ws-tick absolute -right-1 -bottom-1 flex size-4 items-center justify-center rounded-full bg-success text-white ring-2 ring-card"
+            >
+              <Check size={10} strokeWidth={3.5} />
+            </span>
+          )}
+        </span>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-medium">{p.name}</div>
-          <div className="truncate text-xs text-faint">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="truncate text-sm font-semibold">{p.name}</span>
             {p.canUse && (
-              <>
-                <span className={status.className} data-testid="integration-status">
-                  {signsIn ? status.text : p.connected ? 'Ready' : status.text}
-                </span>
-                {' · '}
-              </>
+              <span className={cn(pill, status.className)} data-testid="integration-status">
+                {signsIn ? status.text : p.connected ? 'Ready' : status.text}
+              </span>
             )}
-            {p.mail ? (
-              <>
-                {accounts.length} account{accounts.length === 1 ? '' : 's'}
-              </>
-            ) : (
-              <>
-                {tools} tool{tools === 1 ? '' : 's'}
-              </>
-            )}
-            {app && ` · ${app.description}`}
+          </div>
+          <div className="truncate text-xs text-muted">
+            {[
+              p.mail
+                ? `${accounts.length} account${accounts.length === 1 ? '' : 's'}`
+                : // Not connected yet, it has no tools to count.
+                  tools > 0 || p.connected
+                  ? `${tools} tool${tools === 1 ? '' : 's'}`
+                  : null,
+              app?.description,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
             {p.lastUsedAt && ` · used ${formatDateTime(p.lastUsedAt)}`}
           </div>
           {p.connected && p.account?.email && (

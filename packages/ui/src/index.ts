@@ -7,3 +7,4 @@ export * from './popover';
 export * from './avatar';
 export * from './motion';
 export * from './keys';
+export * from './tabs';

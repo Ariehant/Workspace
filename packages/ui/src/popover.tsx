@@ -19,7 +19,7 @@ export function PopoverContent({
         align="start"
         collisionPadding={8}
         className={cn(
-          'z-50 rounded-lg bg-menu text-sm text-fg shadow-menu outline-none',
+          'ws-menu z-50 rounded-lg bg-menu text-sm text-fg shadow-menu outline-none',
           className,
         )}
         {...props}

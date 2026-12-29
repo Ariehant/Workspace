@@ -364,6 +364,7 @@ test('integrations: apps turned on and connected, a button, `/`, Quick find and 
   await expect(item('Issue tracker').getByTestId('integration-status')).toHaveText('Connected');
 
   // Another Workspace (here, this one's own /mcp), connected with OAuth in a new tab.
+  await apps.getByRole('tab', { name: 'Browse' }).click();
   await directory.getByRole('button', { name: 'Turn on Another Workspace' }).click();
   form = directory.getByTestId('turn-on-app');
   await form.getByLabel('MCP server address').fill(`${server.base}/mcp`);
@@ -383,6 +384,7 @@ test('integrations: apps turned on and connected, a button, `/`, Quick find and 
     { timeout: 15_000 },
   );
   // Linear, in one click (each person then connects their own account).
+  await apps.getByRole('tab', { name: 'Browse' }).click();
   await directory.getByRole('button', { name: 'Turn on Linear' }).click();
   await expect(item('Linear').getByTestId('integration-status')).toHaveText('Not connected');
   await item('Issue tracker').getByRole('button', { name: 'Settings for Issue tracker' }).click();

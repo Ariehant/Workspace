@@ -20,16 +20,19 @@ Integrations work like ChatGPT's or Claude's connectors, in both directions:
 Both are in one place: Settings → **Integrations**. Everything runs **on your server**, so it
 works from the web app on any computer. You don't need the desktop app or an SSH tunnel.
 
-<img src="images/integrations.png" alt="Settings, Integrations: an issue tracker and another Workspace, connected; Linear, turned on but not connected yet; then the directory of apps to turn on" width="720">
+<img src="images/integrations.png" alt="Settings, Integrations, Your apps: an issue tracker and another Workspace, connected, with a tick on their icons; Linear, turned on but not connected yet" width="720">
 
 ## Turn on an app (owners and admins)
 
-Settings → **Integrations** → _Turn on more apps_ lists the directory, under **Google Workspace**,
-**Microsoft 365** and **More apps**; the search box above it finds an app by name. Press **Turn on**
-on an app. Each one comes with its vendor's MCP address, which you can change under its settings,
+Settings → **Integrations** has two tabs: **Your apps** (the apps that are on, and whether you've
+connected each) and **Browse**, the directory, under **Google Workspace**, **Microsoft 365** and
+**More apps**. Browse opens first while no app is on. The search box finds an app by name, and
+the category list narrows it (Docs and files, Mail and chat, Calendars and tasks, Projects,
+Developer tools, Sales, Other workspaces). A blue tick marks an app with one-click sign-in.
+Press **Turn on** on an app, and it moves to Your apps. Each one comes with its vendor's MCP address, which you can change under its settings,
 as vendors sometimes move them.
 
-<img src="images/integration-directory.png" alt="Settings, Integrations: the directory of apps under Google Workspace, Microsoft 365 and More apps, with a search box" width="720">
+<img src="images/integration-directory.png" alt="Settings, Integrations, Browse: the directory of apps under Google Workspace, Microsoft 365 and More apps, with a search box and a category list" width="720">
 
 How an app signs people in decides what you do when you turn it on:
 
