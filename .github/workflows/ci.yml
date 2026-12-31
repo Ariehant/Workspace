@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 24
@@ -51,7 +51,7 @@ jobs:
       # teamspace tests need it, and with WORKSPACE_NATIVE=required they fail rather than skip.
       - name: Rust (the secure core, native/)
         run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown && rustup default stable
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -79,7 +79,7 @@ jobs:
           WORKSPACE_NATIVE: required
       # The browser extension, as a release would attach it.
       - run: pnpm --filter @workspace/clipper build
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: workspace-clipper
           path: apps/clipper/dist/workspace-clipper-*.zip
@@ -90,7 +90,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 24
@@ -109,7 +109,7 @@ jobs:
       # teamspace tests need it, and with WORKSPACE_NATIVE=required they fail rather than skip.
       - name: Rust (the secure core, native/)
         run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown && rustup default stable
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -138,7 +138,7 @@ jobs:
         run: pnpm test:e2e:web
         env:
           WORKSPACE_NATIVE: required
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
           name: playwright-report
@@ -154,7 +154,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 24
@@ -178,7 +178,7 @@ jobs:
       # The tests start a real Workspace server (built from apps/server, on a throwaway
       # Postgres from the runner's PostgreSQL).
       - run: xvfb-run -a pnpm --filter @workspace/calendar test:e2e
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
           name: playwright-report-calendar
@@ -192,7 +192,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 24
@@ -202,7 +202,7 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: pnpm --filter @workspace/desktop build
       # The base branch's last results, for the regression check (none on a first run).
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: perf-baseline.json
           key: perf-${{ github.base_ref || github.ref_name }}-${{ github.sha }}
@@ -245,12 +245,12 @@ jobs:
       - name: Keep these results as the baseline
         if: always() && github.event_name == 'push' && hashFiles('perf-results.json') != ''
         run: cp perf-results.json perf-baseline.json
-      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: always() && github.event_name == 'push' && hashFiles('perf-results.json') != ''
         with:
           path: perf-baseline.json
           key: perf-${{ github.ref_name }}-${{ github.sha }}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: perf-results
@@ -267,7 +267,7 @@ jobs:
       GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 24
@@ -275,7 +275,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Rust (the secure core addon, native/)
         run: rustup toolchain install stable --profile minimal && rustup default stable
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -336,7 +336,7 @@ jobs:
           test ! -e ~/.local/share/workspace-hub
           test ! -e ~/.config/Workspace
           test ! -e ~/.config/autostart/workspace-app.desktop
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-packages
           path: |
@@ -354,7 +354,7 @@ jobs:
       GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 24
@@ -377,7 +377,7 @@ jobs:
         run: bash scripts/test-appimage-update.sh calendar
       - name: The installed .deb updates itself (this version to the next, from a local feed)
         run: bash scripts/test-deb-update.sh calendar
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: calendar-linux-packages
           path: |
@@ -395,7 +395,7 @@ jobs:
       GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 24
@@ -409,7 +409,7 @@ jobs:
           $app = Start-Process -FilePath "apps/calendar/dist/win-unpacked/workspace-calendar.exe" `
             -ArgumentList '--smoke-test' -Wait -PassThru
           if ($app.ExitCode -ne 0) { throw "The smoke test failed (exit code $($app.ExitCode))" }
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: calendar-windows-installer
           path: apps/calendar/dist/*.exe
@@ -428,7 +428,7 @@ jobs:
       GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 24
@@ -436,7 +436,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Rust (the secure core addon, native/)
         run: rustup toolchain install stable --profile minimal && rustup default stable
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -477,7 +477,7 @@ jobs:
         env:
           BUILTIN_SERVER_IT: '1'
           BUILTIN_SERVER_RUNTIME: ${{ github.workspace }}\apps\desktop\build\server\vc
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-installer
           path: apps/desktop/dist/*.exe
@@ -505,7 +505,7 @@ jobs:
       CSC_FOR_PULL_REQUEST: 'true'
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 24
@@ -515,7 +515,7 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal && rustup default stable
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -561,7 +561,7 @@ jobs:
           arch -x86_64 apps/desktop/dist/mac-universal/Workspace.app/Contents/MacOS/Workspace --smoke-test \
             | tee smoke-x64.log
           grep -q 'smoke-test: secure core ok (addon)' smoke-x64.log
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mac-app
           path: apps/desktop/dist/*.dmg
@@ -581,7 +581,7 @@ jobs:
       CSC_FOR_PULL_REQUEST: 'true'
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 24
@@ -608,7 +608,7 @@ jobs:
           fi
           arch -x86_64 "apps/calendar/dist/mac-universal/Workspace Calendar.app/Contents/MacOS/Workspace Calendar" \
             --smoke-test
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: calendar-mac-app
           path: apps/calendar/dist/*.dmg
@@ -624,7 +624,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 24
@@ -667,12 +667,12 @@ jobs:
           mkdir -p "$RUNNER_TEMP/android-app"
           version="$(node -p "require('../package.json').version")"
           cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/android-app/Workspace-$version.apk"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-apk
           path: apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 14
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-app
           path: ${{ runner.temp }}/android-app/*.apk
@@ -776,7 +776,7 @@ jobs:
             timeout 60 adb logcat -d -t 2000 | grep -iE 'chromium|capacitor|workspace|AndroidRuntime' | tail -300 || true
           fi
           tail -100 "$RUNNER_TEMP/emulator.log" || true
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure() || cancelled()
         with:
           name: android-playwright-report
@@ -790,7 +790,7 @@ jobs:
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 24
@@ -858,7 +858,7 @@ jobs:
           xcrun simctl spawn "$IOS_SIMULATOR" log show --last 30m --style compact \
             --predicate 'process == "App" AND messageType >= 16 AND NOT (eventMessage CONTAINS "Automation type mismatch")' \
             | tail -n 150
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure() || cancelled()
         with:
           name: ios-test-results
@@ -902,7 +902,7 @@ jobs:
         run: docker compose -f docker-compose.yml -f docker-compose.s3.yml exec -T server workspace-admin migrate
       # Two devices sign up, sync over wss, store an attachment in S3 and search,
       # trusting Caddy's local CA.
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 24
@@ -995,6 +995,12 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          BUILTIN_OAUTH_GOOGLE_CLIENT_ID: ${{ secrets.BUILTIN_OAUTH_GOOGLE_CLIENT_ID }}
+          BUILTIN_OAUTH_GOOGLE_CLIENT_SECRET: ${{ secrets.BUILTIN_OAUTH_GOOGLE_CLIENT_SECRET }}
+          BUILTIN_OAUTH_MICROSOFT_CLIENT_ID: ${{ secrets.BUILTIN_OAUTH_MICROSOFT_CLIENT_ID }}
+          BUILTIN_OAUTH_GITHUB_CLIENT_ID: ${{ secrets.BUILTIN_OAUTH_GITHUB_CLIENT_ID }}
+          BUILTIN_OAUTH_GITHUB_CLIENT_SECRET: ${{ secrets.BUILTIN_OAUTH_GITHUB_CLIENT_SECRET }}
         with:
           context: .
           file: apps/server/Dockerfile
@@ -1003,13 +1009,15 @@ jobs:
           tags: |
             ghcr.io/ariehant/workspace-server:main
             ghcr.io/ariehant/workspace-server:main-${{ github.sha }}
-          # The built-in OAuth clients (docs/oauth-apps.md); unset ones are simply left out.
-          secrets: |
-            BUILTIN_OAUTH_GOOGLE_CLIENT_ID=${{ secrets.BUILTIN_OAUTH_GOOGLE_CLIENT_ID }}
-            BUILTIN_OAUTH_GOOGLE_CLIENT_SECRET=${{ secrets.BUILTIN_OAUTH_GOOGLE_CLIENT_SECRET }}
-            BUILTIN_OAUTH_MICROSOFT_CLIENT_ID=${{ secrets.BUILTIN_OAUTH_MICROSOFT_CLIENT_ID }}
-            BUILTIN_OAUTH_GITHUB_CLIENT_ID=${{ secrets.BUILTIN_OAUTH_GITHUB_CLIENT_ID }}
-            BUILTIN_OAUTH_GITHUB_CLIENT_SECRET=${{ secrets.BUILTIN_OAUTH_GITHUB_CLIENT_SECRET }}
+          # The built-in OAuth clients (docs/oauth-apps.md), by the names of the variables above:
+          # an unset secret is an empty variable, which the build skips (no warning, unlike
+          # `secrets:`, which warns for each empty value).
+          secret-envs: |
+            BUILTIN_OAUTH_GOOGLE_CLIENT_ID=BUILTIN_OAUTH_GOOGLE_CLIENT_ID
+            BUILTIN_OAUTH_GOOGLE_CLIENT_SECRET=BUILTIN_OAUTH_GOOGLE_CLIENT_SECRET
+            BUILTIN_OAUTH_MICROSOFT_CLIENT_ID=BUILTIN_OAUTH_MICROSOFT_CLIENT_ID
+            BUILTIN_OAUTH_GITHUB_CLIENT_ID=BUILTIN_OAUTH_GITHUB_CLIENT_ID
+            BUILTIN_OAUTH_GITHUB_CLIENT_SECRET=BUILTIN_OAUTH_GITHUB_CLIENT_SECRET
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
@@ -1046,35 +1054,35 @@ jobs:
       TAG: latest-build
     steps:
       # Every artifact's files go into packages/ (their names don't overlap).
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: linux-packages
           path: packages
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: windows-installer
           path: packages
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: calendar-linux-packages
           path: packages
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: calendar-windows-installer
           path: packages
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: mac-app
           path: packages
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: calendar-mac-app
           path: packages
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: android-app
           path: packages
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: workspace-clipper
           path: packages
