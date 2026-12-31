@@ -6,6 +6,8 @@
  * - The phone apps' build (`vite build --mode app`, dist-app), served the way the Android app
  *   serves it (https://localhost): it connects to a server on another origin, signs in with a
  *   token, syncs over a ticketed socket, and what it writes reaches the server.
+ *
+ * WORKSPACE_SHOTS=<dir> also saves the docs' phone screenshots (phone-page, phone-drawer).
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
@@ -24,6 +26,10 @@ const TYPES: Record<string, string> = {
 };
 
 let server: TestServer;
+const shots = process.env.WORKSPACE_SHOTS;
+const shot = async (page: Page, name: string) => {
+  if (shots) await page.screenshot({ path: join(shots, `${name}.png`) });
+};
 
 test.beforeAll(async () => {
   test.setTimeout(120_000);
@@ -64,9 +70,14 @@ test('in a phone’s browser, the sidebar is a drawer', async ({ page }) => {
 
   // Closed at first: the page has the whole screen.
   await expect(page.getByTestId('sidebar-drawer')).toHaveCount(0);
+  await shot(page, 'phone-page');
   await page.getByRole('button', { name: /Open sidebar/ }).click();
   const drawer = page.getByTestId('sidebar-drawer');
   await expect(drawer).toBeVisible();
+  if (shots) {
+    await page.waitForTimeout(400); // the drawer's slide-in
+    await shot(page, 'phone-drawer');
+  }
   const box = await drawer.boundingBox();
   expect(box!.width).toBeLessThanOrEqual(page.viewportSize()!.width * 0.86);
 

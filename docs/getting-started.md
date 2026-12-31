@@ -7,6 +7,8 @@ this says `Ctrl` (and `⌥` for `Alt`).
 
 ## Pages and blocks
 
+<img src="images/slash-menu.png" alt="The slash menu open on a page, listing blocks to add" width="720">
+
 - **A new page:** **New page** in the sidebar, or `Ctrl+N`. Give it a title and press `Enter`
   to start writing.
 - **Blocks:** everything on a page is a block: text, headings, lists, to-dos, toggles, quotes,
@@ -28,6 +30,11 @@ this says `Ctrl` (and `⌥` for `Alt`).
 
 ## Databases
 
+<p>
+  <img src="images/board.png" alt="A board view grouped by status" width="49%">
+  <img src="images/row-layout.png" alt="A database row opened as a page, its properties above the text" width="49%">
+</p>
+
 - **Make one:** on an empty page, **Get started with → Database**, or `/database` anywhere for
   one inside a page.
 - **Properties:** text, numbers (shown as a number, a bar or a ring), selects, status, dates,
@@ -45,6 +52,11 @@ this says `Ctrl` (and `⌥` for `Alt`).
   webhook when something changes.
 
 ## Finding things
+
+<p>
+  <img src="images/quick-find.png" alt="Quick find searching pages by title and text" width="49%">
+  <img src="images/my-tasks.png" alt="My tasks: the rows assigned to you, from every database" width="49%">
+</p>
 
 - **Home** (in the sidebar): the pages you visited last, reminders coming up and the pages
   edited last.
@@ -66,6 +78,8 @@ this says `Ctrl` (and `⌥` for `Alt`).
 
 ## Bringing your documents in
 
+<img src="images/word-import.png" alt="A Word document imported as a page" width="720">
+
 **Import** in the sidebar asks where your work is from. For **Notion**, **Connect to Notion** moves a
 workspace across through Notion's API:
 pages with their layout, files and comments, and databases with their formulas, relations,
@@ -83,6 +97,11 @@ all workspace content…** in the workspace menu (a PDF of everything starts wit
 or a full backup to a `.zip`.
 
 ## With other people
+
+<p>
+  <img src="images/sync-server.png" alt="Settings → Sync: the server address, or setting up a server on this computer" width="49%">
+  <img src="images/members-invite.png" alt="Members: an invite link, and the people in the workspace with their roles" width="49%">
+</p>
 
 These need a Workspace server: yours, or one someone runs for you
 ([self-hosting](self-hosting.md)).
@@ -107,6 +126,8 @@ These need a Workspace server: yours, or one someone runs for you
    **Share → Publish**.
 
 ## With an AI app
+
+<img src="images/ai-consent.png" alt="An AI app asks to connect to the workspace" width="720">
 
 Workspace has no AI of its own, but the AI app you use can work in it: ChatGPT, Claude, Gemini,
 Grok and others that support MCP connectors.

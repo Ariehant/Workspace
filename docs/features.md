@@ -12,6 +12,11 @@ the phone apps is in [the phone guide](mobile.md#whats-next).
 
 ## Pages and the editor
 
+<p>
+  <img src="images/editor.png" alt="A page with headings, to-dos, a diagram and a table" width="49%">
+  <img src="images/slash-menu.png" alt="The slash menu open on a page, listing blocks to add" width="49%">
+</p>
+
 - **The slash menu** (`/`): text, headings, to-do, bulleted, numbered and toggle lists, toggle
   headings, quote, divider, callout, table, code, Mermaid diagrams, block and inline equations,
   table of contents, breadcrumb, columns, link to page, new sub-page, buttons, synced blocks and
@@ -90,6 +95,11 @@ the phone apps is in [the phone guide](mobile.md#whats-next).
 
 ## Databases
 
+<p>
+  <img src="images/board.png" alt="A board view grouped by status" width="49%">
+  <img src="images/timeline.png" alt="A timeline of projects above a table of tasks" width="49%">
+</p>
+
 Inline or full page (`/database inline`, `/database full page`, or "Get started with:
 Database" on an empty page).
 
@@ -119,6 +129,12 @@ Database" on an empty page).
   the view and its content, read-only. A feed loads 10 rows at first.
 - **Load limit:** a table, list, gallery or feed can show 10, 25, 50, 100 or 500 pages (per
   group when grouped), then "Load more".
+
+<p>
+  <img src="images/bulk-edit.png" alt="Several database rows selected and edited at once" width="49%">
+  <img src="images/row-layout.png" alt="A database row opened as a page, its properties above the text" width="49%">
+</p>
+
 - **Bulk edit:** tick rows in a table (Shift+click for a range, Ctrl+A for all, Escape to let
   go), then set a property for all of them at once (one undo step), duplicate them, copy their
   links or delete them.
@@ -146,6 +162,11 @@ Database" on an empty page).
   their properties, to open, add or remove.
 
 ## Workspace and navigation
+
+<p>
+  <img src="images/quick-find.png" alt="Quick find searching pages by title and text" width="49%">
+  <img src="images/tabs.png" alt="Several pages open in tabs" width="49%">
+</p>
 
 - **The first start** (desktop): a short animated welcome asks for the look, whether to sync with
   a server, and whether to import, then opens a Getting started page; Skip or `Esc` leaves it.
@@ -228,6 +249,11 @@ Database" on an empty page).
 
 ## Import and export
 
+<p>
+  <img src="images/word-import.png" alt="A Word document imported as a page" width="49%">
+  <img src="images/notion-import-report.png" alt="The report after a Notion import: what came across and what to check" width="49%">
+</p>
+
 - **One Import** (sidebar → Import): pick where your work is from (Notion, Word and Google
   Docs, Evernote, Trello, Asana, Jira, monday.com, Confluence, or any Markdown, HTML, CSV and
   text files); it says how to export there, and the file picker shows those files first.
@@ -271,6 +297,11 @@ Database" on an empty page).
 - **Backups:** the whole workspace to a `.zip`, and restore from one.
 
 ## Sync and the web app
+
+<p>
+  <img src="images/sync-status.png" alt="Settings → Sync once connected: server, account, workspace and changes waiting" width="49%">
+  <img src="images/web-sign-up.png" alt="Creating an account in the web app" width="49%">
+</p>
 
 These need the [self-hosted server](self-hosting.md).
 
@@ -321,6 +352,16 @@ These need the [self-hosted server](self-hosting.md).
   so the web app has them too.
 
 ## Collaboration
+
+<p>
+  <img src="images/comments.png" alt="A comment thread on highlighted text" width="49%">
+  <img src="images/presence.png" alt="Who else is on the page, with their cursor in the text" width="49%">
+</p>
+
+<p>
+  <img src="images/members-invite.png" alt="Members: an invite link, and the people in the workspace with their roles" width="49%">
+  <img src="images/share-dialog.png" alt="The Share dialog: people, general access and publishing to the web" width="49%">
+</p>
 
 - **Members:** invite people by email (a link to send, or an email when the server has SMTP) as
   admins, editors, commenters, viewers or guests; groups; names and pictures. Owners and admins
@@ -389,6 +430,12 @@ These need the [self-hosted server](self-hosting.md).
 - **Comments:** on selected text or the whole page, with replies, @-mentions, reactions and
   resolve. People who may only comment suggest edits, which an editor accepts or rejects. Each
   page shows its comments on the page, minimized or hidden (`···` → Show comments).
+
+<p>
+  <img src="images/inbox.png" alt="The Inbox with a mention waiting" width="49%">
+  <img src="images/mention-menu.png" alt="Typing @ on a page to mention someone" width="49%">
+</p>
+
 - **Inbox:** mentions, comments and replies on pages you follow, reminders, pages shared with
   you and requests for access (with Share and Decline), live, with desktop notifications. Email digests: after a mention, or daily, with
   one-click unsubscribe.
@@ -404,6 +451,11 @@ These need the [self-hosted server](self-hosting.md).
 
 ## Automations and forms
 
+<p>
+  <img src="images/automations.png" alt="An automation that sets a date, notifies and calls a webhook" width="49%">
+  <img src="images/forms-builder.png" alt="A form made from a database: its questions, each one a property" width="49%">
+</p>
+
 - **Automations** on a database: when a page is added, a property changes, a button property
   is pressed, or on a schedule, set properties (fixed values, or a formula over the page), edit
   the pages linked in a relation (in the related database), add pages, notify people, call a
@@ -416,6 +468,9 @@ These need the [self-hosted server](self-hosting.md).
     it: from the automation, or, for a button, in a dialog when it's pressed. Plain http, or
     an address on the computer or its network, is asked about once per origin. The address
     checked is the one connected to, and redirects aren't followed.
+
+<img src="images/forms-public.png" alt="A shared form as someone outside the workspace fills it in" width="720">
+
 - **Forms:** a database's form view, filled in from the app, or shared by link and filled in
   by anyone in a browser. Each response is a new row.
   - **Conditions:** a question can show only when an earlier select, status or multi-select
@@ -430,6 +485,8 @@ These need the [self-hosted server](self-hosting.md).
 
 ## API and integrations
 
+<img src="images/api-token.png" alt="Settings → Integrations: an integration and its token" width="720">
+
 - **A REST API in Notion's shape** at `/v1`: pages, blocks, databases, data sources, comments,
   search, users and file uploads, in API versions `2022-06-28` and `2025-09-03`. The official
   SDK works unchanged. Beyond Notion's: pages read and written as Markdown, and a database's
@@ -440,6 +497,8 @@ These need the [self-hosted server](self-hosting.md).
 The [API guide](api.md) has the details.
 
 ## Web clipper
+
+<img src="images/clipper-popup.png" alt="The web clipper saving an article into a database" width="720">
 
 - **A browser extension for Chrome and Firefox** (`apps/clipper`, a few KB, no framework): save
   the **selection**, the page's **article** (its main text without menus, sidebars, comments or
@@ -456,6 +515,8 @@ The [clipper guide](clipper.md) has the details. On a phone, **Share → Workspa
 and iOS apps does the same for text and links ([phone guide](mobile.md)).
 
 ## AI apps
+
+<img src="images/ai-consent.png" alt="An AI app asks to connect to the workspace" width="720">
 
 - **Over MCP, at `/mcp` on the server:** ChatGPT, Claude, Gemini, Grok and other MCP apps
   connect with the person's own sign-in (OAuth 2.1, password or single sign-on). Workspace asks
@@ -474,6 +535,8 @@ No AI is built in: nothing is sent to an AI service unless you connect one. The
 [AI agents guide](agents.md) has the details.
 
 ## Integrations
+
+<img src="images/integration-directory.png" alt="Settings → Integrations: the app directory by family" width="720">
 
 - **A directory of apps,** like ChatGPT's and Claude's connectors, grouped and searchable:
   **Google Workspace** (Drive, Gmail, Docs, Sheets, Slides, Calendar, Chat, Tasks), **Microsoft

@@ -34,6 +34,10 @@ const REPO = 'ghcr.io/ariehant/workspace-server';
  * the containers whether they run or not, as Docker does).
  */
 function fakeDocker(dir: string) {
+  // For the docs' screenshot of a setup under way, starting takes a moment.
+  const shotsSlow = process.env.WORKSPACE_SHOTS
+    ? 'echo "Container workspace-local-postgres-1 Creating"; sleep 3; '
+    : '';
   const log = join(dir, 'docker.log');
   const up = join(dir, 'docker.up');
   const script = join(dir, 'docker');
@@ -52,7 +56,8 @@ case "$1" in
   update) echo "$3" ;;
   compose)
     case "$*" in
-      *" up -d"*|*" restart"*) touch "${up}"; echo "Container workspace-local-server-1 Started" ;;
+      *" up -d"*|*" restart"*)
+        ${shotsSlow}touch "${up}"; echo "Container workspace-local-server-1 Started" ;;
       *" stop"*) rm -f "${up}"; echo "Container workspace-local-server-1 Stopped" ;;
       *" ps --all -q"*) echo 0123456789ab ;;
       *" ps "*)
@@ -123,6 +128,10 @@ test('sets up a server on this computer, then makes the admin account', async ({
     const local = dialog.getByTestId('local-server');
     await expect(local).toHaveAttribute('data-docker', 'ready');
     await local.getByTestId('local-server-setup').click();
+    if (process.env.WORKSPACE_SHOTS) {
+      await expect(dialog).toContainText('Container workspace-local-postgres-1 Creating');
+      await local.screenshot({ path: join(process.env.WORKSPACE_SHOTS, 'local-server-setup.png') });
+    }
 
     // Ready: the admin account is next.
     const url = `http://localhost:${server.port}`;
