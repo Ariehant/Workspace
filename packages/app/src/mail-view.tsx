@@ -638,6 +638,30 @@ function Problems({
   );
 }
 
+/** A change made to a thread here, and the last list request that began before it. */
+type MailChange = { archived?: boolean; unread?: boolean; after: number };
+
+const changeKey = (t: { account: string; id: string }) => `${t.account}\n${t.id}`;
+
+/**
+ * The threads of a list, with the changes made here since it was asked for. A list asked for
+ * after a change (`request` past its `after`) already has it, and the change is dropped.
+ */
+export function withChanges<T extends { account: string; id: string; unread: boolean }>(
+  changes: Map<string, MailChange>,
+  threads: T[],
+  request: number,
+): T[] {
+  for (const [k, c] of changes) if (request > c.after) changes.delete(k);
+  if (!changes.size) return threads;
+  return threads.flatMap((t) => {
+    const c = changes.get(changeKey(t));
+    if (!c) return [t];
+    if (c.archived) return [];
+    return [c.unread === undefined ? t : { ...t, unread: c.unread }];
+  });
+}
+
 /** The Mail screen: every account's inbox, or one at a time. */
 export function MailView({
   team,
@@ -667,13 +691,18 @@ export function MailView({
   const [open, setOpen] = useState<{ account: string; id: string } | null>(focus?.open ?? null);
   const [composing, setComposing] = useState(false);
   const ticket = useRef(0);
+  // Changes made here (read, unread, archived), kept for lists that were asked for before
+  // the change was made: opening a thread from the Inbox marks it read while this list may
+  // still be loading, and the list then comes back with it unread.
+  const changes = useRef(new Map<string, MailChange>());
 
   const fetchPage = useCallback(
     (more: string | null) => {
       const mine = ++ticket.current;
       return team.mailThreads(account, { cursor: more, q: search }).then(
-        (r) => {
+        (fetched) => {
           if (mine !== ticket.current) return;
+          const r = { ...fetched, threads: withChanges(changes.current, fetched.threads, mine) };
           setLoaded((prev) =>
             more && prev?.key === key
               ? {
@@ -708,7 +737,10 @@ export function MailView({
   const change = (
     target: { account: string; id: string },
     c: { archived?: boolean; unread?: boolean },
-  ) =>
+  ) => {
+    const k = changeKey(target);
+    const before = changes.current.get(k);
+    changes.current.set(k, { ...before, ...c, after: ticket.current });
     setLoaded((l) =>
       l
         ? {
@@ -728,6 +760,7 @@ export function MailView({
           }
         : l,
     );
+  };
 
   const nav = (id: string, label: ReactNode, mark?: ReactNode) => (
     <li key={id}>
