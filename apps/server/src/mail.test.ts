@@ -4,7 +4,6 @@
  * and Microsoft (`@workspace/mail/testing`).
  */
 import { mkdtempSync, rmSync } from 'node:fs';
-import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startFakeMail, type FakeMail } from '@workspace/mail/testing';
@@ -14,6 +13,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, inject, it } from 'vi
 import { buildServer } from './app';
 import { loadConfig } from './config';
 import { FsStorage } from './files';
+import { listenOnFreePort } from './test-port';
 
 let dir: string;
 const cleanups: (() => Promise<unknown> | void)[] = [];
@@ -26,14 +26,6 @@ afterEach(async () => {
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
-
-const freePort = () =>
-  new Promise<number>((resolve) => {
-    const s = createServer().listen(0, '127.0.0.1', () => {
-      const { port } = s.address() as AddressInfo;
-      s.close(() => resolve(port));
-    });
-  });
 
 const person = (name: string, email: string) => ({ name, email });
 const ADA1 = 'ada.lab@gmail.com';
@@ -139,21 +131,21 @@ async function world() {
   mailboxes(fake);
   const store = new PgStore(await createTestDatabase(inject('pgUrl')), { max: 8 });
   await store.migrate();
-  const port = await freePort();
-  const base = `http://127.0.0.1:${port}`;
-  const config = loadConfig({
-    DATABASE_URL: 'postgres://unused',
-    LOG_LEVEL: 'silent',
-    FILES_DIR: dir,
-    SIGNUP: 'open',
-    PUBLIC_URL: base,
-    PLUGIN_ALLOW_PRIVATE: 'true',
-    PLUGIN_ALLOW_HTTP: 'true',
-    SECRETS_KEY: 'a-secrets-key-of-at-least-32-characters!',
-    ...fake.urls,
+  const { app, port } = await listenOnFreePort((port) => {
+    const config = loadConfig({
+      DATABASE_URL: 'postgres://unused',
+      LOG_LEVEL: 'silent',
+      FILES_DIR: dir,
+      SIGNUP: 'open',
+      PUBLIC_URL: `http://127.0.0.1:${port}`,
+      PLUGIN_ALLOW_PRIVATE: 'true',
+      PLUGIN_ALLOW_HTTP: 'true',
+      SECRETS_KEY: 'a-secrets-key-of-at-least-32-characters!',
+      ...fake.urls,
+    });
+    return { config, app: buildServer({ config, store, files: new FsStorage(dir), mailer: null }) };
   });
-  const app = buildServer({ config, store, files: new FsStorage(dir), mailer: null });
-  await app.listen({ host: '127.0.0.1', port });
+  const base = `http://127.0.0.1:${port}`;
   cleanups.push(async () => {
     app.server.closeAllConnections();
     await app.close();

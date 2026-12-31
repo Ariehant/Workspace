@@ -7,7 +7,7 @@
  */
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer as createHttpServer, type IncomingMessage, type Server } from 'node:http';
-import { createServer, type AddressInfo } from 'node:net';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Server as McpServer } from '@modelcontextprotocol/sdk/server/index.js';
@@ -32,6 +32,7 @@ import { loadConfig } from './config';
 import { FsStorage } from './files';
 import { seal, unseal } from './plugins/secrets';
 import { TestDevice } from './sync/test-client';
+import { listenOnFreePort } from './test-port';
 
 let dir: string;
 const cleanups: (() => Promise<unknown> | void)[] = [];
@@ -52,14 +53,6 @@ const until = async (done: () => boolean | Promise<boolean>, what: string, ms = 
     await new Promise((r) => setTimeout(r, 25));
   }
 };
-
-const freePort = () =>
-  new Promise<number>((resolve) => {
-    const s = createServer().listen(0, '127.0.0.1', () => {
-      const { port } = s.address() as AddressInfo;
-      s.close(() => resolve(port));
-    });
-  });
 
 const ROBOTS = '0e1f2a3b-0000-4000-8000-0000000000b1';
 const KEY = 'k-123';
@@ -171,25 +164,28 @@ async function slowSearch() {
 async function world(env: Record<string, string> = {}) {
   const store = new PgStore(await createTestDatabase(inject('pgUrl')), { max: 8 });
   await store.migrate();
-  const port = await freePort();
+  const { app, config, port } = await listenOnFreePort((port) => {
+    const config = loadConfig({
+      DATABASE_URL: 'postgres://unused',
+      LOG_LEVEL: 'silent',
+      FILES_DIR: dir,
+      SIGNUP: 'open',
+      PUBLIC_URL: `http://127.0.0.1:${port}`,
+      ...env,
+    });
+    return {
+      config,
+      app: buildServer({
+        config,
+        store,
+        files: new FsStorage(dir),
+        mailer: null,
+        jobs: { pollMs: 20, backoffMs: [50] },
+        automations: { delayMs: 50 },
+      }),
+    };
+  });
   const base = `http://127.0.0.1:${port}`;
-  const config = loadConfig({
-    DATABASE_URL: 'postgres://unused',
-    LOG_LEVEL: 'silent',
-    FILES_DIR: dir,
-    SIGNUP: 'open',
-    PUBLIC_URL: base,
-    ...env,
-  });
-  const app = buildServer({
-    config,
-    store,
-    files: new FsStorage(dir),
-    mailer: null,
-    jobs: { pollMs: 20, backoffMs: [50] },
-    automations: { delayMs: 50 },
-  });
-  await app.listen({ host: '127.0.0.1', port });
   app.jobs.start();
   cleanups.push(async () => {
     app.server.closeAllConnections();

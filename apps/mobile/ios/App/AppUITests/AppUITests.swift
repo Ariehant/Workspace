@@ -78,6 +78,30 @@ final class AppUITests: XCTestCase {
         }
     }
 
+    /// Types into the page's text, where the cursor already is, and checks it took, as `type`
+    /// does for a field: the Simulator can drop the last keys, and then the rest is typed again.
+    /// The editor is left as it is: only a start of the text is completed, and anything else
+    /// (such as its placeholder, when nothing took) fails here, rather than later in the browser
+    /// that checks what reached the server.
+    private func write(_ text: String, into editor: XCUIElement) {
+        app.typeText(text)
+        // Without the editor in the accessibility tree there is nothing to check here; the
+        // browser at the end still checks the text reached the server.
+        guard editor.waitForExistence(timeout: 10) else {
+            print("The page's text isn't in the accessibility tree; not checked here")
+            return
+        }
+        for _ in 1...5 {
+            let shown = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "value CONTAINS %@", text), object: editor)
+            if XCTWaiter().wait(for: [shown], timeout: 2) == .completed { return }
+            let typed = (editor.value as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !typed.isEmpty && !text.hasPrefix(typed) { break }
+            app.typeText(String(text.dropFirst(typed.count)))
+        }
+        XCTFail("Wrote \"\(text)\" but the page has \"\(editor.value as? String ?? "")\"\n\(app.debugDescription)")
+    }
+
     /// Taps a field at its end, so the cursor is after its text, and waits for the keyboard:
     /// text typed before it's up can lose its first keys (a cold Simulator is slow to bring it).
     private func focus(_ element: XCUIElement) {
@@ -170,7 +194,7 @@ final class AppUITests: XCTestCase {
         tap(button("Open sidebar"))
         tap(button("Add a page to Robotics lab"))
         type("From the phone\n", into: field("Page title"))
-        app.typeText("Torque limits checked.")
+        write("Torque limits checked.", into: field("Page content"))
         // Give the edit a moment to reach the server before the app is closed.
         sleep(3)
 
