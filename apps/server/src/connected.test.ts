@@ -7,7 +7,7 @@
  */
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer as createHttpServer, type IncomingMessage, type Server } from 'node:http';
-import { createServer, type AddressInfo } from 'node:net';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Server as McpServer } from '@modelcontextprotocol/sdk/server/index.js';
@@ -22,6 +22,7 @@ import { buildServer } from './app';
 import { loadConfig } from './config';
 import { FsStorage } from './files';
 import { resealPlainSecrets, unseal } from './plugins/secrets';
+import { listenOnFreePort } from './test-port';
 
 type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -37,14 +38,6 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const OPEN = { PLUGIN_ALLOW_PRIVATE: 'true', PLUGIN_ALLOW_HTTP: 'true' };
 const DESKTOP_PORT = 45_678;
-
-const freePort = () =>
-  new Promise<number>((resolve) => {
-    const s = createServer().listen(0, '127.0.0.1', () => {
-      const { port } = s.address() as AddressInfo;
-      s.close(() => resolve(port));
-    });
-  });
 
 /** GitHub's MCP server, as far as search, reading an issue and "who am I" go. */
 async function fakeGithubMcp() {
@@ -235,23 +228,23 @@ async function world(env: Record<string, string> = {}) {
   cleanups.push(() => fake.close());
   const store = new PgStore(await createTestDatabase(inject('pgUrl')), { max: 8 });
   await store.migrate();
-  const port = await freePort();
-  const config = loadConfig({
-    DATABASE_URL: 'postgres://unused',
-    LOG_LEVEL: 'silent',
-    FILES_DIR: dir,
-    SIGNUP: 'open',
-    PUBLIC_URL: `http://127.0.0.1:${port}`,
-    BUILTIN_OAUTH_GITHUB_CLIENT_ID: 'gh-desktop',
-    BUILTIN_OAUTH_GITHUB_CLIENT_SECRET: 'gh-shh',
-    BUILTIN_OAUTH_GOOGLE_CLIENT_ID: 'google-desktop',
-    BUILTIN_OAUTH_GOOGLE_CLIENT_SECRET: 'google-shh',
-    ...OPEN,
-    ...fake.urls,
-    ...env,
+  const { app, config } = await listenOnFreePort((port) => {
+    const config = loadConfig({
+      DATABASE_URL: 'postgres://unused',
+      LOG_LEVEL: 'silent',
+      FILES_DIR: dir,
+      SIGNUP: 'open',
+      PUBLIC_URL: `http://127.0.0.1:${port}`,
+      BUILTIN_OAUTH_GITHUB_CLIENT_ID: 'gh-desktop',
+      BUILTIN_OAUTH_GITHUB_CLIENT_SECRET: 'gh-shh',
+      BUILTIN_OAUTH_GOOGLE_CLIENT_ID: 'google-desktop',
+      BUILTIN_OAUTH_GOOGLE_CLIENT_SECRET: 'google-shh',
+      ...OPEN,
+      ...fake.urls,
+      ...env,
+    });
+    return { config, app: buildServer({ config, store, files: new FsStorage(dir), mailer: null }) };
   });
-  const app = buildServer({ config, store, files: new FsStorage(dir), mailer: null });
-  await app.listen({ host: '127.0.0.1', port });
   cleanups.push(async () => {
     app.server.closeAllConnections();
     await app.close();

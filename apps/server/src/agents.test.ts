@@ -5,7 +5,6 @@
  * code, and works in the workspace as that person.
  */
 import { mkdtempSync, rmSync } from 'node:fs';
-import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -25,6 +24,7 @@ import { buildServer } from './app';
 import { loadConfig } from './config';
 import { FsStorage } from './files';
 import { TestDevice } from './sync/test-client';
+import { listenOnFreePort } from './test-port';
 
 let dir: string;
 const cleanups: (() => Promise<unknown> | void)[] = [];
@@ -50,42 +50,37 @@ const until = async (done: () => boolean | Promise<boolean>, what: string, ms = 
 const closeClient = (client: Client) =>
   Promise.race([client.close(), new Promise((r) => setTimeout(r, 2000))]);
 
-const freePort = () =>
-  new Promise<number>((resolve) => {
-    const s = createServer().listen(0, '127.0.0.1', () => {
-      const { port } = s.address() as AddressInfo;
-      s.close(() => resolve(port));
-    });
-  });
-
 const ROBOTS = '0e1f2a3b-0000-4000-8000-0000000000a1';
 const CALLBACK = 'http://127.0.0.1:7777/callback';
 
 async function world(metadata: Record<string, unknown> = {}) {
   const store = new PgStore(await createTestDatabase(inject('pgUrl')), { max: 8 });
   await store.migrate();
-  const port = await freePort();
+  const { app, port } = await listenOnFreePort((port) => {
+    const config = loadConfig({
+      DATABASE_URL: 'postgres://unused',
+      LOG_LEVEL: 'silent',
+      FILES_DIR: dir,
+      SIGNUP: 'open',
+      PUBLIC_URL: `http://127.0.0.1:${port}`,
+    });
+    return {
+      config,
+      app: buildServer({
+        config,
+        store,
+        files: new FsStorage(dir),
+        mailer: null,
+        agents: {
+          fetchMetadata: async (url) => {
+            if (!(url in metadata)) throw new Error('not found');
+            return metadata[url];
+          },
+        },
+      }),
+    };
+  });
   const base = `http://127.0.0.1:${port}`;
-  const config = loadConfig({
-    DATABASE_URL: 'postgres://unused',
-    LOG_LEVEL: 'silent',
-    FILES_DIR: dir,
-    SIGNUP: 'open',
-    PUBLIC_URL: base,
-  });
-  const app = buildServer({
-    config,
-    store,
-    files: new FsStorage(dir),
-    mailer: null,
-    agents: {
-      fetchMetadata: async (url) => {
-        if (!(url in metadata)) throw new Error('not found');
-        return metadata[url];
-      },
-    },
-  });
-  await app.listen({ host: '127.0.0.1', port });
   // The app first (its open MCP streams dropped, so closing never waits on one), then the pool.
   cleanups.push(async () => {
     app.server.closeAllConnections();
