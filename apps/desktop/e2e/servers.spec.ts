@@ -133,6 +133,9 @@ test('the first server’s machine over SSH: host key, access, Stop, Start, forg
   // Set up: the app's key is in that account's authorized_keys; the server answers.
   const card = labRow.getByTestId('remote-card');
   await expect(card.getByTestId('remote-state')).toHaveText('Running', { timeout: 20_000 });
+  if (process.env.WORKSPACE_SHOTS) {
+    await labRow.screenshot({ path: join(process.env.WORKSPACE_SHOTS, 'vps-server-card.png') });
+  }
   const keys = join(ssh!.home, '.ssh', 'authorized_keys');
   expect(readFileSync(keys, 'utf8')).toContain('workspace-desktop');
 

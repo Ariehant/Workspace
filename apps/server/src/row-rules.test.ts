@@ -52,7 +52,11 @@ const until = async (done: () => boolean | Promise<boolean>, what: string, ms = 
   }
 };
 
-/** Everything a device holds, as text (to look for what it must not have). */
+/**
+ * Everything a device holds, as text (to look for what it must not have). That's ids too
+ * (members, rows, properties), whose hex digits can spell a short number by chance ("9999" in a
+ * member's id once), so the secret numbers here are long ones.
+ */
 const everything = (d: TestDevice) =>
   [...(d as unknown as { docs: Map<string, Y.Doc> }).docs.values()]
     .map((doc) => new TextDecoder().decode(Y.encodeStateAsUpdate(doc)))
@@ -129,13 +133,13 @@ async function world() {
     id: R1,
     actor: ada.id,
     title: 'Lin task',
-    values: { [assignee]: [lin.id], [salary]: 4242, [note]: 'for Lin' },
+    values: { [assignee]: [lin.id], [salary]: 424242424, [note]: 'for Lin' },
   });
   addRow(db, {
     id: R2,
     actor: ada.id,
     title: 'Bob secret task',
-    values: { [assignee]: ['bob'], [salary]: 9999, [note]: 'for Bob' },
+    values: { [assignee]: ['bob'], [salary]: 987654321, [note]: 'for Bob' },
   });
   a.doc(R1).getText('t').insert(0, 'Lin page');
   a.doc(R2).getText('t').insert(0, 'Bob private page');
@@ -221,7 +225,7 @@ describe('row and field rules', () => {
       return row?.title === 'Lin task (done)' && row.values[w.note] === 'finished';
     }, 'her edit in the database');
     const real = readDatabase(await w.state(TASKS)).rows.find((r) => r.id === R1)!;
-    expect(real.values[w.salary]).toBe(4242);
+    expect(real.values[w.salary]).toBe(424242424);
     // Ada sees it on her device too.
     await until(
       () => readDatabase(w.a.doc(TASKS)).rows.find((r) => r.id === R1)?.title === 'Lin task (done)',
@@ -233,7 +237,7 @@ describe('row and field rules', () => {
     await w.settled(l);
     await new Promise((r) => setTimeout(r, 300));
     expect(readDatabase(await w.state(TASKS)).rows.find((r) => r.id === R1)!.values[w.salary]).toBe(
-      4242,
+      424242424,
     );
 
     // Bob's row given to Lin: it, and its page, come to her device.
@@ -241,7 +245,7 @@ describe('row and field rules', () => {
     await w.settled(w.a);
     await until(() => readDatabase(l.doc(TASKS)).rows.some((r) => r.id === R2), 'r2 arrives');
     await until(() => l.text(R2) === 'Bob private page', 'its page arrives');
-    expect(everything(l)).not.toContain('9999');
+    expect(everything(l)).not.toContain('987654321');
 
     // Taken back: the row and its page leave her device.
     setCell(w.a.doc(TASKS), R2, w.assignee, ['bob'], w.ada.id);
@@ -266,7 +270,7 @@ describe('row and field rules', () => {
     expect((await w.rules({ rows: [w.assignee], hidden: [w.salary] })).status).toBe(200);
     await until(() => readDatabase(l.doc(TASKS)).rows.length === 1, 'only her row');
     await until(() => !l.has(R2), 'Bob’s page is taken away');
-    expect(everything(l)).not.toContain('9999');
+    expect(everything(l)).not.toContain('987654321');
 
     // Reconnecting doesn't take it away again (her offline edits would go with it).
     l.client.stop();
@@ -297,7 +301,7 @@ describe('row and field rules', () => {
     expect(ids).toContain(R1);
     expect(ids).not.toContain(R2);
     // Salaries aren't searchable at all.
-    const pay = await w.call('GET', `/api/workspaces/${w.ws}/search?q=4242`, w.ada.token);
+    const pay = await w.call('GET', `/api/workspaces/${w.ws}/search?q=424242424`, w.ada.token);
     expect(pay.body.results).toEqual([]);
     // History: whole snapshots of the database, Bob's page: not for her; her row's page is.
     const history = (doc: string) =>
@@ -318,7 +322,13 @@ describe('row and field rules', () => {
       .map(([path, bytes]) => `${path}\n${new TextDecoder().decode(bytes)}`)
       .join('\n');
     expect(zipped).toContain('Lin task');
-    for (const secret of ['Bob secret task', 'Bob private page', 'Salary', '4242', '9999']) {
+    for (const secret of [
+      'Bob secret task',
+      'Bob private page',
+      'Salary',
+      '424242424',
+      '987654321',
+    ]) {
       expect(zipped).not.toContain(secret);
     }
   });
@@ -413,7 +423,7 @@ describe('row and field rules', () => {
     }, 'the bot sees its row');
     const one = await v1('POST', `/databases/${TASKS}/query`, {});
     expect(one.body.results[0].id).toBe(R1);
-    expect(one.text).not.toContain('4242');
+    expect(one.text).not.toContain('424242424');
     expect(one.text).not.toContain('Salary');
     expect((await v1('GET', `/pages/${R2}`)).status).toBe(404);
     expect((await v1('GET', `/blocks/${R2}/children`)).status).toBe(404);
@@ -429,6 +439,6 @@ describe('row and field rules', () => {
     expect(pay.status).toBeGreaterThanOrEqual(400);
     const real = readDatabase(await w.state(TASKS)).rows.find((r) => r.id === R1)!;
     expect(real.values[w.note]).toBe('by bot');
-    expect(real.values[w.salary]).toBe(4242);
+    expect(real.values[w.salary]).toBe(424242424);
   });
 });

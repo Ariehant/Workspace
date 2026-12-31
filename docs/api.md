@@ -10,6 +10,8 @@ it: point them at your server instead of `api.notion.com`.
 
 ## Quick start
 
+<img src="images/api.png" alt="An order added by an outside script through the API, live on the desktop" width="720">
+
 1. In the app, open **Members → Integrations** (owners and admins), make an integration and copy
    its token (`ntn_…`). It's shown once.
 2. Connect the pages it may use: a page's **Share → Connections** (or `···` → Connections). Pages
@@ -42,6 +44,8 @@ curl https://notes.example.com/v1/search \
 ```
 
 ## Integrations and tokens
+
+<img src="images/api-token.png" alt="Settings → Integrations: an integration and its token" width="720">
 
 - **An integration is a bot user** in its workspace. It shows up by name in "Created by", can't
   sign in, and gets no notifications.
@@ -119,6 +123,8 @@ Notion `filter` if sent.
   external files as their URLs.
 
 ## Webhooks
+
+<img src="images/webhook-setup.png" alt="An integration with a webhook: the address and the events it is sent" width="720">
 
 An integration can have one webhook subscription (**Members → Integrations → Webhook**): a URL
 and the events it wants.

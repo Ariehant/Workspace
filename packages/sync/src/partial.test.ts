@@ -73,7 +73,9 @@ describe('PartialClient', () => {
       5000,
       'desk got it',
     );
-    expect(web.client.unsent).toBe(0);
+    // The hub stores the push (and so sends it to the desktop) before it acknowledges it to
+    // the tab: the ack can come a moment after the desktop has the edit.
+    await until(() => web.client.unsent === 0, 5000, 'web acked');
     desktop.doc('page').getText('t').insert(0, '! ');
     await until(() => page.getText('t').toString() === '! web: from desktop', 5000, 'web got it');
 
