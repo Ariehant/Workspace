@@ -6,9 +6,11 @@ on:
   pull_request:
   workflow_dispatch:
 
+# A newer run on a pull request replaces the one in progress. On main every run finishes: a
+# cancelled push run there leaves the commit red and skips publishing its build.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
@@ -979,7 +981,7 @@ jobs:
   # a release.
   server-image:
     name: Publish the server image (main)
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: [check, server]
     runs-on: ubuntu-24.04
     permissions:
@@ -1030,7 +1032,7 @@ jobs:
   # the Release workflow doesn't run for it.)
   latest-build:
     name: Publish the latest build (main)
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs:
       [
         check,

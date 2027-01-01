@@ -71,7 +71,9 @@ test('database: every property type, edited in the table, kept after restart', a
   await expect(await cell(window, 'Servo', 'Part no')).toHaveText('1');
   await expect(await cell(window, 'Gearbox', 'Part no')).toHaveText('2');
   await addProperty(window, 'Created time', 'Added');
-  await expect(await cell(window, 'Servo', 'Added')).toContainText('2026');
+  await expect(await cell(window, 'Servo', 'Added')).toContainText(
+    String(new Date().getFullYear()),
+  );
 
   await quit(first.app);
   ({ window } = await launch());
