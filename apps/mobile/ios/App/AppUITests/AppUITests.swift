@@ -181,7 +181,13 @@ final class AppUITests: XCTestCase {
 
         // The first start on a fresh Simulator can be slow: WebKit's processes start then, and
         // the page may not reach the accessibility tree until they settle (on CI WebKit has had
-        // to restart its GPU process first).
+        // to restart its GPU process first). Sometimes it never does: the page is loaded but the
+        // tree stops at the web view. Nothing is saved before this field, so start the app again.
+        if !field("Server address").waitForExistence(timeout: 90) {
+            print("The first screen isn't in the accessibility tree; starting the app again")
+            app.terminate()
+            app.launch()
+        }
         waitFor(field("Server address"), timeout: 120)
         type(server, into: field("Server address"))
         connect()
