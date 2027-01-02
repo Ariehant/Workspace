@@ -99,6 +99,10 @@ final class AppUITests: XCTestCase {
             if !typed.isEmpty && !text.hasPrefix(typed) { break }
             app.typeText(String(text.dropFirst(typed.count)))
         }
+        // What the last round typed can show a moment later: wait for it before failing.
+        let shown = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value CONTAINS %@", text), object: editor)
+        if XCTWaiter().wait(for: [shown], timeout: 5) == .completed { return }
         XCTFail("Wrote \"\(text)\" but the page has \"\(editor.value as? String ?? "")\"\n\(app.debugDescription)")
     }
 
